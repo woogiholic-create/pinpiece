@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""PinPiece 확인용 앱을 안드로이드 APK로 한 번에 만든다.
+
+필요한 것: Flutter(최신 stable), Android Studio(안드로이드 SDK 포함), Python 3.
+사용법 (PinPiece 폴더에서):
+    python tools/make_apk.py --geonames C:\\geonames      # 윈도우
+    python3 tools/make_apk.py --geonames ~/geonames       # 맥·리눅스
+--geonames 폴더에는 cities1000.txt, alternateNamesV2.txt, countryInfo.txt 가 있어야 한다.
+도시 DB(spike/assets/cities.sqlite)를 이미 만들었다면 --geonames 는 빼도 된다.
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SPIKE = os.path.join(ROOT, "spike")
+WIN = os.name == "nt"
+
+
+def run(cmd, cwd=SPIKE):
+    print("\n$ " + " ".join(cmd), flush=True)
+    r = subprocess.run(cmd, cwd=cwd, shell=WIN)
+    if r.returncode != 0:
+        sys.exit(f"\n실패: {' '.join(cmd)}\n위 오류 메시지를 그대로 보내 주세요.")
+
+
+def patch_manifest():
+    path = os.path.join(SPIKE, "android", "app", "src", "main", "AndroidManifest.xml")
+    s = open(path, encoding="utf-8").read()
+    if "ACCESS_MEDIA_LOCATION" in s:
+        return
+    add = open(os.path.join(SPIKE, "native", "android", "AndroidManifest-additions.xml"), encoding="utf-8").read()
+    perms = "\n".join("    " + l.strip() for l in add.splitlines() if l.strip().startswith("<uses-permission"))
+    s = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1) + "\n" + perms, s, count=1)
+    open(path, "w", encoding="utf-8").write(s)
+    print("권한 추가: AndroidManifest.xml")
+
+
+def patch_min_sdk():
+    for name in ("build.gradle.kts", "build.gradle"):
+        path = os.path.join(SPIKE, "android", "app", name)
+        if not os.path.exists(path):
+            continue
+        s = open(path, encoding="utf-8").read()
+        s2 = re.sub(r"minSdk(Version)?\s*=?\s*[\w.]+", lambda m: "minSdk = 29" if name.endswith("kts") else "minSdkVersion 29", s, count=1)
+        if s2 != s:
+            open(path, "w", encoding="utf-8").write(s2)
+            print(f"minSdk 29: {name}")
+        return
+    sys.exit("android/app/build.gradle 을 찾지 못했어요.")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--geonames", help="cities1000.txt 등이 있는 폴더")
+    ap.add_argument("--release", action="store_true", help="debug 대신 release APK (디버그 서명)")
+    a = ap.parse_args()
+
+    if shutil.which("flutter") is None:
+        sys.exit("flutter 명령을 찾지 못했어요. Flutter 설치 후 새 터미널에서 다시 실행해 주세요.")
+
+    db = os.path.join(SPIKE, "assets", "cities.sqlite")
+    if not os.path.exists(db):
+        if not a.geonames:
+            sys.exit("도시 DB가 없어요. --geonames 로 GeoNames 파일 폴더를 알려 주세요.")
+        run([sys.executable, os.path.join(ROOT, "tools", "build_city_db.py"), "--dump", a.geonames, "--out", db], cwd=ROOT)
+
+    if not os.path.isdir(os.path.join(SPIKE, "android")):
+        run(["flutter", "create", "--org", "dev.pinpiece", "--project-name", "spike", "--platforms", "android,ios", "."])
+        # flutter create 가 만든 기본 테스트는 우리 앱과 맞지 않아 지운다.
+        default_test = os.path.join(SPIKE, "test", "widget_test.dart")
+        if os.path.exists(default_test):
+            os.remove(default_test)
+
+    kt_dir = os.path.join(SPIKE, "android", "app", "src", "main", "kotlin", "dev", "pinpiece", "spike")
+    os.makedirs(kt_dir, exist_ok=True)
+    shutil.copy(os.path.join(SPIKE, "native", "android", "MainActivity.kt"), os.path.join(kt_dir, "MainActivity.kt"))
+    patch_manifest()
+    patch_min_sdk()
+
+    run(["flutter", "pub", "get"])
+    run(["flutter", "gen-l10n"])
+    run(["flutter", "analyze", "--no-fatal-infos", "--no-fatal-warnings"])
+    run(["flutter", "build", "apk", "--release" if a.release else "--debug"])
+    kind = "release" if a.release else "debug"
+    apk = os.path.join(SPIKE, "build", "app", "outputs", "flutter-apk", f"app-{kind}.apk")
+    print(f"\n완료: {apk}\n이 파일을 폰으로 옮겨 설치하세요.")
+
+
+if __name__ == "__main__":
+    main()

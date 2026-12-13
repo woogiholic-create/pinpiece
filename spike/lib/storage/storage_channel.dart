@@ -1,0 +1,40 @@
+import 'package:flutter/services.dart';
+
+/// native/android/MainActivity.kt 의 안드로이드 저장소 기능.
+class AndroidStorage {
+  static const _ch = MethodChannel('pinpiece/storage');
+
+  static Future<int> sdkInt() async => await _ch.invokeMethod<int>('sdkInt') ?? 0;
+
+  /// Pictures/<앱>/... 에 복사. 새 파일 URI 를 돌려준다.
+  static Future<String?> copyToAppFolder(String id, String relativePath) =>
+      _ch.invokeMethod<String>('copyToAppFolder', {'id': id, 'relativePath': relativePath});
+
+  /// 다른 앱 사진이면 시스템 확인 창이 뜬다. 거절하면 null.
+  static Future<int?> moveInMediaStore(List<String> ids, String relativePath) =>
+      _ch.invokeMethod<int>('moveInMediaStore', {'ids': ids, 'relativePath': relativePath});
+
+  /// 시스템 폴더 선택 창. 고른 폴더의 트리 URI, 취소하면 null.
+  static Future<String?> pickTree() => _ch.invokeMethod<String>('pickTree');
+
+  /// 예전에 고른 폴더의 영구 권한이 아직 있는지.
+  static Future<bool> hasTreePermission(String treeUri) async =>
+      await _ch.invokeMethod<bool>('hasTreePermission', {'treeUri': treeUri}) ?? false;
+
+  /// "미디어 관리" 권한(Android 12+). true면 이동·휴지통 때 확인 창이 뜨지 않는다.
+  static Future<bool> canManageMedia() async => await _ch.invokeMethod<bool>('canManageMedia') ?? false;
+
+  static Future<bool> openManageMediaSettings() async =>
+      await _ch.invokeMethod<bool>('openManageMediaSettings') ?? false;
+
+  static Future<String?> copyToTree(String id, String treeUri, List<String> segments) =>
+      _ch.invokeMethod<String>('copyToTree', {'id': id, 'treeUri': treeUri, 'segments': segments});
+
+  /// 고른 폴더 안 방문 폴더에 텍스트 파일(여행기록.txt)을 쓴다.
+  static Future<String?> writeTextToTree(String treeUri, List<String> segments, String name, String text) =>
+      _ch.invokeMethod<String>('writeTextToTree', {'treeUri': treeUri, 'segments': segments, 'name': name, 'text': text});
+
+  /// 원본을 휴지통으로(복사 후 '이동' 처리용). 시스템 확인 창이 뜬다.
+  static Future<int?> trash(List<String> ids) =>
+      _ch.invokeMethod<int>('trash', {'ids': ids});
+}

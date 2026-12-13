@@ -1,0 +1,105 @@
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
+
+/// 한 지점에 대한 판정 결과.
+class Place {
+  const Place({
+    required this.countryCode,
+    required this.countryName,
+    required this.cityName,
+    required this.distanceKm,
+    required this.timezone,
+  });
+
+  final String countryCode;
+  final String countryName;
+  final String cityName;
+  final double distanceKm;
+  final String timezone;
+}
+
+/// tools/build_city_db.py 가 만든 assets/cities.sqlite 를 읽는 오프라인 판정기.
+class CityDb {
+  CityDb._(this._db);
+
+  final Database _db;
+
+  /// assets 안의 DB 를 앱 DB 폴더로 한 번 복사한 뒤 읽기 전용으로 연다.
+  static Future<CityDb> open({String bundledVersion = '1'}) async {
+    final dir = await getDatabasesPath();
+    final path = p.join(dir, 'cities.sqlite');
+    final versionFile = File('$path.version');
+    final needsCopy = !await File(path).exists() ||
+        !await versionFile.exists() ||
+        (await versionFile.readAsString()) != bundledVersion;
+    if (needsCopy) {
+      await Directory(dir).create(recursive: true);
+      final data = await rootBundle.load('assets/cities.sqlite');
+      await File(path).writeAsBytes(
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+        flush: true,
+      );
+      await versionFile.writeAsString(bundledVersion);
+    }
+    return CityDb._(await openDatabase(path, readOnly: true));
+  }
+
+  static String _nameColumn(String lang) {
+    switch (lang) {
+      case 'ko':
+        return 'name_ko';
+      case 'ja':
+        return 'name_ja';
+      case 'zh':
+        return 'name_zh';
+      default:
+        return 'name_en';
+    }
+  }
+
+  /// 가장 가까운 인구 1천 명 이상 도시. 범위를 넓혀 가며 찾는다.
+  /// 날짜변경선(경도 ±180) 근처는 아직 처리하지 않는다.
+  Future<Place?> nearest(double lat, double lon, {String lang = 'ko'}) async {
+    final col = _nameColumn(lang);
+    for (final d in const [0.25, 1.0, 3.0]) {
+      final rows = await _db.rawQuery(
+        'SELECT c.lat, c.lon, c.country_code, c.timezone, '
+        'COALESCE(c.$col, c.name_en) AS city, '
+        'COALESCE(k.$col, k.name_en) AS country '
+        'FROM city c JOIN country k ON k.code = c.country_code '
+        'WHERE c.lat BETWEEN ? AND ? AND c.lon BETWEEN ? AND ?',
+        [lat - d, lat + d, lon - d, lon + d],
+      );
+      Place? best;
+      for (final r in rows) {
+        final km = haversineKm(lat, lon, (r['lat'] as num).toDouble(),
+            (r['lon'] as num).toDouble());
+        if (best == null || km < best.distanceKm) {
+          best = Place(
+            countryCode: r['country_code'] as String,
+            countryName: r['country'] as String,
+            cityName: r['city'] as String,
+            distanceKm: km,
+            timezone: (r['timezone'] as String?) ?? '',
+          );
+        }
+      }
+      if (best != null) return best;
+    }
+    return null;
+  }
+}
+
+double haversineKm(double lat1, double lon1, double lat2, double lon2) {
+  const r = 6371.0;
+  double rad(double d) => d * math.pi / 180;
+  final dLat = rad(lat2 - lat1);
+  final dLon = rad(lon2 - lon1);
+  final a = math.pow(math.sin(dLat / 2), 2) +
+      math.cos(rad(lat1)) * math.cos(rad(lat2)) * math.pow(math.sin(dLon / 2), 2);
+  return 2 * r * math.asin(math.sqrt(a.toDouble()));
+}

@@ -1,0 +1,594 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+import 'clues/filename_date.dart';
+import 'clues/suggest.dart';
+import 'geo/city_db.dart';
+import 'geo/visits.dart';
+import 'plan/folder_plan.dart';
+import 'plan/plan_page.dart';
+import 'l10n/gen/app_localizations.dart';
+import 'scan/scan_range.dart';
+import 'store/app_store.dart';
+import 'store/sidecar.dart';
+import 'storage/folder_preview.dart';
+import 'storage/folder_rules.dart';
+import 'storage/organizer.dart';
+import 'storage/storage_channel.dart';
+
+void main() => runApp(const SpikeApp());
+
+class SpikeApp extends StatelessWidget {
+  const SpikeApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      onGenerateTitle: (c) => AppLocalizations.of(c).appTitle,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
+      home: const ScanPage(),
+    );
+  }
+}
+
+class Scanned {
+  Scanned(this.asset, this.takenAt, this.place, this.nameDate);
+  final AssetEntity asset;
+  final DateTime takenAt;
+  final Place? place;
+  final DateTime? nameDate;
+}
+
+class ScanPage extends StatefulWidget {
+  const ScanPage({super.key});
+
+  @override
+  State<ScanPage> createState() => _ScanPageState();
+}
+
+class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
+  final _log = <String>[];
+  late final _organizer = Organizer(onPicked: (v) async => _store?.setSetting('picked_folder', v));
+  final _items = <Scanned>[];
+  List<Visit> _visits = [];
+  Map<String, Suggestion> _suggestions = {};
+  AppStore? _store;
+  int _done = 0;
+  int _total = 0;
+  bool _busy = false;
+  String _nameLang = 'ko';
+  FolderRule _rule = FolderRule.countryThenDate;
+  bool _showSample = false;
+  bool _manageMedia = false;
+  PeriodPreset _preset = PeriodPreset.all;
+  DateTime? _customStart;
+  DateTime? _customEnd;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _init();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // "미디어 관리" 설정 화면에서 돌아오면 다시 확인한다.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshManageMedia();
+  }
+
+  Future<void> _init() async {
+    final s = await AppStore.open();
+    _store = s;
+    // 한 번 고른 폴더와 폴더 규칙은 기억해서 다시 묻지 않는다.
+    final kept = await _organizer.restorePicked(await s.setting('picked_folder'));
+    final rule = await s.setting('folder_rule');
+    final manage = Platform.isAndroid && await AndroidStorage.canManageMedia();
+    if (!mounted) return;
+    setState(() {
+      _rule = FolderRule.values.firstWhere((r) => r.name == rule, orElse: () => _rule);
+      _manageMedia = manage;
+    });
+    _addLog('picked folder kept: $kept, manage media: $manage');
+  }
+
+  Future<void> _refreshManageMedia() async {
+    if (!Platform.isAndroid) return;
+    final m = await AndroidStorage.canManageMedia();
+    if (mounted) setState(() => _manageMedia = m);
+  }
+
+  void _addLog(String s) {
+    final t = DateTime.now().toIso8601String().substring(11, 19);
+    setState(() => _log.insert(0, '$t $s'));
+  }
+
+  Future<void> _scan() async {
+    final l = AppLocalizations.of(context);
+    // 이미 허용돼 있으면 다시 묻지 않는다(묻는 창은 처음 한 번만).
+    const option = PermissionRequestOption(
+      androidPermission: AndroidPermission(type: RequestType.image, mediaLocation: true),
+    );
+    var ps = await PhotoManager.getPermissionState(requestOption: option);
+    if (!ps.hasAccess) ps = await PhotoManager.requestPermissionExtend(requestOption: option);
+    _addLog('photo permission: $ps');
+    if (!ps.hasAccess) {
+      _addLog(l.permissionDenied);
+      return;
+    }
+    if (Platform.isAndroid && !await Permission.accessMediaLocation.isGranted) {
+      final st = await Permission.accessMediaLocation.request();
+      _addLog('ACCESS_MEDIA_LOCATION: $st');
+    }
+    setState(() {
+      _busy = true;
+      _items.clear();
+      _done = 0;
+    });
+    final sw = Stopwatch()..start();
+    final db = await CityDb.open();
+    _addLog('city db open ${sw.elapsedMilliseconds}ms');
+    final period = ScanPeriod.resolve(_preset, now: DateTime.now(), customStart: _customStart, customEnd: _customEnd);
+    _addLog('period ${_preset.name} ${period.from ?? '-'} ~ ${period.to ?? '-'}');
+    // 기기 목록에서는 넓게 거르고(빠름), 정확한 판정은 사진마다 한다(파일 이름 날짜까지 반영).
+    FilterOptionGroup? filter;
+    if (!period.isAll) {
+      final w = period.widened();
+      filter = FilterOptionGroup(
+        createTimeCond: DateTimeCond(
+          min: w.from ?? DateTime(1970),
+          max: w.to ?? DateTime.now().add(const Duration(days: 1)),
+        ),
+      );
+    }
+    final paths = await PhotoManager.getAssetPathList(type: RequestType.image, onlyAll: true, filterOption: filter);
+    if (paths.isEmpty) {
+      setState(() => _busy = false);
+      return;
+    }
+    final all = paths.first;
+    _total = await all.assetCountAsync;
+    const size = 200;
+    var checked = 0;
+    for (var page = 0; page * size < _total; page++) {
+      final batch = await all.getAssetListPaged(page: page, size: size);
+      for (final a in batch) {
+        checked++;
+        final title = await a.titleAsync;
+        final nameDate = dateFromFileName(title);
+        if (!period.contains(a.createDateTime, nameDate: nameDate)) continue;
+        final ll = await a.latlngAsync();
+        final lat = ll?.latitude ?? 0;
+        final lon = ll?.longitude ?? 0;
+        Place? place;
+        if (lat != 0 || lon != 0) {
+          place = await db.nearest(lat, lon, lang: _nameLang);
+        }
+        _items.add(Scanned(a, a.createDateTime, place, place == null ? nameDate : null));
+      }
+      setState(() => _done = checked);
+    }
+    final points = [
+      for (final s in _items)
+        PhotoPoint(id: s.asset.id, takenAt: s.takenAt, countryCode: s.place?.countryCode, city: s.place?.cityName),
+    ];
+    // "집" 나라: 전체 스캔이면 사진이 가장 많은 나라로 정해 저장하고,
+    // 기간을 좁힌 스캔이면(여행 중 7일만 고르면 여행지가 1등이 되므로) 저장된 값이나 폰 지역 설정을 쓴다.
+    String? home;
+    if (period.isAll) {
+      home = mostFrequentCountry(points);
+      if (home != null) await _store?.setSetting('home_country', home);
+    } else {
+      home = await _store?.setting('home_country') ?? _localeCountry();
+    }
+    _addLog('home country $home');
+    _visits = groupVisits(points, homeCountry: home);
+    final loose = [
+      for (final s in _items.where((s) => s.place == null))
+        LoosePhoto(id: s.asset.id, takenAt: s.takenAt, nameDate: s.nameDate),
+    ];
+    _suggestions = {for (final g in suggestForLoosePhotos(loose, _visits)) g.photoId: g};
+    // 앱 안에 저장해 둔 표지를 다시 불러온다.
+    for (final v in _visits) {
+      v.coverId = await _store?.cover(Scope.visit, ScopeKey.visit(v));
+    }
+    _addLog('scan ${_items.length} photos in ${sw.elapsedMilliseconds}ms, '
+        'visits ${_visits.length}, suggestions ${_suggestions.length}/${loose.length}');
+    setState(() => _busy = false);
+  }
+
+  String? _localeCountry() {
+    final parts = Platform.localeName.split(RegExp('[_-]'));
+    return parts.length > 1 && parts.last.length == 2 ? parts.last.toUpperCase() : null;
+  }
+
+  String _ymd(DateTime d) => d.toIso8601String().substring(0, 10);
+
+  String _periodLabel(PeriodPreset p, AppLocalizations l) => switch (p) {
+        PeriodPreset.all => l.periodAll,
+        PeriodPreset.last7Days => l.periodLast7Days,
+        PeriodPreset.lastMonth => l.periodLastMonth,
+        PeriodPreset.custom => (_customStart != null && _customEnd != null)
+            ? l.periodRange(_ymd(_customStart!), _ymd(_customEnd!))
+            : l.periodCustom,
+      };
+
+  Future<void> _pickPeriod(PeriodPreset? p) async {
+    if (p == null) return;
+    if (p != PeriodPreset.custom) {
+      setState(() => _preset = p);
+      return;
+    }
+    final now = DateTime.now();
+    final r = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(1990),
+      lastDate: now,
+      initialDateRange: _customStart != null && _customEnd != null
+          ? DateTimeRange(start: _customStart!, end: _customEnd!)
+          : DateTimeRange(start: now.subtract(const Duration(days: 7)), end: now),
+    );
+    if (r == null) return; // 취소하면 이전 선택 유지
+    setState(() {
+      _preset = PeriodPreset.custom;
+      _customStart = r.start;
+      _customEnd = r.end;
+    });
+  }
+
+  Scanned _byId(String id) => _items.firstWhere((s) => s.asset.id == id);
+
+  /// 화면의 방문을 폴더 계획용 요약으로. 정리와 "샘플 보기"가 같은 이름 규칙을 쓴다.
+  List<VisitSummary> _summaries() => [
+        for (final v in _visits)
+          VisitSummary(
+            countryCode: v.countryCode,
+            country: _byId(v.photos.first.id).place!.countryName,
+            start: v.start,
+            end: v.end,
+            cityCounts: {
+              for (final c in v.cities) c: v.photos.where((p) => p.city == c).length,
+            },
+          ),
+      ];
+
+  List<String> _segments(Visit v, String city) {
+    final all = _summaries();
+    return segmentsFor(_rule, all[_visits.indexOf(v)], city, all);
+  }
+
+  /// 정리 전 검토 화면에 넘길 폴더 목록. 같은 폴더로 가는 도시는 한 줄로 합친다.
+  List<PlanItem> _planItems() {
+    final all = _summaries();
+    final map = <String, PlanItem>{};
+    for (var i = 0; i < _visits.length; i++) {
+      final v = _visits[i];
+      final byCity = <String, List<String>>{};
+      for (final p in v.photos) {
+        byCity.putIfAbsent(p.city ?? '', () => []).add(p.id);
+      }
+      byCity.forEach((city, ids) {
+        final seg = segmentsFor(_rule, all[i], city, all);
+        final key = seg.join('/');
+        (map[key] ??= PlanItem(key: key, defaultSegments: seg, start: v.start)).assetIds.addAll(ids);
+      });
+    }
+    return map.values.toList()..sort((a, b) => a.key.compareTo(b.key));
+  }
+
+  Future<void> _openPlan() async {
+    final items = _planItems();
+    await PlanPage.applySavedNames(_store, items);
+    if (!mounted) return;
+    final log = await Navigator.push<List<String>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PlanPage(
+          items: items,
+          organizer: _organizer,
+          store: _store,
+          assetById: (id) => _byId(id).asset,
+        ),
+      ),
+    );
+    for (final line in log ?? const <String>[]) {
+      _addLog(line);
+    }
+  }
+
+  String _ruleLabel(FolderRule r, AppLocalizations l) => switch (r) {
+        FolderRule.countryThenDate => l.ruleCountryThenDate,
+        FolderRule.dateThenCountry => l.ruleDateThenCountry,
+        FolderRule.countryVisitCity => l.ruleCountryVisitCity,
+        FolderRule.countryCity => l.ruleCountryCity,
+        FolderRule.yearCountryCity => l.ruleYearCountryCity,
+      };
+
+  Widget _samplePanel(AppLocalizations l) {
+    final example = _visits.isEmpty;
+    final visits = example ? exampleVisits() : _summaries();
+    final lines = previewLines(_organizer.appFolder, planFolders(_rule, visits),
+        countLabel: l.previewCount, moreLabel: l.previewMore);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (example) Text(l.previewExample, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 6),
+          for (final line in lines) Text(line, style: const TextStyle(fontFamily: 'monospace', height: 1.4)),
+          if (!example) ...[
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              icon: const Icon(Icons.edit_note),
+              label: Text(l.planReview),
+              onPressed: _busy ? null : _openPlan,
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  String _suggestionText(Scanned s, AppLocalizations l) {
+    final g = _suggestions[s.asset.id];
+    final parts = <String>[
+      if (s.nameDate != null) l.guessFromName(s.nameDate!.toIso8601String().substring(0, 10)),
+      if (g == null)
+        l.noSuggestion
+      else
+        '${l.suggestedPlace('${flagEmoji(g.visit.countryCode)} ${g.city ?? ''} ${g.visit.folderName()}'.trim())}'
+            '${g.confident ? '' : ' · ${l.needsCheck}'}',
+    ];
+    return parts.join(' · ');
+  }
+
+  Future<void> _editNote(Visit v, AppLocalizations l) async {
+    final store = _store;
+    if (store == null) return;
+    final key = ScopeKey.visit(v);
+    final old = await store.note(Scope.visit, key);
+    if (!mounted) return;
+    final ctrl = TextEditingController(text: old?.text ?? '');
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(l.tripNote),
+        content: TextField(controller: ctrl, maxLines: 4, decoration: InputDecoration(hintText: l.noteHint)),
+        actions: [TextButton(onPressed: () => Navigator.pop(c, true), child: Text(l.save))],
+      ),
+    );
+    if (saved == true) {
+      await store.setNote(Scope.visit, key, ctrl.text);
+      _addLog('note saved $key');
+    }
+  }
+
+  Future<void> _run(String label, Future<String> Function() job) async {
+    final sw = Stopwatch()..start();
+    try {
+      final r = await job();
+      _addLog('$label → $r (${sw.elapsedMilliseconds}ms)');
+    } catch (e) {
+      _addLog('$label ERROR $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final withGps = _items.where((s) => s.place != null).length;
+    final countries = _items.map((s) => s.place?.countryCode).whereType<String>().toSet();
+    final cities = _items.map((s) => s.place?.cityName).whereType<String>().toSet();
+    final noGps = _items.where((s) => s.place == null).toList();
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(l.appTitle),
+        actions: [
+          IconButton(
+            tooltip: l.log,
+            icon: const Icon(Icons.copy_all),
+            onPressed: () => Clipboard.setData(ClipboardData(text: _log.join('\n'))),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            FilledButton(onPressed: _busy ? null : _scan, child: Text(l.scanButton)),
+            DropdownButton<String>(
+              value: _nameLang,
+              items: const ['ko', 'en', 'ja', 'zh']
+                  .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                  .toList(),
+              onChanged: (v) => setState(() => _nameLang = v ?? 'ko'),
+            ),
+            DropdownButton<PeriodPreset>(
+              value: _preset,
+              items: PeriodPreset.values
+                  .map((p) => DropdownMenuItem(value: p, child: Text(_periodLabel(p, l))))
+                  .toList(),
+              onChanged: _busy ? null : _pickPeriod,
+            ),
+            DropdownButton<FolderRule>(
+              value: _rule,
+              items: FolderRule.values
+                  .map((r) => DropdownMenuItem(value: r, child: Text(_ruleLabel(r, l))))
+                  .toList(),
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() => _rule = v);
+                _store?.setSetting('folder_rule', v.name);
+              },
+            ),
+            // 다시 누르면 닫힌다.
+            OutlinedButton.icon(
+              icon: Icon(_showSample ? Icons.close : Icons.account_tree_outlined),
+              label: Text(_showSample ? l.previewHide : l.previewShow),
+              onPressed: () => setState(() => _showSample = !_showSample),
+            ),
+            if (_organizer.hasPicked)
+              TextButton(
+                onPressed: () => setState(_organizer.forgetPicked),
+                child: Text(l.changeFolder),
+              ),
+            if (Platform.isAndroid)
+              _manageMedia
+                  ? Chip(avatar: const Icon(Icons.check, size: 16), label: Text(l.manageMediaOn))
+                  : TextButton(
+                      onPressed: () async {
+                        await AndroidStorage.openManageMediaSettings();
+                      },
+                      child: Text(l.manageMedia),
+                    ),
+          ]),
+          if (_showSample) _samplePanel(l),
+          if (_busy) Text(l.scanning(_done, _total)),
+          if (_items.isNotEmpty)
+            Text(l.summary(_items.length, withGps, countries.length, cities.length)),
+          const Divider(),
+          for (final v in _visits) _visitTile(v, l),
+          if (noGps.isNotEmpty)
+            ExpansionTile(
+              title: Text('${l.noLocation} · ${noGps.length}'),
+              children: [
+                for (final s in noGps.take(50))
+                  ListTile(
+                    dense: true,
+                    title: Text(s.takenAt.toIso8601String().substring(0, 16)),
+                    subtitle: Text(_suggestionText(s, l)),
+                  ),
+              ],
+            ),
+          const Divider(),
+          Text(l.log, style: Theme.of(context).textTheme.titleSmall),
+          for (final line in _log.take(100)) Text(line, style: const TextStyle(fontSize: 11)),
+        ],
+      ),
+    );
+  }
+
+  Widget _visitTile(Visit v, AppLocalizations l) {
+    final cover = _byId(v.effectiveCoverId).asset;
+    final country = _byId(v.photos.first.id).place!.countryName;
+    return ExpansionTile(
+      leading: _Thumb(cover, size: 48),
+      title: Text('${flagEmoji(v.countryCode)} $country · ${v.folderName()}'),
+      subtitle: Text('${v.cities.join(', ')} · ${v.photos.length}'),
+      children: [
+        // 표지 고르기: 사진을 누르면 이 방문의 표지가 된다(앱 안에만 저장).
+        SizedBox(
+          height: 72,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final pnt in v.photos.take(30))
+                GestureDetector(
+                  onTap: () {
+                    setState(() => v.coverId = pnt.id);
+                    _store?.setCover(Scope.visit, ScopeKey.visit(v), pnt.id);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: _Thumb(_byId(pnt.id).asset, size: 68, selected: pnt.id == v.effectiveCoverId),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        ListTile(
+          leading: const Icon(Icons.edit_note),
+          title: Text(l.tripNote),
+          onTap: () => _editNote(v, l),
+        ),
+        for (final city in v.cities) _cityActions(v, city, l),
+      ],
+    );
+  }
+
+  Widget _cityActions(Visit v, String city, AppLocalizations l) {
+    final assets = [
+      for (final pnt in v.photos.where((x) => x.city == city)) _byId(pnt.id).asset,
+    ];
+    final seg = _segments(v, city);
+    return ListTile(
+      title: Text('$city · ${assets.length}'),
+      subtitle: Text(seg.join(' / ')),
+      trailing: PopupMenuButton<String>(
+        onSelected: (k) async {
+          switch (k) {
+            case 'copy':
+              await _run('copy app ${seg.join('/')}', () async {
+                var ok = 0;
+                for (final a in assets) {
+                  await _organizer.copyToAppFolder(a, seg);
+                  ok++;
+                }
+                return 'copied $ok';
+              });
+            case 'move':
+              await _run('move app ${seg.join('/')}', () => _organizer.moveToAppFolder(assets, seg));
+            case 'picked':
+              await _run('copy picked ${seg.join('/')}', () => _organizer.copyToPickedFolder(assets, seg));
+            case 'note':
+              await _run('note to folder ${seg.join('/')}', () async {
+                final notes = await _store?.notesForVisit(v) ?? {};
+                final country = _byId(v.photos.first.id).place!.countryName;
+                final text = visitSidecarText(visit: v, countryName: country, notes: notes);
+                return _organizer.writeNoteToPickedFolder(seg, text);
+              });
+          }
+        },
+        itemBuilder: (_) => [
+          PopupMenuItem(value: 'copy', child: Text(l.copyToAppFolder)),
+          PopupMenuItem(value: 'move', child: Text(l.moveToAppFolder)),
+          PopupMenuItem(value: 'picked', child: Text(l.copyToPickedFolder)),
+          PopupMenuItem(value: 'note', child: Text(l.saveNoteToFolder)),
+        ],
+      ),
+    );
+  }
+}
+
+class _Thumb extends StatelessWidget {
+  const _Thumb(this.asset, {required this.size, this.selected = false});
+  final AssetEntity asset;
+  final double size;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List?>(
+      future: asset.thumbnailDataWithSize(const ThumbnailSize(200, 200)),
+      builder: (c, s) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          border: selected ? Border.all(color: Colors.teal, width: 3) : null,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: s.data == null ? const ColoredBox(color: Colors.black12) : Image.memory(s.data!, fit: BoxFit.cover),
+      ),
+    );
+  }
+}

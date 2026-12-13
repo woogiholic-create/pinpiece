@@ -1,0 +1,126 @@
+{
+  "@@locale": "en",
+  "appTitle": "PinPiece check",
+  "scanButton": "Scan photos",
+  "scanning": "Scanning {done} of {total}",
+  "@scanning": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "summary": "{photos} photos, {withGps} with location, {countries} countries, {cities} cities",
+  "@summary": {
+    "placeholders": {
+      "photos": {
+        "type": "int"
+      },
+      "withGps": {
+        "type": "int"
+      },
+      "countries": {
+        "type": "int"
+      },
+      "cities": {
+        "type": "int"
+      }
+    }
+  },
+  "noLocation": "No location",
+  "guessFromName": "Date from file name: {date}",
+  "@guessFromName": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "copyToAppFolder": "Copy to app folder",
+  "moveToAppFolder": "Move to app folder",
+  "copyToPickedFolder": "Copy to a folder I pick",
+  "folderLanguage": "Folder name language",
+  "permissionDenied": "Photo access was not allowed.",
+  "log": "Log",
+  "suggestedPlace": "Suggested: {place}",
+  "@suggestedPlace": {
+    "placeholders": {
+      "place": {
+        "type": "String"
+      }
+    }
+  },
+  "needsCheck": "Please check",
+  "noSuggestion": "No suggestion, place it yourself",
+  "tripNote": "How it felt",
+  "noteHint": "A line about this trip (optional)",
+  "save": "Save",
+  "saveNoteToFolder": "Save note into the picked folder",
+  "periodAll": "All photos",
+  "periodLast7Days": "Last 7 days",
+  "periodLastMonth": "Last month",
+  "periodCustom": "Pick dates",
+  "periodRange": "{from} – {to}",
+  "@periodRange": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "ruleCountryThenDate": "Country → date",
+  "ruleDateThenCountry": "Date_country",
+  "ruleCountryVisitCity": "Country → date city",
+  "ruleCountryCity": "Country → city",
+  "ruleYearCountryCity": "Year → country city",
+  "previewShow": "Show folder sample",
+  "previewHide": "Close sample",
+  "previewExample": "Showing example trips. Scan to see your own photos.",
+  "previewCount": "{n} photos",
+  "@previewCount": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "previewMore": "{n} more folders",
+  "@previewMore": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "changeFolder": "Change save folder",
+  "pickedFolderKept": "Your chosen folder is remembered",
+  "manageMedia": "Don't ask when moving",
+  "manageMediaOn": "Moving without confirm dialogs",
+  "planTitle": "Review folders",
+  "planHint": "Tap a folder to rename it, drag the handle to reorder. Giving two folders the same name merges them. Nothing changes until you tap Organize.",
+  "planNumbered": "Number folders in this order (01_, 02_)",
+  "planMerged": "merged",
+  "planEdited": "renamed",
+  "planReset": "Reset",
+  "planRun": "Organize like this",
+  "planRunning": "Organizing {done}/{total}",
+  "@planRunning": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "planReview": "Review and organize",
+  "planEditTitle": "Rename folder",
+  "cancel": "Cancel"
+}

@@ -1,0 +1,62 @@
+# PinPiece: 코드를 올리면 GitHub가 폰에 설치할 수 있는 APK를 만들어 준다.
+# 결과는 저장소의 Actions 탭 → 맨 위 실행 → 아래쪽 Artifacts 의 "pinpiece-apk" 에 있다.
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # 압축을 풀어 올릴 때 PinPiece/ 폴더째 올렸어도 찾아가도록
+      - name: 프로젝트 위치 찾기
+        run: |
+          f=$(find . -path ./.git -prune -o -name make_apk.py -path '*tools/*' -print | head -n1)
+          if [ -z "$f" ]; then echo "tools/make_apk.py 를 찾지 못했어요. 압축 안의 파일이 모두 올라갔는지 확인해 주세요."; exit 1; fi
+          echo "ROOT=$(dirname "$(dirname "$f")")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # 도시 DB는 GeoNames 공식 사이트에서 받아 만든다. 한 번 만들면 캐시에 둔다.
+      - name: 도시 DB 캐시
+        id: citydb
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ROOT }}/spike/assets/cities.sqlite
+          key: citydb-${{ hashFiles('**/tools/build_city_db.py') }}
+
+      - name: GeoNames 받기
+        if: steps.citydb.outputs.cache-hit != 'true'
+        working-directory: ${{ env.ROOT }}
+        run: |
+          mkdir -p geonames && cd geonames
+          base=https://download.geonames.org/export/dump
+          curl -fsSL -O $base/cities1000.zip
+          curl -fsSL -O $base/alternateNamesV2.zip
+          curl -fsSL -O $base/countryInfo.txt
+          unzip -o -q cities1000.zip
+          unzip -o -q alternateNamesV2.zip alternateNamesV2.txt
+
+      - name: APK 만들기
+        working-directory: ${{ env.ROOT }}
+        run: |
+          if [ -d geonames ]; then python3 tools/make_apk.py --geonames geonames; else python3 tools/make_apk.py; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pinpiece-apk
+          path: ${{ env.ROOT }}/spike/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error

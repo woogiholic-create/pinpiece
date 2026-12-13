@@ -1,0 +1,210 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+import '../l10n/gen/app_localizations.dart';
+import '../store/app_store.dart';
+import '../storage/folder_preview.dart';
+import '../storage/organizer.dart';
+import 'folder_plan.dart';
+
+enum PlanAction { copyToApp, moveToApp, copyToPicked }
+
+/// 정리 전 검토 화면. 만들어질 폴더를 먼저 보여 주고, 사용자가 이름·순서를 고친 뒤
+/// "이대로 정리"를 눌러야 실제로 복사·이동한다.
+class PlanPage extends StatefulWidget {
+  const PlanPage({
+    super.key,
+    required this.items,
+    required this.organizer,
+    required this.store,
+    required this.assetById,
+  });
+
+  final List<PlanItem> items;
+  final Organizer organizer;
+  final AppStore? store;
+  final AssetEntity Function(String id) assetById;
+
+  /// 사용자가 고친 이름을 저장해 둔 값으로 되살린다(원래 경로 → 고친 경로).
+  static Future<void> applySavedNames(AppStore? store, List<PlanItem> items) async {
+    final raw = await store?.setting('folder_names');
+    if (raw == null) return;
+    final saved = (jsonDecode(raw) as Map<String, dynamic>).map((k, v) => MapEntry(k, List<String>.from(v as List)));
+    for (final i in items) {
+      final s = saved[i.key];
+      if (s != null) i.rename(s);
+    }
+  }
+
+  @override
+  State<PlanPage> createState() => _PlanPageState();
+}
+
+class _PlanPageState extends State<PlanPage> {
+  late final List<PlanItem> _items = List.of(widget.items);
+  bool _numbered = false;
+  PlanAction _action = PlanAction.copyToApp;
+  bool _running = false;
+  int _done = 0;
+
+  int get _total => _items.fold(0, (n, i) => n + i.assetIds.length);
+
+  Future<void> _saveNames() async {
+    final raw = await widget.store?.setting('folder_names');
+    final saved = raw == null ? <String, dynamic>{} : jsonDecode(raw) as Map<String, dynamic>;
+    for (final i in widget.items) {
+      if (i.edited) {
+        saved[i.key] = i.segments;
+      } else {
+        saved.remove(i.key);
+      }
+    }
+    await widget.store?.setSetting('folder_names', jsonEncode(saved));
+  }
+
+  Future<void> _edit(PlanItem item, AppLocalizations l) async {
+    final ctrls = [for (final s in item.segments) TextEditingController(text: s)];
+    final result = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(l.planEditTitle),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final t in ctrls) TextField(controller: t, autofocus: t == ctrls.last),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, 'reset'), child: Text(l.planReset)),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(l.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(c, 'save'), child: Text(l.save)),
+        ],
+      ),
+    );
+    if (result == null) return;
+    setState(() {
+      if (result == 'reset') {
+        item.reset();
+      } else {
+        item.rename([for (final t in ctrls) t.text]);
+      }
+    });
+    await _saveNames();
+  }
+
+  Future<void> _run(AppLocalizations l) async {
+    setState(() {
+      _running = true;
+      _done = 0;
+    });
+    final paths = finalPaths(_items, numbered: _numbered);
+    final log = <String>[];
+    for (var k = 0; k < _items.length; k++) {
+      final assets = [for (final id in _items[k].assetIds) widget.assetById(id)];
+      final seg = paths[k];
+      String r;
+      switch (_action) {
+        case PlanAction.copyToApp:
+          var ok = 0;
+          for (final a in assets) {
+            if (await widget.organizer.copyToAppFolder(a, seg) != 'failed') ok++;
+          }
+          r = 'copied $ok/${assets.length}';
+        case PlanAction.moveToApp:
+          r = await widget.organizer.moveToAppFolder(assets, seg);
+        case PlanAction.copyToPicked:
+          r = await widget.organizer.copyToPickedFolder(assets, seg);
+      }
+      log.add('${seg.join('/')}: $r');
+      if (!mounted) return;
+      setState(() => _done += assets.length);
+      if (r == 'cancelled' || r == 'declined') break; // 폴더 선택·확인 창을 취소하면 멈춘다
+    }
+    if (!mounted) return;
+    setState(() => _running = false);
+    Navigator.pop(context, log);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final paths = finalPaths(_items, numbered: _numbered);
+    final merged = mergedPaths(paths);
+    final tree = previewLines(
+      widget.organizer.appFolder,
+      [for (var k = 0; k < _items.length; k++) FolderEntry(paths[k], _items[k].assetIds.length)]
+        ..sort((a, b) => a.segments.join('/').compareTo(b.segments.join('/'))),
+      maxFolders: 40,
+      countLabel: l.previewCount,
+      moreLabel: l.previewMore,
+    );
+    return Scaffold(
+      appBar: AppBar(title: Text(l.planTitle)),
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Text(l.planHint, style: Theme.of(context).textTheme.bodySmall),
+        ),
+        SwitchListTile(
+          title: Text(l.planNumbered),
+          value: _numbered,
+          onChanged: _running ? null : (v) => setState(() => _numbered = v),
+        ),
+        Expanded(
+          child: ReorderableListView(
+            buildDefaultDragHandles: !_running,
+            onReorder: (from, to) => setState(() {
+              if (to > from) to -= 1;
+              _items.insert(to, _items.removeAt(from));
+            }),
+            children: [
+              for (var k = 0; k < _items.length; k++)
+                ListTile(
+                  key: ValueKey(_items[k].key),
+                  title: Text(paths[k].join(' / ')),
+                  subtitle: Text([
+                    l.previewCount(_items[k].assetIds.length),
+                    if (_items[k].edited) l.planEdited,
+                    if (merged.contains(paths[k].join('/'))) l.planMerged,
+                  ].join(' · ')),
+                  onTap: _running ? null : () => _edit(_items[k], l),
+                  trailing: const Icon(Icons.drag_handle),
+                ),
+            ],
+          ),
+        ),
+        ExpansionTile(
+          title: Text(l.previewShow),
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                for (final line in tree) Text(line, style: const TextStyle(fontFamily: 'monospace', height: 1.4)),
+              ]),
+            ),
+          ],
+        ),
+      ]),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SegmentedButton<PlanAction>(
+              segments: [
+                ButtonSegment(value: PlanAction.copyToApp, label: Text(l.copyToAppFolder)),
+                ButtonSegment(value: PlanAction.moveToApp, label: Text(l.moveToAppFolder)),
+                ButtonSegment(value: PlanAction.copyToPicked, label: Text(l.copyToPickedFolder)),
+              ],
+              selected: {_action},
+              onSelectionChanged: _running ? null : (s) => setState(() => _action = s.first),
+            ),
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: _running || _items.isEmpty ? null : () => _run(l),
+              child: Text(_running ? l.planRunning(_done, _total) : l.planRun),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,30 @@
+name: spike
+description: PinPiece 1주차 기술 확인용 앱. 사진 위치 읽기, 나라/도시 판정, 복사·이동, 앨범·폴더 정리를 실기기에서 확인한다.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any
+  photo_manager: any
+  permission_handler: any
+  sqflite: any
+  path: any
+  file_picker: any
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  generate: true
+  assets:
+    # tools/build_city_db.py 로 만든 cities.sqlite 를 여기에 둔다
+    - assets/

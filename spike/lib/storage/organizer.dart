@@ -1,0 +1,151 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:path/path.dart' as p;
+import 'package:photo_manager/photo_manager.dart';
+
+import 'storage_channel.dart';
+
+/// 플랫폼별 정리 동작을 한곳에 모은다. 1주차 확인용이라 오류는 그대로 올린다.
+class Organizer {
+  Organizer({this.appFolder = '여행사진', this.onPicked});
+
+  final String appFolder;
+
+  /// 폴더를 새로 고르면 불린다. 앱 DB에 저장해 두었다가 다음 실행 때 [restorePicked]로 되살린다.
+  final Future<void> Function(String picked)? onPicked;
+
+  /// 저장해 둔 폴더를 되살린다. 안드로이드는 영구 권한이 아직 있을 때만 쓴다.
+  Future<bool> restorePicked(String? picked) async {
+    if (picked == null) return false;
+    if (Platform.isAndroid) {
+      if (!await AndroidStorage.hasTreePermission(picked)) return false;
+      _pickedTree = picked;
+    } else {
+      if (!await Directory(picked).exists()) return false;
+      _pickedDir = picked;
+    }
+    return true;
+  }
+
+  /// 다음 정리 때 폴더를 다시 고르게 한다("저장 폴더 바꾸기").
+  void forgetPicked() {
+    _pickedTree = null;
+    _pickedDir = null;
+  }
+
+  bool get hasPicked => _pickedTree != null || _pickedDir != null;
+
+  Future<String?> _tree() async {
+    if (_pickedTree != null) return _pickedTree;
+    final t = await AndroidStorage.pickTree();
+    if (t != null) {
+      _pickedTree = t;
+      await onPicked?.call(t);
+    }
+    return t;
+  }
+
+  Future<String?> _dir() async {
+    if (_pickedDir != null) return _pickedDir;
+    final d = await FilePicker.platform.getDirectoryPath();
+    if (d != null) {
+      _pickedDir = d;
+      await onPicked?.call(d);
+    }
+    return d;
+  }
+
+  /// iOS 에서 이번 실행 중 만든 폴더·앨범. 확인용이라 기존 앨범 재사용은 아직 안 함.
+  final Map<String, AssetPathEntity> _iosPaths = {};
+
+  /// 앱 폴더로 복사. 안드로이드는 실제 파일 복사, iOS 는 앨범에 넣기(복제 없음).
+  Future<String> copyToAppFolder(AssetEntity a, List<String> segments) async {
+    if (Platform.isAndroid) {
+      final rel = 'Pictures/$appFolder/${segments.join('/')}/';
+      final uri = await AndroidStorage.copyToAppFolder(a.id, rel);
+      return uri ?? 'failed';
+    }
+    final album = await _iosAlbum(segments);
+    await PhotoManager.editor.copyAssetToPath(asset: a, pathEntity: album);
+    return 'album:${segments.join('/')}';
+  }
+
+  /// 앱 폴더로 이동. 안드로이드는 경로 변경(시스템 확인 창), iOS 는 앨범 정리와 같다.
+  Future<String> moveToAppFolder(List<AssetEntity> assets, List<String> segments) async {
+    if (Platform.isAndroid) {
+      final rel = 'Pictures/$appFolder/${segments.join('/')}/';
+      final n = await AndroidStorage.moveInMediaStore(assets.map((a) => a.id).toList(), rel);
+      return n == null ? 'declined' : 'moved $n';
+    }
+    for (final a in assets) {
+      await copyToAppFolder(a, segments);
+    }
+    return 'album ${assets.length}';
+  }
+
+  String? _pickedTree;
+  String? _pickedDir;
+
+  /// 사용자가 고른 폴더로 복사.
+  Future<String> copyToPickedFolder(List<AssetEntity> assets, List<String> segments) async {
+    if (Platform.isAndroid) {
+      final tree = await _tree();
+      if (tree == null) return 'cancelled';
+      var ok = 0;
+      for (final a in assets) {
+        if (await AndroidStorage.copyToTree(a.id, tree, segments) != null) ok++;
+      }
+      return 'copied $ok/${assets.length}';
+    }
+    // iOS: 파일 앱 폴더 선택. 보안 범위 접근이 유지되는지가 1주차 확인 항목.
+    final dir = await _dir();
+    if (dir == null) return 'cancelled';
+    final target = Directory(p.joinAll([dir, ...segments]));
+    await target.create(recursive: true);
+    var ok = 0;
+    for (final a in assets) {
+      final f = await a.originFile;
+      if (f == null) continue;
+      final name = (await a.titleAsync).isNotEmpty ? await a.titleAsync : '${a.id}.jpg';
+      await f.copy(p.join(target.path, name));
+      ok++;
+    }
+    return 'copied $ok/${assets.length}';
+  }
+
+  /// 고른 폴더 안 [segments] 폴더에 여행기록.txt 를 쓴다. 고른 폴더가 없으면 먼저 고르게 한다.
+  /// 앱 폴더(안드로이드 Pictures, iOS 사진 앨범)에는 텍스트 파일을 둘 수 없다.
+  Future<String> writeNoteToPickedFolder(List<String> segments, String text,
+      {String fileName = '여행기록.txt'}) async {
+    if (Platform.isAndroid) {
+      final tree = await _tree();
+      if (tree == null) return 'cancelled';
+      final uri = await AndroidStorage.writeTextToTree(tree, segments, fileName, text);
+      return uri ?? 'failed';
+    }
+    final dir = await _dir();
+    if (dir == null) return 'cancelled';
+    final target = Directory(p.joinAll([dir, ...segments]));
+    await target.create(recursive: true);
+    final f = File(p.join(target.path, fileName));
+    await f.writeAsString(text, flush: true);
+    return f.path;
+  }
+
+  Future<AssetPathEntity> _iosAlbum(List<String> segments) async {
+    final key = segments.join('/');
+    final cached = _iosPaths[key];
+    if (cached != null) return cached;
+    AssetPathEntity? parent = _iosPaths[appFolder] ??=
+        (await PhotoManager.editor.darwin.createFolder(appFolder))!;
+    for (var i = 0; i < segments.length - 1; i++) {
+      final k = segments.sublist(0, i + 1).join('/');
+      parent = _iosPaths[k] ??=
+          (await PhotoManager.editor.darwin.createFolder(segments[i], parent: parent))!;
+    }
+    final album = (await PhotoManager.editor.darwin.createAlbum(segments.last, parent: parent))!;
+    _iosPaths[key] = album;
+    return album;
+  }
+}

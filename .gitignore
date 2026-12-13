@@ -1,0 +1,14 @@
+# Flutter
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+spike/lib/l10n/gen/
+# 도시 DB는 GeoNames로 직접 만든다
+spike/assets/cities.sqlite
+# Python
+__pycache__/
+# IDE
+.idea/
+.vscode/
+*.iml

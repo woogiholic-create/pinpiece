@@ -1,0 +1,9 @@
+<!-- android/app/src/main/AndroidManifest.xml 의 <manifest> 바로 아래에 넣는다. -->
+<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+<uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+<uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+<!-- "미디어 관리" 특별 권한(Android 12+). 사용자가 설정에서 한 번 켜면 이동할 때 확인 창이 뜨지 않는다 -->
+<uses-permission android:name="android.permission.MANAGE_MEDIA" />
+
+<!-- android/app/build.gradle(.kts) 의 defaultConfig: minSdk = 29 -->
