@@ -48,7 +48,7 @@ class Organizer {
 
   Future<String?> _dir() async {
     if (_pickedDir != null) return _pickedDir;
-    final d = await FilePicker.platform.getDirectoryPath();
+    final d = await FilePicker.getDirectoryPath();
     if (d != null) {
       _pickedDir = d;
       await onPicked?.call(d);

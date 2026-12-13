@@ -16,7 +16,7 @@ dependencies:
   permission_handler: any
   sqflite: any
   path: any
-  file_picker: any
+  file_picker: ^13.6.3
 
 dev_dependencies:
   flutter_test:
