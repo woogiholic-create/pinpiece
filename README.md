@@ -2,9 +2,7 @@
 
 PinPiece(지도 핀 + 조각): 폰 사진의 GPS로 여행 사진을 나라·방문·도시별로 정리하는 앱.
 
-> 이 코드는 아직 한 번도 빌드하지 않았습니다. 코드를 만든 환경에 Flutter가 없었기 때문입니다.
-> 처음 `flutter analyze` 에서 작은 오류가 나올 수 있으니, 오류 메시지를 그대로 보내 주면 고칩니다.
-> 도시 DB 변환 스크립트(`tools/`)만 견본 데이터로 테스트를 통과했습니다.
+> GitHub Actions 에서 안드로이드 debug APK 빌드가 통과했습니다(2026-12-13). 실기기 동작은 아직 확인 전이고, iOS 는 빌드해 보지 않았습니다.
 
 ## 들어 있는 것
 | 경로 | 내용 |
@@ -23,13 +21,11 @@ PinPiece(지도 핀 + 조각): 폰 사진의 GPS로 여행 사진을 나라·방
 | `.github/workflows/build-apk.yml` | GitHub에서 APK 자동 빌드 (같은 내용이 `github-workflow/` 에도 있음) |
 | `docs/week1-device-checklist.md` | 실기기 점검표 |
 
-## 폰에서 테스트하기: GitHub가 APK를 만들어 줌 (PC에 설치할 것 없음)
-1. 압축을 풀고, **PinPiece 폴더 안의 내용물**을 개인 저장소 `woogiholic-create/pinpiece` 에 올립니다. 저장소 첫 화면 → **Add file → Upload files** → 폴더 안의 파일과 폴더를 모두 끌어다 놓고 **Commit changes**.
-2. 끌어다 놓기로는 이름이 점(.)으로 시작하는 `.github` 폴더가 빠질 수 있습니다. 그래서 설정 파일은 손으로 한 번 만듭니다. **Add file → Create new file** → 파일 이름 칸에 `.github/workflows/build-apk.yml` 을 입력 → 내용 칸에 `github-workflow/build-apk.yml` 파일 내용을 그대로 붙여 넣고 **Commit changes**. (이미 `.github/workflows/build-apk.yml` 이 보이면 건너뜁니다.)
-3. 저장소 위쪽 **Actions** 탭을 엽니다. "Build APK"가 돌기 시작하고, 처음에는 도시 DB까지 만들어서 시간이 좀 걸립니다. 안 돌면 왼쪽 **Build APK → Run workflow** 를 누릅니다.
-4. 초록 체크가 뜨면 그 실행을 눌러 아래 **Artifacts** 의 `pinpiece-apk` 를 받습니다. 압축을 풀면 `app-debug.apk` 가 있습니다.
-5. 폰에서 그 APK를 열어 설치합니다. 처음 한 번 "출처를 알 수 없는 앱 설치"를 허용해야 합니다.
-6. 빨간 X가 뜨면 그 실행을 열고 실패한 단계의 마지막 줄들을 복사해 보내 주세요. 고친 파일을 다시 올리면 새 APK가 만들어집니다.
+## 폰에서 테스트하기
+- 저장소: `woogiholic-create/pinpiece` (개인 계정, 비공개)
+- main 에 올리면 GitHub Actions 가 APK를 만들어 **Releases → "PinPiece 테스트 빌드"** 에 `pinpiece-debug.apk` 로 올립니다. 폰 브라우저에서 GitHub에 로그인한 채 그 파일을 눌러 받고 설치합니다(처음 한 번 "출처를 알 수 없는 앱 설치" 허용).
+- 빌드가 실패하면 Actions 탭에서 실패한 단계의 마지막 줄들을 확인합니다.
+- 압축 파일로 받아 새 저장소에 올릴 때는 `.github` 폴더가 빠지지 않게 **Add file → Create new file** 로 `.github/workflows/build-apk.yml` 을 만들고 `github-workflow/build-apk.yml` 내용을 붙여 넣습니다.
 
 ## PC에서 직접 APK 만들기 (명령 한 줄)
 1. Flutter(https://docs.flutter.dev/get-started/install)와 Android Studio를 설치하고, Android Studio를 한 번 열어 SDK 설치를 마칩니다. 새 터미널에서 `flutter doctor --android-licenses` 로 라이선스에 동의합니다.
