@@ -46,9 +46,11 @@ def patch_min_sdk():
             continue
         s = open(path, encoding="utf-8").read()
         s2 = re.sub(r"minSdk(Version)?\s*=?\s*[\w.]+", lambda m: "minSdk = 29" if name.endswith("kts") else "minSdkVersion 29", s, count=1)
+        # permission_handler 최신판은 Android SDK 37 이상으로 컴파일해야 한다(설치 기기 범위와는 무관).
+        s2 = re.sub(r"compileSdk(Version)?\s*=?\s*[\w.]+", lambda m: "compileSdk = 37" if name.endswith("kts") else "compileSdkVersion 37", s2, count=1)
         if s2 != s:
             open(path, "w", encoding="utf-8").write(s2)
-            print(f"minSdk 29: {name}")
+            print(f"minSdk 29, compileSdk 37: {name}")
         return
     sys.exit("android/app/build.gradle 을 찾지 못했어요.")
 
