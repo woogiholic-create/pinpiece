@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPIKE = os.path.join(ROOT, "spike")
@@ -37,6 +38,9 @@ def patch_manifest():
     s = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1) + "\n" + perms, s, count=1)
     open(path, "w", encoding="utf-8").write(s)
     print("권한 추가: AndroidManifest.xml")
+
+
+WORLD_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_admin_0_countries.geojson"
 
 
 def patch_min_sdk():
@@ -69,6 +73,15 @@ def main():
         if not a.geonames:
             sys.exit("도시 DB가 없어요. --geonames 로 GeoNames 파일 폴더를 알려 주세요.")
         run([sys.executable, os.path.join(ROOT, "tools", "build_city_db.py"), "--dump", a.geonames, "--out", db], cwd=ROOT)
+
+    # 여행 지도용 나라 경계선(Natural Earth, 퍼블릭 도메인). 받지 못해도 지도는 점만으로 뜬다.
+    world = os.path.join(SPIKE, "assets", "world.geojson")
+    if not os.path.exists(world):
+        try:
+            urllib.request.urlretrieve(WORLD_URL, world)
+            print(f"세계지도 받음: {os.path.getsize(world) // 1024}KB")
+        except Exception as e:  # noqa: BLE001
+            print(f"세계지도를 받지 못했어요({e}). 지도에는 점만 보여요.")
 
     if not os.path.isdir(os.path.join(SPIKE, "android")):
         run(["flutter", "create", "--org", "dev.pinpiece", "--project-name", "spike", "--platforms", "android,ios", "."])

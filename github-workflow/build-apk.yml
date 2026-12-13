@@ -59,6 +59,12 @@ jobs:
         run: |
           if [ -d geonames ]; then python3 tools/make_apk.py --geonames geonames; else python3 tools/make_apk.py; fi
 
+      # 단위 테스트. 실패해도 APK는 올리고, 결과는 이 단계 로그에서 본다.
+      - name: 테스트
+        continue-on-error: true
+        working-directory: ${{ env.ROOT }}/spike
+        run: flutter test
+
       - uses: actions/upload-artifact@v4
         with:
           name: pinpiece-apk

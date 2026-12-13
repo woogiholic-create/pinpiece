@@ -48,5 +48,22 @@
   "planRunning": "정리 중 {done}/{total}장",
   "planReview": "검토하고 정리하기",
   "planEditTitle": "폴더 이름 고치기",
-  "cancel": "취소"
+  "cancel": "취소",
+  "mapTitle": "여행 지도",
+  "mapNoData": "위치가 있는 사진이 없어요",
+  "mapNoOutline": "세계지도 파일이 없어 위치 점만 보여요",
+  "organizeButton": "정리하기 · 폴더 {n}개",
+  "organizeNeedScan": "사진을 스캔하면 정리할 수 있어요",
+  "organizeNothing": "정리할 여행이 없어요",
+  "emptyNoPhotos": "이 기간에 찍은 사진이 없어요.",
+  "widenPeriod": "기간을 전체로 바꾸기",
+  "emptyNoGps": "위치 정보가 있는 사진이 없어서 나라를 알 수 없어요. 아래 위치 모름 목록을 확인해 주세요.",
+  "emptyOnlyHome": "모두 {country}에서 찍은 사진이라 여행으로 묶지 않았어요. 국내 사진도 정리하려면 아래 버튼을 눌러 주세요.",
+  "includeHome": "국내 사진도 정리하기",
+  "limitedNotice": "사진 접근이 '일부만 허용'이라 {n}장만 보여요. 전체를 정리하려면 설정에서 '모두 허용'을 골라 주세요.",
+  "allowAll": "사진 전체 허용하러 가기",
+  "saveTo": "저장 위치: Pictures/{folder}",
+  "pickedKept": "고른 폴더 기억 중",
+  "pickedNone": "고른 폴더 없음",
+  "pickedLost": "고른 폴더 권한이 사라져 다시 골라야 해요"
 }

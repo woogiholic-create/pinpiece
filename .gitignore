@@ -6,6 +6,8 @@ build/
 spike/lib/l10n/gen/
 # 도시 DB는 GeoNames로 직접 만든다
 spike/assets/cities.sqlite
+# 세계지도는 빌드 때 Natural Earth에서 받는다
+spike/assets/world.geojson
 # Python
 __pycache__/
 # IDE

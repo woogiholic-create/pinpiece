@@ -11,6 +11,7 @@ import 'clues/filename_date.dart';
 import 'clues/suggest.dart';
 import 'geo/city_db.dart';
 import 'geo/visits.dart';
+import 'map/world_map_page.dart';
 import 'plan/folder_plan.dart';
 import 'plan/plan_page.dart';
 import 'l10n/gen/app_localizations.dart';
@@ -45,11 +46,13 @@ class SpikeApp extends StatelessWidget {
 }
 
 class Scanned {
-  Scanned(this.asset, this.takenAt, this.place, this.nameDate);
+  Scanned(this.asset, this.takenAt, this.place, this.nameDate, {this.lat, this.lon});
   final AssetEntity asset;
   final DateTime takenAt;
   final Place? place;
   final DateTime? nameDate;
+  final double? lat;
+  final double? lon;
 }
 
 class ScanPage extends StatefulWidget {
@@ -76,6 +79,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   PeriodPreset _preset = PeriodPreset.all;
   DateTime? _customStart;
   DateTime? _customEnd;
+  bool _scanned = false;
+  bool _limited = false; // 사진 접근이 '일부만 허용'
+  bool _includeHome = false; // 국내(집 나라) 사진도 정리
+  String? _home;
+  List<PhotoPoint> _points = [];
+  String? _pickedSaved; // 저장해 둔 고른 폴더(권한이 사라졌는지 보려고)
 
   @override
   void initState() {
@@ -100,21 +109,60 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final s = await AppStore.open();
     _store = s;
     // 한 번 고른 폴더와 폴더 규칙은 기억해서 다시 묻지 않는다.
-    final kept = await _organizer.restorePicked(await s.setting('picked_folder'));
+    _pickedSaved = await s.setting('picked_folder');
+    final kept = await _organizer.restorePicked(_pickedSaved);
     final rule = await s.setting('folder_rule');
+    final includeHome = await s.setting('include_home') == '1';
     final manage = Platform.isAndroid && await AndroidStorage.canManageMedia();
     if (!mounted) return;
     setState(() {
       _rule = FolderRule.values.firstWhere((r) => r.name == rule, orElse: () => _rule);
       _manageMedia = manage;
+      _includeHome = includeHome;
     });
-    _addLog('picked folder kept: $kept, manage media: $manage');
+    // none: 아직 고른 적 없음, kept: 기억함, lost: 저장은 됐지만 권한이 사라짐(앱 재설치 등)
+    final picked = _pickedSaved == null ? 'none' : (kept ? 'kept' : 'lost');
+    _addLog('picked folder: $picked, manage media: $manage');
   }
 
   Future<void> _refreshManageMedia() async {
     if (!Platform.isAndroid) return;
     final m = await AndroidStorage.canManageMedia();
     if (mounted) setState(() => _manageMedia = m);
+  }
+
+  /// '일부만 허용'에서 설정으로 보내 전체 허용을 고르게 한다. 돌아오면 다시 스캔하면 된다.
+  Future<void> _allowAllPhotos() async {
+    await PhotoManager.openSetting();
+  }
+
+  Future<void> _setIncludeHome(bool v) async {
+    setState(() => _includeHome = v);
+    await _store?.setSetting('include_home', v ? '1' : '0');
+    if (_scanned) await _regroup();
+  }
+
+  /// 스캔한 사진으로 방문을 다시 묶는다(국내 포함을 바꿀 때 다시 스캔하지 않도록).
+  Future<void> _regroup() async {
+    _visits = groupVisits(_points, homeCountry: _home, includeHome: _includeHome);
+    final loose = [
+      for (final s in _items.where((s) => s.place == null))
+        LoosePhoto(id: s.asset.id, takenAt: s.takenAt, nameDate: s.nameDate),
+    ];
+    _suggestions = {for (final g in suggestForLoosePhotos(loose, _visits)) g.photoId: g};
+    // 앱 안에 저장해 둔 표지를 다시 불러온다.
+    for (final v in _visits) {
+      v.coverId = await _store?.cover(Scope.visit, ScopeKey.visit(v));
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _openMap() {
+    final photos = [
+      for (final s in _items)
+        if (s.lat != null && s.place != null) MapPhoto(s.lat!, s.lon!, s.place!.countryCode, s.place!.countryName),
+    ];
+    Navigator.push(context, MaterialPageRoute(builder: (_) => WorldMapPage(photos: photos)));
   }
 
   void _addLog(String s) {
@@ -131,6 +179,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     var ps = await PhotoManager.getPermissionState(requestOption: option);
     if (!ps.hasAccess) ps = await PhotoManager.requestPermissionExtend(requestOption: option);
     _addLog('photo permission: $ps');
+    setState(() => _limited = ps == PermissionState.limited);
     if (!ps.hasAccess) {
       _addLog(l.permissionDenied);
       return;
@@ -162,7 +211,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     }
     final paths = await PhotoManager.getAssetPathList(type: RequestType.image, onlyAll: true, filterOption: filter);
     if (paths.isEmpty) {
-      setState(() => _busy = false);
+      setState(() {
+        _busy = false;
+        _scanned = true;
+        _visits = [];
+      });
       return;
     }
     final all = paths.first;
@@ -183,11 +236,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         if (lat != 0 || lon != 0) {
           place = await db.nearest(lat, lon, lang: _nameLang);
         }
-        _items.add(Scanned(a, a.createDateTime, place, place == null ? nameDate : null));
+        _items.add(Scanned(a, a.createDateTime, place, place == null ? nameDate : null,
+            lat: place == null ? null : lat, lon: place == null ? null : lon));
       }
       setState(() => _done = checked);
     }
-    final points = [
+    _points = [
       for (final s in _items)
         PhotoPoint(id: s.asset.id, takenAt: s.takenAt, countryCode: s.place?.countryCode, city: s.place?.cityName),
     ];
@@ -195,24 +249,17 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     // 기간을 좁힌 스캔이면(여행 중 7일만 고르면 여행지가 1등이 되므로) 저장된 값이나 폰 지역 설정을 쓴다.
     String? home;
     if (period.isAll) {
-      home = mostFrequentCountry(points);
+      home = mostFrequentCountry(_points);
       if (home != null) await _store?.setSetting('home_country', home);
     } else {
       home = await _store?.setting('home_country') ?? _localeCountry();
     }
     _addLog('home country $home');
-    _visits = groupVisits(points, homeCountry: home);
-    final loose = [
-      for (final s in _items.where((s) => s.place == null))
-        LoosePhoto(id: s.asset.id, takenAt: s.takenAt, nameDate: s.nameDate),
-    ];
-    _suggestions = {for (final g in suggestForLoosePhotos(loose, _visits)) g.photoId: g};
-    // 앱 안에 저장해 둔 표지를 다시 불러온다.
-    for (final v in _visits) {
-      v.coverId = await _store?.cover(Scope.visit, ScopeKey.visit(v));
-    }
+    _home = home;
+    _scanned = true;
+    await _regroup();
     _addLog('scan ${_items.length} photos in ${sw.elapsedMilliseconds}ms, '
-        'visits ${_visits.length}, suggestions ${_suggestions.length}/${loose.length}');
+        'visits ${_visits.length}, suggestions ${_suggestions.length}, include home $_includeHome');
     setState(() => _busy = false);
   }
 
@@ -404,6 +451,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         title: Text(l.appTitle),
         actions: [
           IconButton(
+            tooltip: l.mapTitle,
+            icon: const Icon(Icons.public),
+            onPressed: _items.isEmpty ? null : _openMap,
+          ),
+          IconButton(
             tooltip: l.log,
             icon: const Icon(Icons.copy_all),
             onPressed: () => Clipboard.setData(ClipboardData(text: _log.join('\n'))),
@@ -461,10 +513,22 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                       child: Text(l.manageMedia),
                     ),
           ]),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(l.includeHome),
+            value: _includeHome,
+            onChanged: _busy ? null : _setIncludeHome,
+          ),
+          Text(
+            '${l.saveTo(_organizer.appFolder)} · ${_organizer.hasPicked ? l.pickedKept : (_pickedSaved != null ? l.pickedLost : l.pickedNone)}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
           if (_showSample) _samplePanel(l),
           if (_busy) Text(l.scanning(_done, _total)),
+          if (_limited) _notice(l.limitedNotice(_items.length), l.allowAll, _allowAllPhotos),
           if (_items.isNotEmpty)
             Text(l.summary(_items.length, withGps, countries.length, cities.length)),
+          if (_scanned && !_busy && _visits.isEmpty) _emptyReason(l, withGps),
           const Divider(),
           for (final v in _visits) _visitTile(v, l),
           if (noGps.isNotEmpty)
@@ -484,7 +548,43 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           for (final line in _log.take(100)) Text(line, style: const TextStyle(fontSize: 11)),
         ],
       ),
+      // 정리 실행은 언제나 화면 아래에 있다: 정리하기 → 검토 화면 → 이대로 정리
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+            icon: const Icon(Icons.auto_awesome_mosaic),
+            label: Text(!_scanned
+                ? l.organizeNeedScan
+                : _visits.isEmpty
+                    ? l.organizeNothing
+                    : l.organizeButton(_planItems().length)),
+            onPressed: _busy || _visits.isEmpty ? null : _openPlan,
+          ),
+        ),
+      ),
     );
+  }
+
+  Widget _notice(String text, String action, VoidCallback onPressed) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(text),
+            const SizedBox(height: 6),
+            OutlinedButton(onPressed: onPressed, child: Text(action)),
+          ]),
+        ),
+      );
+
+  /// 정리할 여행이 없을 때 이유를 쉬운 말로 보여 준다.
+  Widget _emptyReason(AppLocalizations l, int withGps) {
+    if (_items.isEmpty) return _notice(l.emptyNoPhotos, l.widenPeriod, () => setState(() => _preset = PeriodPreset.all));
+    if (withGps == 0) return Card(child: Padding(padding: const EdgeInsets.all(12), child: Text(l.emptyNoGps)));
+    final homeName = _items.firstWhere((s) => s.place?.countryCode == _home, orElse: () => _items.first).place?.countryName ?? '';
+    if (!_includeHome) return _notice(l.emptyOnlyHome(homeName), l.includeHome, () => _setIncludeHome(true));
+    return Card(child: Padding(padding: const EdgeInsets.all(12), child: Text(l.emptyNoGps)));
   }
 
   Widget _visitTile(Visit v, AppLocalizations l) {

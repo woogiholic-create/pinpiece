@@ -122,5 +122,50 @@
   },
   "planReview": "Review and organize",
   "planEditTitle": "Rename folder",
-  "cancel": "Cancel"
+  "cancel": "Cancel",
+  "mapTitle": "Travel map",
+  "mapNoData": "No photos with location",
+  "mapNoOutline": "World outline file missing, showing dots only",
+  "organizeButton": "Organize · {n} folders",
+  "@organizeButton": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "organizeNeedScan": "Scan photos to organize",
+  "organizeNothing": "No trips to organize",
+  "emptyNoPhotos": "No photos in this period.",
+  "widenPeriod": "Use all dates",
+  "emptyNoGps": "No photos have a location, so countries are unknown. Check the no-location list below.",
+  "emptyOnlyHome": "All photos were taken in {country}, so they weren't grouped as trips. Tap below to organize home photos too.",
+  "@emptyOnlyHome": {
+    "placeholders": {
+      "country": {
+        "type": "String"
+      }
+    }
+  },
+  "includeHome": "Organize home-country photos too",
+  "limitedNotice": "Photo access is limited, so only {n} photos are visible. Choose Allow all in settings to organize everything.",
+  "@limitedNotice": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "allowAll": "Allow all photos",
+  "saveTo": "Saved to Pictures/{folder}",
+  "@saveTo": {
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
+  "pickedKept": "picked folder remembered",
+  "pickedNone": "no picked folder",
+  "pickedLost": "picked folder access lost, pick again"
 }

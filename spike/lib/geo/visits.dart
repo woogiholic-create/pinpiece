@@ -55,11 +55,13 @@ class Visit {
 /// - 그 사이에 집에서 찍은 사진이 없고 [tripGap] 안이면 같은 방문
 ///   (스위스 → 이탈리아 → 스위스처럼 다른 나라를 거쳐도, 2월 말~3월 초처럼 달이 바뀌어도 한 번의 여행)
 /// - 집에서 찍은 사진이 사이에 있거나 [tripGap]보다 길게 비면 새 방문
+/// [includeHome]이면 집(국내) 사진도 [maxGap] 기준으로 묶어 정리 대상에 넣는다.
 List<Visit> groupVisits(
   List<PhotoPoint> photos, {
   String? homeCountry,
   Duration maxGap = const Duration(days: 3),
   Duration tripGap = const Duration(days: 10),
+  bool includeHome = false,
 }) {
   final located = photos.where((p) => p.countryCode != null).toList()
     ..sort((a, b) => a.takenAt.compareTo(b.takenAt));
@@ -68,15 +70,19 @@ List<Visit> groupVisits(
   final open = <String, Visit>{};
   DateTime? lastHome;
   for (final p in located) {
-    if (p.countryCode == home) {
+    final atHome = p.countryCode == home;
+    if (atHome && !includeHome) {
       lastHome = p.takenAt;
       continue;
     }
     final current = open[p.countryCode!];
     final gap = current == null ? null : p.takenAt.difference(current.end);
     final homeBetween = current != null && lastHome != null && lastHome.isAfter(current.end);
-    if (current != null && (gap! <= maxGap || (!homeBetween && gap <= tripGap))) {
-      current.add(p);
+    // 국내 사진은 [maxGap] 안으로 이어질 때만 한 묶음(집 사진은 매일 있으니 여행 규칙을 쓰지 않는다).
+    final joins = current != null && (gap! <= maxGap || (!atHome && !homeBetween && gap <= tripGap));
+    if (atHome) lastHome = p.takenAt;
+    if (joins) {
+      current!.add(p);
     } else {
       final v = Visit(p.countryCode!, p);
       visits.add(v);
