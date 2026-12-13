@@ -1,15 +1,19 @@
 # PinPiece: 코드를 올리면 GitHub가 폰에 설치할 수 있는 APK를 만들어 준다.
-# 결과는 저장소의 Actions 탭 → 맨 위 실행 → 아래쪽 Artifacts 의 "pinpiece-apk" 에 있다.
+# main 에 올리면 저장소의 Releases → "PinPiece 테스트 빌드" 에 pinpiece-debug.apk 가 올라가 폰에서 바로 받을 수 있다.
+# 다른 브랜치는 Actions 탭 → 실행 → Artifacts 의 "pinpiece-apk" 에 있다.
 name: Build APK
 
 on:
   push:
+    branches: ['**']   # 태그(Release)는 다시 빌드하지 않는다
   workflow_dispatch:
 
 jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write   # Releases 에 APK 올리기
     steps:
       - uses: actions/checkout@v4
 
@@ -60,3 +64,15 @@ jobs:
           name: pinpiece-apk
           path: ${{ env.ROOT }}/spike/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
+
+      # 폰 브라우저에서 눌러 바로 설치할 수 있도록 Releases 에도 올린다(항상 최신 하나만 남김).
+      - name: Releases 에 올리기
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$ROOT/spike/build/app/outputs/flutter-apk/app-debug.apk" pinpiece-debug.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest pinpiece-debug.apk --target "$GITHUB_SHA" \
+            --title "PinPiece 테스트 빌드" \
+            --notes "main 최신 코드(${GITHUB_SHA::7})로 만든 테스트용 APK. 폰에서 pinpiece-debug.apk 를 눌러 받고 설치하세요."
