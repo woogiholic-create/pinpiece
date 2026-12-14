@@ -129,5 +129,6 @@
   "photosHint": "정리할 사진만 한 장씩 골라요",
   "photosPicked": "{n}장 골랐어요",
   "photosClear": "선택 해제",
-  "photosDone": "{n}장 고르기"
+  "photosDone": "{n}장 고르기",
+  "coverHint": "사진을 눌러 표지를 바꿔요"
 }

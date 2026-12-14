@@ -310,5 +310,6 @@
         "type": "int"
       }
     }
-  }
+  },
+  "coverHint": "Tap a photo to make it the cover"
 }

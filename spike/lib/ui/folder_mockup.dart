@@ -14,7 +14,11 @@ class FolderMockup extends StatelessWidget {
     this.columns = 3,
     this.max = 6,
     this.title,
+    this.compact = false,
   });
+
+  /// 작게: 칸을 납작하게, 글자도 작게.
+  final bool compact;
 
   final List<FolderEntry> entries;
   final String Function(int n) countLabel;
@@ -46,7 +50,8 @@ class FolderMockup extends StatelessWidget {
           const gap = 10.0;
           final w = (box.maxWidth - gap * (columns - 1)) / columns;
           return Wrap(spacing: gap, runSpacing: 10, children: [
-            for (final e in shown) SizedBox(width: w, child: _Tile(entry: e, count: countLabel(e.count))),
+            for (final e in shown)
+              SizedBox(width: w, child: _Tile(entry: e, count: countLabel(e.count), compact: compact)),
           ]);
         }),
       ]),
@@ -55,9 +60,10 @@ class FolderMockup extends StatelessWidget {
 }
 
 class _Tile extends StatelessWidget {
-  const _Tile({required this.entry, required this.count});
+  const _Tile({required this.entry, required this.count, this.compact = false});
   final FolderEntry entry;
   final String count;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -67,10 +73,10 @@ class _Tile extends StatelessWidget {
     final parent = entry.segments.length > 1 ? entry.segments.sublist(0, entry.segments.length - 1).join(' › ') : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       AspectRatio(
-        aspectRatio: 1,
+        aspectRatio: compact ? 1.5 : 1,
         child: Container(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(compact ? 12 : 16),
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
@@ -78,16 +84,16 @@ class _Tile extends StatelessWidget {
             ),
           ),
           alignment: Alignment.center,
-          child: Text(flagEmoji(entry.countryCode), style: const TextStyle(fontSize: 30)),
+          child: Text(flagEmoji(entry.countryCode), style: TextStyle(fontSize: compact ? 18 : 30)),
         ),
       ),
       const SizedBox(height: 4),
       if (parent != null)
         Text('$parent ›', maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant)),
+            style: TextStyle(fontSize: compact ? 9 : 10, color: scheme.onSurfaceVariant)),
       Text(leaf, maxLines: 2, overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, height: 1.2)),
-      Text(count, style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+          style: TextStyle(fontSize: compact ? 10.5 : 12, fontWeight: FontWeight.w600, height: 1.2)),
+      Text(count, style: TextStyle(fontSize: compact ? 9.5 : 11, color: scheme.onSurfaceVariant)),
     ]);
   }
 }

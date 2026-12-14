@@ -27,9 +27,10 @@ class MapPhoto {
 
 /// 나라 경계선 한 개. 미리 투영해 둔 경로(가로 1 기준 단위).
 class _Shape {
-  _Shape(this.iso, this.path);
+  _Shape(this.iso, this.path, [this.label]);
   final String iso;
   final Path path;
+  final MapLabel? label;
 }
 
 /// Natural Earth 투영(둥근 옆선의 세계지도). 남극 아래는 잘라 낸다.
@@ -116,6 +117,12 @@ class _WorldMapPageState extends State<WorldMapPage> {
 
   Future<void> _load() async {
     List<_Shape>? shapes;
+    var places = <MapLabel>[];
+    try {
+      places = MapLabel.parsePlaces(await rootBundle.loadString('assets/places.json'));
+    } catch (_) {
+      // 도시 파일이 없으면 나라 이름만
+    }
     try {
       final raw = await rootBundle.loadString('assets/world.geojson');
       shapes = parseShapes(raw);
@@ -125,10 +132,17 @@ class _WorldMapPageState extends State<WorldMapPage> {
     if (mounted) {
       setState(() {
         _shapes = shapes;
+        _labels = [
+          for (final sh in shapes ?? const <_Shape>[])
+            if (sh.label != null) sh.label!,
+          ...places,
+        ];
         _loaded = true;
       });
     }
   }
+
+  List<MapLabel> _labels = const [];
 
   static List<_Shape> parseShapes(String raw) {
     final j = jsonDecode(raw) as Map<String, dynamic>;
@@ -155,7 +169,20 @@ class _WorldMapPageState extends State<WorldMapPage> {
           path.addPolygon(smoothRing(pts), true);
         }
       }
-      out.add(_Shape(iso, path));
+      final lx = props['LABEL_X'], ly = props['LABEL_Y'];
+      final label = (lx is num && ly is num)
+          ? MapLabel(
+              lon: lx.toDouble(),
+              lat: ly.toDouble(),
+              iso: iso,
+              minZoom: (props['MIN_LABEL'] as num?)?.toDouble() ?? 5,
+              names: {
+                for (final k in const ['ko', 'en', 'ja', 'zh'])
+                  k: '${props['NAME_${k.toUpperCase()}'] ?? props['NAME'] ?? ''}',
+              },
+            )
+          : null;
+      out.add(_Shape(iso, path, label));
     }
     return out;
   }
@@ -247,7 +274,9 @@ class _WorldMapPageState extends State<WorldMapPage> {
                       decoration: BoxDecoration(color: paper),
                       child: LayoutBuilder(builder: (c, box) {
                         _viewport = box.biggest;
-                        return InteractiveViewer(
+                        final lc = Localizations.localeOf(context).languageCode;
+                        return Stack(fit: StackFit.expand, children: [
+                          InteractiveViewer(
                           transformationController: _tc,
                           minScale: 1,
                           maxScale: 60,
@@ -264,7 +293,21 @@ class _WorldMapPageState extends State<WorldMapPage> {
                               dark: dark,
                             ),
                           ),
-                        );
+                          ),
+                          // 나라·도시 이름: 앱 언어로, 옅게
+                          IgnorePointer(
+                            child: CustomPaint(
+                              size: Size.infinite,
+                              painter: _LabelPainter(
+                                tc: _tc,
+                                labels: _labels,
+                                lang: const ['ko', 'en', 'ja', 'zh'].contains(lc) ? lc : 'en',
+                                visited: visited.keys.toSet(),
+                                dark: dark,
+                              ),
+                            ),
+                          ),
+                        ]);
                       }),
                     ),
                   ),
@@ -457,7 +500,7 @@ class CountryPhotosPage extends StatelessWidget {
       byCity.putIfAbsent(p.city, () => []).add(p);
     }
     final cities = byCity.keys.toList()..sort((a, b) => byCity[b]!.length.compareTo(byCity[a]!.length));
-    final cols = MediaQuery.sizeOf(context).width >= 600 ? 6 : 3;
+    final cols = MediaQuery.sizeOf(context).width >= 600 ? 4 : 2;
     return Scaffold(
       appBar: AppBar(title: Text('${flagEmoji(iso)} $name')),
       body: CustomScrollView(slivers: [
@@ -577,4 +620,120 @@ class _PhotoViewerState extends State<_PhotoViewer> {
           ),
         ),
       );
+}
+
+/// 지도 위에 옅게 쓰는 이름 하나(나라 또는 도시).
+class MapLabel {
+  const MapLabel({
+    required this.lon,
+    required this.lat,
+    required this.names,
+    required this.minZoom,
+    this.iso = '',
+    this.city = false,
+  });
+
+  final double lon;
+  final double lat;
+
+  /// 언어 코드(ko, en, ja, zh) → 이름
+  final Map<String, String> names;
+
+  /// 이 배율 단계부터 보인다(작을수록 먼저).
+  final double minZoom;
+  final String iso;
+  final bool city;
+
+  String name(String lang) {
+    final n = names[lang];
+    return (n == null || n.isEmpty) ? (names['en'] ?? '') : n;
+  }
+
+  static List<MapLabel> parsePlaces(String raw) => [
+        for (final r in (jsonDecode(raw) as List).cast<Map<String, dynamic>>())
+          MapLabel(
+            lon: (r['lon'] as num).toDouble(),
+            lat: (r['lat'] as num).toDouble(),
+            names: {for (final k in const ['ko', 'en', 'ja', 'zh']) k: '${r[k] ?? ''}'},
+            minZoom: (r['z'] as num?)?.toDouble() ?? 5,
+            iso: '${r['iso'] ?? ''}',
+            city: true,
+          ),
+      ];
+}
+
+/// 나라·도시 이름을 지도 위에 옅게 쓴다. 확대·이동해도 글자 크기는 그대로이고,
+/// 확대할수록 작은 나라와 도시가 더 나온다. 겹치는 이름은 건너뛴다.
+class _LabelPainter extends CustomPainter {
+  _LabelPainter({
+    required this.tc,
+    required this.labels,
+    required this.lang,
+    required this.visited,
+    required this.dark,
+  }) : super(repaint: tc);
+
+  final TransformationController tc;
+  final List<MapLabel> labels;
+  final String lang;
+  final Set<String> visited;
+  final bool dark;
+
+  static final _cache = <String, TextPainter>{};
+
+  TextPainter _text(String s, {required bool city, required bool on}) {
+    final key = '$s|$city|$on|$dark';
+    return _cache[key] ??= (TextPainter(
+      text: TextSpan(
+        text: s,
+        style: TextStyle(
+          fontSize: city ? 9.5 : 10.5,
+          fontWeight: city ? FontWeight.w500 : (on ? FontWeight.w700 : FontWeight.w600),
+          letterSpacing: city ? 0 : 0.6,
+          color: (dark ? Colors.white : const Color(0xFF3D3440)).withValues(alpha: on ? 0.7 : (city ? 0.5 : 0.42)),
+          shadows: [
+            Shadow(color: (dark ? Colors.black : Colors.white).withValues(alpha: 0.7), blurRadius: 3),
+          ],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout());
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final m = tc.value;
+    final s = m.getMaxScaleOnAxis();
+    // 배율 단계: 처음 화면 2(큰 나라만), 두 배 확대마다 +1.4. 도시는 한 단계 늦게 나온다.
+    final level = 2.0 + math.log(s) / math.ln2 * 1.4;
+    final w = size.width;
+    final placed = <Rect>[];
+    final dot = Paint()..color = (dark ? Colors.white : const Color(0xFF3D3440)).withValues(alpha: 0.45);
+    // 다녀온 나라 이름을 먼저, 그다음 나라, 그다음 도시.
+    final ordered = [...labels]..sort((a, b) {
+        int pr(MapLabel x) => (!x.city && visited.contains(x.iso)) ? 0 : (x.city ? 2 : 1);
+        final c = pr(a).compareTo(pr(b));
+        return c != 0 ? c : a.minZoom.compareTo(b.minZoom);
+      });
+    for (final lb in ordered) {
+      final on = !lb.city && visited.contains(lb.iso);
+      if (!on && lb.minZoom + (lb.city ? 1.0 : 0) > level) continue;
+      final p = MatrixUtils.transformPoint(m, NaturalEarth.unit(lb.lon, lb.lat) * w);
+      if (p.dx < -40 || p.dy < -20 || p.dx > size.width + 40 || p.dy > size.height + 20) continue;
+      final name = lb.name(lang);
+      if (name.isEmpty) continue;
+      final t = _text(name, city: lb.city, on: on);
+      final topLeft = lb.city ? p + Offset(5, -t.height / 2) : p - Offset(t.width / 2, t.height / 2);
+      final r = (topLeft & t.size).inflate(2);
+      if (placed.any((o) => o.overlaps(r))) continue;
+      placed.add(r);
+      if (lb.city) canvas.drawCircle(p, 2, dot);
+      t.paint(canvas, topLeft);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LabelPainter old) =>
+      old.labels != labels || old.lang != lang || old.visited != visited || old.dark != dark;
 }

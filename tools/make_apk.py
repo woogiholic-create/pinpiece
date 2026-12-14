@@ -9,6 +9,7 @@
 도시 DB(spike/assets/cities.sqlite)를 이미 만들었다면 --geonames 는 빼도 된다.
 """
 import argparse
+import json
 import os
 import re
 import shutil
@@ -41,6 +42,36 @@ def patch_manifest():
 
 
 WORLD_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_admin_0_countries.geojson"
+PLACES_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_populated_places.geojson"
+
+
+def _short(name, lang):
+    """지도에 쓸 짧은 도시 이름: 서울특별시 → 서울, 東京都 → 東京."""
+    name = (name or "").strip()
+    if not name:
+        return ""
+    for suf in {"ko": ["특별시", "광역시", "직할시", "시"], "ja": ["特別市", "都", "市"], "zh": ["特别市", "市"]}.get(lang, []):
+        if name.endswith(suf) and len(name) > len(suf) + 1:
+            return name[: -len(suf)]
+    if lang == "ko" and name == "도쿄도":
+        return "도쿄"
+    return name
+
+
+def make_places(out):
+    """지도 위에 옅게 쓸 주요 도시(Natural Earth, 퍼블릭 도메인). 필요한 값만 남겨 작게 저장한다."""
+    with urllib.request.urlopen(PLACES_URL) as r:
+        j = json.load(r)
+    rows = []
+    for f in j["features"]:
+        p = f["properties"]
+        lon, lat = f["geometry"]["coordinates"][:2]
+        names = {lang: _short(p.get("NAME_" + lang.upper()) or "", lang) for lang in ("ko", "en", "ja", "zh")}
+        names["en"] = names["en"] or p.get("NAME", "")
+        rows.append({"lon": round(lon, 3), "lat": round(lat, 3), "z": p.get("MIN_ZOOM", 5), "iso": p.get("ISO_A2", ""), **names})
+    rows.sort(key=lambda r: r["z"])
+    with open(out, "w", encoding="utf-8") as fp:
+        json.dump(rows, fp, ensure_ascii=False, separators=(",", ":"))
 
 
 def patch_min_sdk():
@@ -82,6 +113,13 @@ def main():
             print(f"세계지도 받음: {os.path.getsize(world) // 1024}KB")
         except Exception as e:  # noqa: BLE001
             print(f"세계지도를 받지 못했어요({e}). 지도에는 점만 보여요.")
+    places = os.path.join(SPIKE, "assets", "places.json")
+    if not os.path.exists(places):
+        try:
+            make_places(places)
+            print(f"주요 도시 받음: {os.path.getsize(places) // 1024}KB")
+        except Exception as e:  # noqa: BLE001
+            print(f"주요 도시를 받지 못했어요({e}). 지도에 도시 이름은 빠져요.")
 
     if not os.path.isdir(os.path.join(SPIKE, "android")):
         run(["flutter", "create", "--org", "dev.pinpiece", "--project-name", "spike", "--platforms", "android,ios", "."])

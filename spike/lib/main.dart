@@ -1015,7 +1015,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           FolderMockup(
             entries: planFolders(_pattern, _mockVisits()),
             countLabel: l.previewCount,
-            max: 3,
+            columns: 4,
+            max: 4,
+            compact: true,
             title: _visits.isEmpty ? l.styleExampleCaption : l.galleryLooks,
           ),
         ]),
@@ -1057,24 +1059,52 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final country = _byId(v.photos.first.id).place!.countryName;
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: ExpansionTile(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // 큰 표지 사진 위에 나라와 날짜
+      SizedBox(
+        height: 190,
+        child: Stack(fit: StackFit.expand, children: [
+          _Thumb(cover, size: double.infinity, radius: 0, quality: 900),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.transparent, Color(0x99000000)],
+                stops: [0.45, 1],
+              ),
+            ),
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: 12,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text(flagEmoji(v.countryCode), style: const TextStyle(fontSize: 28)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(country,
+                      style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
+                  Text('${v.folderName()} · ${l.previewCount(v.photos.length)}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                ]),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+      ExpansionTile(
       shape: const Border(),
-      tilePadding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-      leading: Stack(clipBehavior: Clip.none, children: [
-        _Thumb(cover, size: 56, radius: 16),
-        Positioned(
-          right: -6,
-          bottom: -6,
-          child: Text(flagEmoji(v.countryCode), style: const TextStyle(fontSize: 20)),
-        ),
-      ]),
-      title: Text(country, style: const TextStyle(fontWeight: FontWeight.w700)),
-      subtitle: Text('${v.folderName()} · ${v.cities.take(3).join(', ')}${v.cities.length > 3 ? '…' : ''}\n${l.previewCount(v.photos.length)}'),
+      title: Text(v.cities.take(4).join(' · ') + (v.cities.length > 4 ? ' …' : ''),
+          style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text(l.coverHint),
       children: [
         // 표지 고르기: 사진을 누르면 이 방문의 표지가 된다(앱 안에만 저장).
         SizedBox(
-          height: 72,
+          height: 112,
           child: ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             scrollDirection: Axis.horizontal,
             children: [
               for (final pnt in v.photos.take(30))
@@ -1085,7 +1115,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   },
                   child: Padding(
                     padding: const EdgeInsets.all(2),
-                    child: _Thumb(_byId(pnt.id).asset, size: 68, radius: 12, selected: pnt.id == v.effectiveCoverId),
+                    child: _Thumb(_byId(pnt.id).asset, size: 104, radius: 14, selected: pnt.id == v.effectiveCoverId),
                   ),
                 ),
             ],
@@ -1100,6 +1130,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         if (_devMode) for (final city in v.cities) _cityActions(v, city, l),
       ],
     ),
+      ]),
     );
   }
 
@@ -1148,16 +1179,19 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 }
 
 class _Thumb extends StatelessWidget {
-  const _Thumb(this.asset, {required this.size, this.selected = false, this.radius = 10});
+  const _Thumb(this.asset, {required this.size, this.selected = false, this.radius = 10, this.quality = 300});
   final AssetEntity asset;
   final double size;
   final bool selected;
   final double radius;
 
+  /// 불러올 섬네일 크기(px). 큰 표지는 크게.
+  final int quality;
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<Uint8List?>(
-      future: asset.thumbnailDataWithSize(const ThumbnailSize(200, 200)),
+      future: asset.thumbnailDataWithSize(ThumbnailSize(quality, quality)),
       builder: (c, s) => Container(
         width: size,
         height: size,
