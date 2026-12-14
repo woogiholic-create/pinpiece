@@ -61,6 +61,57 @@ class CityDb {
     }
   }
 
+  /// 나라 목록: 코드, 폴더 이름 언어로 쓴 이름, 모든 언어 이름.
+  Future<List<({String code, String name, List<String> all})>> countries({String lang = 'ko'}) async {
+    final col = _nameColumn(lang);
+    final rows = await _db.rawQuery('SELECT * FROM country');
+    return [
+      for (final r in rows)
+        (
+          code: r['code'] as String,
+          name: (r[col] as String?) ?? (r['name_en'] as String),
+          all: [
+            for (final c in const ['name_en', 'name_ko', 'name_ja', 'name_zh'])
+              if (r[c] is String && (r[c] as String).isNotEmpty) r[c] as String,
+          ],
+        ),
+    ];
+  }
+
+  /// 이름(어느 언어든, 영어는 대소문자 무시)으로 도시를 찾는다. 이름 → (나라 코드, 폴더 이름 언어 이름, 인구) 목록.
+  /// 이름을 한 번에 모아 한 번 훑는다(이름 색인이 없어서).
+  Future<Map<String, List<({String cc, String name, int population})>>> citiesNamed(
+    Iterable<String> names, {
+    String lang = 'ko',
+  }) async {
+    final col = _nameColumn(lang);
+    final want = names.map((n) => n.toLowerCase()).toSet().toList();
+    final out = <String, List<({String cc, String name, int population})>>{};
+    for (var i = 0; i < want.length; i += 200) {
+      final part = want.sublist(i, math.min(i + 200, want.length));
+      final q = List.filled(part.length, '?').join(',');
+      final rows = await _db.rawQuery(
+        'SELECT country_code, population, name_en, name_ko, name_ja, name_zh, '
+        'COALESCE($col, name_en) AS shown FROM city '
+        'WHERE lower(name_en) IN ($q) OR name_ko IN ($q) OR name_ja IN ($q) OR name_zh IN ($q)',
+        [...part, ...part, ...part, ...part],
+      );
+      final set = part.toSet();
+      for (final r in rows) {
+        final hit = (
+          cc: r['country_code'] as String,
+          name: r['shown'] as String,
+          population: (r['population'] as num?)?.toInt() ?? 0,
+        );
+        for (final c in const ['name_en', 'name_ko', 'name_ja', 'name_zh']) {
+          final v = (r[c] as String?)?.toLowerCase();
+          if (v != null && set.contains(v)) (out[v] ??= []).add(hit);
+        }
+      }
+    }
+    return out;
+  }
+
   /// 가장 가까운 인구 1천 명 이상 도시. 범위를 넓혀 가며 찾는다.
   /// 날짜변경선(경도 ±180) 근처는 아직 처리하지 않는다.
   Future<Place?> nearest(double lat, double lon, {String lang = 'ko'}) async {

@@ -249,5 +249,16 @@
   "renameFailed": "폴더 이름을 바꾸지 못했어요",
   "renameEmpty": "아직 PinPiece로 정리한 폴더가 없어요. 아래에서 다른 폴더를 고를 수 있어요.",
   "renameIosOnly": "아이폰에서는 아직 폴더 이름 바꾸기를 쓸 수 없어요.",
-  "renameLoading": "폴더를 찾는 중이에요"
+  "renameLoading": "폴더를 찾는 중이에요",
+  "renameModeQuick": "이름만 바꾸기",
+  "renameModeQuickHint": "지금 폴더 이름을 읽어 같은 양식으로만 바꿔요. 사진 위치는 읽지 않아요.",
+  "renameModeGps": "사진 위치로 새 이름 만들기",
+  "renameModeGpsHint": "사진 위치를 읽어 나라·도시를 다시 찾아요. 폴더마다 보고 고칠 수 있어요.",
+  "renameQuickNote": "알아본 날짜·국기·나라·도시는 지금 양식대로 쓰고, 모르는 말(예: 신혼여행)은 끝에 그대로 붙여요. 아래 목록을 보고 바로 바꿀 수 있어요.",
+  "renameQuickHead": "바꿀 폴더 {n}개",
+  "renameQuickNone": "바꿀 폴더가 없어요. 이미 같은 양식이거나, 이름에서 날짜·나라를 읽지 못했어요.",
+  "renameQuickAll": "바꿀 수 있는 폴더 {n}개 모두 보기",
+  "renameQuickLess": "접기",
+  "renameQuickSkipped": "PinPiece 폴더 {n}개는 이름에서 날짜·나라를 읽지 못해 그대로 둬요.",
+  "renameReading": "폴더 이름을 읽는 중이에요"
 }

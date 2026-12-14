@@ -64,3 +64,175 @@ bool isAppFolder(String rel) {
   }
   return false;
 }
+
+// ───────────────────────── 이름만 바꾸기 ─────────────────────────
+// 사진 위치는 읽지 않고, 지금 폴더 이름(예: 26.12_스위스)을 읽어 지금 양식으로 다시 쓴다.
+
+/// 폴더 이름 속 도시 후보 하나(도시 DB 에서 이름으로 찾은 것).
+class CityHit {
+  const CityHit({required this.cc, required this.name, this.population = 0});
+  final String cc;
+
+  /// 폴더 이름 언어로 쓴 도시 이름.
+  final String name;
+  final int population;
+}
+
+/// 나라 이름이 아니지만 흔히 쓰는 말 → 나라 코드.
+const countryAliases = <String, String>{
+  'swiss': 'CH',
+  'usa': 'US',
+  'u.s.a.': 'US',
+  'america': 'US',
+  'uk': 'GB',
+  'england': 'GB',
+  'britain': 'GB',
+  'uae': 'AE',
+  'holland': 'NL',
+  'czechia': 'CZ',
+  '영국': 'GB',
+  '미국': 'US',
+  '체코': 'CZ',
+  '대만': 'TW',
+  '홍콩': 'HK',
+  '마카오': 'MO',
+};
+
+final _dateRe = RegExp(
+  r'(?<![\d.])((?:19|20)?\d{2})[.\-/](\d{1,2})(?:[.\-/](\d{1,2}))?'
+  r'(?:\s?[~～]\s?(\d{1,4}(?:[.\-/]\d{1,2}){0,2}))?(?![\d])',
+);
+final _dateKoRe = RegExp(r'(?<!\d)((?:19|20)?\d{2})년\s?(\d{1,2})월(?:\s?(\d{1,2})일)?');
+final _flagRe = RegExp(r'[\u{1F1E6}-\u{1F1FF}]{2}', unicode: true);
+final _splitRe = RegExp(r'[_\s,·]+');
+
+/// 폴더 이름을 날짜·국기·나머지 말로 나눈 것.
+class NameBits {
+  const NameBits({this.date, this.flagCc = '', this.words = const []});
+
+  /// 앱 표기로 고친 날짜(26.12, 26.02~03, 26.05.03). 없으면 null.
+  final String? date;
+  final String flagCc;
+  final List<String> words;
+}
+
+String _two(int n) => (n % 100).toString().padLeft(2, '0');
+
+/// 맨 끝 폴더 이름을 읽는다. '2026.12 스위스' → 26.12 / [스위스]
+NameBits splitFolderName(String leaf) {
+  var rest = leaf;
+  String? date;
+  final m = _dateRe.firstMatch(rest);
+  if (m != null) {
+    final y = int.parse(m[1]!), mo = int.parse(m[2]!);
+    final d = m[3] == null ? null : int.parse(m[3]!);
+    if (mo >= 1 && mo <= 12 && (d == null || (d >= 1 && d <= 31))) {
+      var s = '${_two(y)}.${_two(mo)}${d == null ? '' : '.${_two(d)}'}';
+      if (m[4] != null) {
+        final e = m[4]!.split(RegExp(r'[.\-/]')).map(int.parse).toList();
+        // 날짜까지 있으면 끝은 월.일 또는 년.월.일, 아니면 월 또는 년.월
+        final ok = d == null ? e.length <= 2 : e.length >= 2;
+        if (ok) s = '$s~${e.map(_two).join('.')}';
+      }
+      date = s;
+      rest = rest.replaceRange(m.start, m.end, ' ');
+    }
+  } else {
+    final k = _dateKoRe.firstMatch(rest);
+    if (k != null) {
+      final mo = int.parse(k[2]!);
+      if (mo >= 1 && mo <= 12) {
+        date = '${_two(int.parse(k[1]!))}.${_two(mo)}${k[3] == null ? '' : '.${_two(int.parse(k[3]!))}'}';
+        rest = rest.replaceRange(k.start, k.end, ' ');
+      }
+    }
+  }
+  var flag = '';
+  final f = _flagRe.firstMatch(rest);
+  if (f != null) {
+    flag = String.fromCharCodes(f[0]!.runes.map((r) => r - 0x1F1E6 + 0x41));
+  }
+  rest = rest.replaceAll(_flagRe, ' ');
+  final words = rest.split(_splitRe).map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
+  return NameBits(date: date, flagCc: flag, words: words);
+}
+
+/// 나라·도시를 찾아볼 말 묶음(붙은 말 3개까지). 'New_York' 처럼 '_' 로 나뉜 이름도 찾도록.
+List<String> namePhrases(List<String> words) => [
+      for (var i = 0; i < words.length; i++)
+        for (var w = 1; w <= 3 && i + w <= words.length; w++) words.sublist(i, i + w).join(' ').toLowerCase(),
+    ];
+
+/// 이름만 바꾸기: 지금 이름을 읽어 지금 양식으로 다시 쓴 이름. 날짜도 나라도 못 읽으면 null(그대로 둔다).
+/// - [countryCodeOf]: 소문자 나라 이름(어느 언어든) → 나라 코드
+/// - [countryName]: 나라 코드 → 폴더 이름 언어로 쓴 나라 이름
+/// - [citiesOf]: 소문자 이름 → 그 이름의 도시들
+/// 알아본 조각(날짜·국기·나라·도시)은 양식을 따르고, 못 알아본 말(예: 신혼여행)은 끝에 그대로 붙인다.
+String? nameOnlyTarget(
+  FolderPattern pattern,
+  String leaf, {
+  required Map<String, String> countryCodeOf,
+  required String Function(String cc) countryName,
+  required List<CityHit> Function(String phrase) citiesOf,
+}) {
+  final bits = splitFolderName(leaf);
+  final words = bits.words;
+  final used = List<bool>.filled(words.length, false);
+  var cc = bits.flagCc;
+
+  String? codeOf(String p) => countryCodeOf[p] ?? countryAliases[p];
+
+  // 1) 나라: 긴 묶음부터.
+  for (var i = 0; i < words.length; i++) {
+    if (used[i]) continue;
+    for (var w = 3; w >= 1; w--) {
+      if (i + w > words.length || used.sublist(i, i + w).contains(true)) continue;
+      final code = codeOf(words.sublist(i, i + w).join(' ').toLowerCase());
+      if (code == null) continue;
+      if (cc.isEmpty) cc = code;
+      if (code == cc) for (var j = i; j < i + w; j++) used[j] = true; // 다른 나라 이름은 말로 남긴다
+      break;
+    }
+  }
+
+  // 2) 도시: 같은 나라 도시를 먼저, 없으면 인구가 많은 곳.
+  var city = '';
+  for (var i = 0; i < words.length && city.isEmpty; i++) {
+    if (used[i]) continue;
+    for (var w = 3; w >= 1; w--) {
+      if (i + w > words.length || used.sublist(i, i + w).contains(true)) continue;
+      final hits = citiesOf(words.sublist(i, i + w).join(' ').toLowerCase());
+      if (hits.isEmpty) continue;
+      final same = hits.where((h) => cc.isNotEmpty && h.cc == cc).toList();
+      if (cc.isNotEmpty && same.isEmpty) continue; // 다른 나라에 있는 같은 이름 도시는 무시
+      final pool = same.isNotEmpty ? same : hits;
+      final best = pool.reduce((a, b) => b.population > a.population ? b : a);
+      city = best.name;
+      if (cc.isEmpty) cc = best.cc;
+      for (var j = i; j < i + w; j++) used[j] = true;
+      break;
+    }
+  }
+
+  if (bits.date == null && cc.isEmpty) return null;
+  final country = cc.isEmpty ? '' : countryName(cc);
+  final out = <String>[
+    for (final p in pattern.parts)
+      switch (p) {
+        FolderPart.date => bits.date ?? '',
+        FolderPart.flag => flagEmoji(cc),
+        FolderPart.country => country,
+        FolderPart.city => city,
+      },
+    for (var i = 0; i < words.length; i++)
+      if (!used[i]) words[i],
+  ].where((b) => b.isNotEmpty).toList();
+  // 양식이 도시만 쓰는데 도시를 못 찾았으면 나라라도.
+  if (!pattern.parts.contains(FolderPart.country) && city.isEmpty && country.isNotEmpty) {
+    final at = pattern.parts.contains(FolderPart.date) && bits.date != null ? 1 : 0;
+    out.insert(at, country);
+  }
+  if (out.isEmpty) return null;
+  final name = sanitize(out.join('_'));
+  return name.isEmpty ? null : name;
+}

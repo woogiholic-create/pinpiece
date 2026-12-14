@@ -544,5 +544,37 @@
         "type": "int"
       }
     }
-  }
+  },
+  "renameModeQuick": "Rename only",
+  "renameModeQuickHint": "Reads each folder's name and rewrites it in your current style. Photo locations aren't read.",
+  "renameModeGps": "New names from photo locations",
+  "renameModeGpsHint": "Reads photo locations to find the country and city again. You can check each folder.",
+  "renameQuickNote": "Dates, flags, countries and cities it recognizes follow your current style; other words (like Honeymoon) stay at the end. Check the list below and rename in one go.",
+  "renameQuickHead": "{n} folders to rename",
+  "@renameQuickHead": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "renameQuickNone": "Nothing to rename. Folders already match, or their names have no date or country it can read.",
+  "renameQuickAll": "Show all {n} folders that can be renamed",
+  "@renameQuickAll": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "renameQuickLess": "Show less",
+  "renameQuickSkipped": "{n} PinPiece folders stay as they are because their names have no date or country it can read.",
+  "@renameQuickSkipped": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "renameReading": "Reading folder names"
 }
