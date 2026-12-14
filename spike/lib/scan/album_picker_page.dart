@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../l10n/gen/app_localizations.dart';
+import '../store/app_store.dart';
 
 /// 고른 앨범. 비어 있으면 "모든 사진".
 class AlbumChoice {
@@ -18,8 +19,11 @@ class AlbumChoice {
 /// 갤러리 앱처럼 앨범(폴더)을 표지 사진·사진 수와 함께 보여 주고 고르게 한다.
 /// 사진 하나하나를 다 보여 주지 않고 앨범 단위로만 고른다. 여러 개 고를 수 있다.
 class AlbumPickerPage extends StatefulWidget {
-  const AlbumPickerPage({super.key, required this.initial});
+  const AlbumPickerPage({super.key, required this.initial, this.store});
   final AlbumChoice initial;
+
+  /// 표지 크기(열 수)를 기억하는 데 쓴다.
+  final AppStore? store;
 
   @override
   State<AlbumPickerPage> createState() => _AlbumPickerPageState();
@@ -43,10 +47,45 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
         return first.first.thumbnailDataWithSize(const ThumbnailSize(400, 400));
       }();
 
+  int? _cols; // 한 줄에 놓는 앨범 수. 작을수록 표지가 크다.
+  final _pointers = <int, Offset>{};
+  double? _pinchStart;
+
   @override
   void initState() {
     super.initState();
     _load();
+    widget.store?.setting('album_cols').then((v) {
+      final n = int.tryParse(v ?? '');
+      if (n != null && mounted) setState(() => _cols = n.clamp(2, 6));
+    });
+  }
+
+  void _setCols(int n) {
+    final c = n.clamp(2, 6);
+    if (c == _cols) return;
+    setState(() => _cols = c);
+    widget.store?.setSetting('album_cols', '$c');
+  }
+
+  // 두 손가락으로 벌리면 크게, 오므리면 작게(갤러리 앱처럼). 스크롤은 그대로 둔다.
+  double? _spread() {
+    if (_pointers.length < 2) return null;
+    final ps = _pointers.values.take(2).toList();
+    return (ps[0] - ps[1]).distance;
+  }
+
+  void _onMove(int cols) {
+    final d = _spread();
+    final s0 = _pinchStart;
+    if (d == null || s0 == null || s0 < 1) return;
+    if (d / s0 > 1.3) {
+      _setCols(cols - 1);
+      _pinchStart = d;
+    } else if (d / s0 < 0.77) {
+      _setCols(cols + 1);
+      _pinchStart = d;
+    }
   }
 
   Future<void> _load() async {
@@ -82,6 +121,7 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
     final l = AppLocalizations.of(context);
     final albums = _albums;
     final wide = MediaQuery.sizeOf(context).width >= 600;
+    final cols = _cols ?? (wide ? 5 : 3);
     return Scaffold(
       appBar: AppBar(
         title: Text(l.albumsTitle),
@@ -91,16 +131,47 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
             child: Text(_picked.isEmpty ? l.albumsDoneAll : l.albumsDone(_picked.length)),
           ),
         ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(40),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(children: [
+              const Icon(Icons.grid_view, size: 18),
+              Expanded(
+                child: Slider(
+                  value: (8 - cols).toDouble(),
+                  min: 2,
+                  max: 6,
+                  divisions: 4,
+                  label: l.albumsSize,
+                  onChanged: (v) => _setCols(8 - v.round()),
+                ),
+              ),
+              const Icon(Icons.crop_square, size: 22),
+            ]),
+          ),
+        ),
       ),
       body: albums == null
           ? const Center(child: CircularProgressIndicator())
-          : GridView.builder(
-              padding: const EdgeInsets.all(16),
+          : Listener(
+              onPointerDown: (e) {
+                _pointers[e.pointer] = e.position;
+                if (_pointers.length == 2) _pinchStart = _spread();
+              },
+              onPointerMove: (e) {
+                _pointers[e.pointer] = e.position;
+                _onMove(cols);
+              },
+              onPointerUp: (e) => _pointers.remove(e.pointer),
+              onPointerCancel: (e) => _pointers.remove(e.pointer),
+              child: GridView.builder(
+              padding: const EdgeInsets.all(14),
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: wide ? 4 : 2,
-                mainAxisSpacing: 16,
-                crossAxisSpacing: 16,
-                childAspectRatio: 0.78,
+                crossAxisCount: cols,
+                mainAxisSpacing: cols >= 4 ? 10 : 14,
+                crossAxisSpacing: cols >= 4 ? 8 : 12,
+                childAspectRatio: 0.74,
               ),
               itemCount: albums.length,
               itemBuilder: (c, i) {
@@ -112,8 +183,10 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
                   count: l.previewCount(a.count),
                   selected: on,
                   onTap: () => _toggle(a),
+                  small: cols >= 4,
                 );
               },
+            ),
             ),
     );
   }
@@ -126,7 +199,10 @@ class _AlbumTile extends StatelessWidget {
     required this.count,
     required this.selected,
     required this.onTap,
+    this.small = false,
   });
+
+  final bool small;
 
   final Future<Uint8List?> cover;
   final String name;
@@ -145,7 +221,7 @@ class _AlbumTile extends StatelessWidget {
             AnimatedContainer(
               duration: const Duration(milliseconds: 150),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(small ? 12 : 18),
                 border: Border.all(color: selected ? scheme.primary : Colors.transparent, width: 3),
               ),
               clipBehavior: Clip.antiAlias,
@@ -157,25 +233,25 @@ class _AlbumTile extends StatelessWidget {
               ),
             ),
             Positioned(
-              top: 8,
-              right: 8,
+              top: small ? 5 : 8,
+              right: small ? 5 : 8,
               child: Container(
-                width: 26,
-                height: 26,
+                width: small ? 20 : 26,
+                height: small ? 20 : 26,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: selected ? scheme.primary : Colors.black26,
                   border: Border.all(color: Colors.white, width: 2),
                 ),
-                child: selected ? const Icon(Icons.check, size: 16, color: Colors.white) : null,
+                child: selected ? Icon(Icons.check, size: small ? 12 : 16, color: Colors.white) : null,
               ),
             ),
           ]),
         ),
         const SizedBox(height: 6),
         Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w600)),
-        Text(count, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: small ? 12 : 14)),
+        Text(count, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: small ? 10 : 12)),
       ]),
     );
   }

@@ -28,8 +28,7 @@ void main() {
 
   test('folder names read well without the app', () {
     final seg = folderSegments(
-      rule: FolderRule.countryThenDate,
-      depth: FolderDepth.city,
+      style: FolderStyle.countryThenDateCity,
       country: '일본',
       city: '오사카',
       visitStart: DateTime(2025, 5, 12),

@@ -3,21 +3,31 @@
 /// 원칙: 앱 없이 갤러리·파일 앱·PC 로 봐도 바로 알아볼 수 있어야 한다.
 /// 안드로이드 갤러리는 폴더를 계층 없이 맨 끝 폴더 이름만으로 나열하므로,
 /// 맨 끝 폴더 이름만 보고도 언제·어디인지 알 수 있게 만든다.
-enum FolderRule {
-  /// 기본값: 여행사진/그리스/26.01_그리스 (나라 → 날짜)
+enum FolderStyle {
+  /// 기본값: 그리스/26.01_그리스 (나라 폴더 안에 여행)
   countryThenDate,
 
-  /// 여행사진/26.01_그리스 (날짜_나라, 이름순 = 시간순)
-  dateThenCountry,
+  /// 26.01_그리스 (이름순 = 시간순)
+  dateCountry,
+
+  /// 26.01_🇬🇷_그리스
+  dateFlagCountry,
+
+  /// 26.01_그리스_아테네 (여행 안 도시마다 한 폴더)
+  dateCountryCity,
+
+  /// 그리스/26.01_그리스_아테네
+  countryThenDateCity,
+
+  /// 그리스_아테네 (날짜 없이 도시마다 한 폴더, 여러 번 가도 한 폴더)
+  countryCity,
 }
 
-/// 폴더를 어디까지 나눌지.
-enum FolderDepth {
-  /// 기본값: 나라까지만. 한 번의 여행이 한 폴더.
-  country,
-
-  /// 나라 안에 도시 폴더를 하나 더 만든다.
-  city,
+/// 예전 설정(폴더 규칙 + 깊이)을 새 형식으로.
+FolderStyle legacyStyle(String? rule, String? depth) {
+  final city = depth == 'city' || const ['countryVisitCity', 'countryCity', 'yearCountryCity'].contains(rule);
+  if (rule == 'dateThenCountry') return city ? FolderStyle.dateCountryCity : FolderStyle.dateCountry;
+  return city ? FolderStyle.countryThenDateCity : FolderStyle.countryThenDate;
 }
 
 /// 폴더 이름을 쓸 수 있는 언어. 'auto' 는 앱 화면 언어를 따른다.
@@ -63,15 +73,11 @@ String visitLabel(DateTime start, DateTime end, {bool needDay = false}) {
 
 /// 폴더 경로 조각을 만든다.
 ///
-/// 안드로이드 갤러리는 맨 끝 폴더 이름만 보여 주므로, 맨 끝 이름에 날짜·나라(도시 모드면 도시까지)를
-/// 모두 넣는다. 같은 나라를 같은 달에 두 번 갔으면 [needDay] 로 날짜까지 붙인다.
-/// - 나라 → 날짜, 나라까지만: 그리스/26.01_그리스
-/// - 나라 → 날짜, 도시까지: 그리스/26.01_그리스_아테네
-/// - 날짜_나라, 나라까지만: 26.01_그리스
-/// - 날짜_나라, 도시까지: 26.01_그리스/26.01_그리스_아테네
+/// 안드로이드 갤러리는 맨 끝 폴더 이름만 보여 주므로, 맨 끝 이름만 봐도 언제·어디인지 알 수 있게 만든다.
+/// 같은 나라를 같은 달에 두 번 갔으면 [needDay] 로 날짜까지 붙인다.
 List<String> folderSegments({
-  required FolderRule rule,
-  FolderDepth depth = FolderDepth.country,
+  required FolderStyle style,
+  String countryCode = '',
   required String country,
   required String city,
   required DateTime visitStart,
@@ -79,14 +85,25 @@ List<String> folderSegments({
   bool needDay = false,
 }) {
   final label = visitLabel(visitStart, visitEnd ?? visitStart, needDay: needDay);
+  final hasCity = city.trim().isNotEmpty;
   final trip = sanitize('${label}_$country');
-  final withCity = depth == FolderDepth.city && city.trim().isNotEmpty;
-  final leaf = withCity ? sanitize('${label}_${country}_$city') : trip;
-  switch (rule) {
-    case FolderRule.countryThenDate:
-      return [sanitize(country), leaf];
-    case FolderRule.dateThenCountry:
-      return withCity ? [trip, leaf] : [trip];
+  final tripCity = hasCity ? sanitize('${label}_${country}_$city') : trip;
+  switch (style) {
+    case FolderStyle.countryThenDate:
+      return [sanitize(country), trip];
+    case FolderStyle.dateCountry:
+      return [trip];
+    case FolderStyle.dateFlagCountry:
+      {
+        final flag = flagEmoji(countryCode);
+        return [sanitize(flag.isEmpty ? trip : '${label}_${flag}_$country')];
+      }
+    case FolderStyle.dateCountryCity:
+      return [tripCity];
+    case FolderStyle.countryThenDateCity:
+      return [sanitize(country), tripCity];
+    case FolderStyle.countryCity:
+      return [sanitize(hasCity ? '${country}_$city' : country)];
   }
 }
 

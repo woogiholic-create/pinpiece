@@ -26,6 +26,8 @@ import 'storage/organizer.dart';
 import 'storage/storage_channel.dart';
 import 'trip/trip_mode.dart';
 import 'trip/trip_page.dart';
+import 'ui/folder_mockup.dart';
+import 'ui/palette.dart';
 
 void main() => runApp(const SpikeApp());
 
@@ -43,7 +45,8 @@ class SpikeApp extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
       supportedLocales: AppLocalizations.supportedLocales,
-      theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
+      theme: pinTheme(Brightness.light),
+      darkTheme: pinTheme(Brightness.dark),
       home: const ScanPage(),
     );
   }
@@ -77,9 +80,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   int _total = 0;
   bool _busy = false;
   String _folderLangSetting = 'auto'; // 'auto' = 앱 언어 따라가기
-  FolderRule _rule = FolderRule.countryThenDate;
-  FolderDepth _depth = FolderDepth.country;
-  bool _showSample = false;
+  FolderStyle _style = FolderStyle.countryThenDate;
+  bool _devMode = false; // 설정 > 개발자 메뉴: 도시별 직접 정리 버튼
   bool _manageMedia = false;
   // 전체 스캔 대신 기본은 지난 1달. 앨범과 기간을 골라 필요한 사진만 불러온다.
   PeriodPreset _preset = PeriodPreset.lastMonth;
@@ -124,8 +126,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     // 한 번 고른 폴더와 폴더 규칙은 기억해서 다시 묻지 않는다.
     _pickedSaved = await s.setting('picked_folder');
     final kept = await _organizer.restorePicked(_pickedSaved);
+    final style = await s.setting('folder_style');
     final rule = await s.setting('folder_rule');
     final depth = await s.setting('folder_depth');
+    final dev = await s.setting('dev_mode') == '1';
     final lang = await s.setting('folder_lang');
     final albums = await s.setting('scan_albums');
     final period = await s.setting('period');
@@ -137,11 +141,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final manage = Platform.isAndroid && await AndroidStorage.canManageMedia();
     if (!mounted) return;
     setState(() {
-      _rule = FolderRule.values.firstWhere((r) => r.name == rule, orElse: () => _rule);
-      // 예전 버전의 도시 규칙을 골랐던 사람은 '나라 안에 도시'로 옮겨 준다.
-      final legacyCity = const ['countryVisitCity', 'countryCity', 'yearCountryCity'].contains(rule);
-      _depth = FolderDepth.values.firstWhere((d) => d.name == depth,
-          orElse: () => legacyCity ? FolderDepth.city : FolderDepth.country);
+      // 예전 버전의 '규칙 + 깊이' 설정은 같은 모양의 새 형식으로 옮겨 준다.
+      _style = FolderStyle.values.firstWhere((f) => f.name == style, orElse: () => legacyStyle(rule, depth));
+      _devMode = dev;
       _folderLangSetting = lang ?? 'auto';
       _organizer.appFolder = rootFolderName(_folderLang);
       if (albums != null && albums.isNotEmpty) {
@@ -215,7 +217,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (!mounted) return;
     final r = await Navigator.push<AlbumChoice>(
       context,
-      MaterialPageRoute(builder: (_) => AlbumPickerPage(initial: _albums)),
+      MaterialPageRoute(builder: (_) => AlbumPickerPage(initial: _albums, store: _store)),
     );
     if (r == null) return;
     setState(() => _albums = r);
@@ -257,9 +259,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _addLog('folder names: $lang');
   }
 
-  Future<void> _setDepth(FolderDepth d) async {
-    setState(() => _depth = d);
-    await _store?.setSetting('folder_depth', d.name);
+  Future<void> _setStyle(FolderStyle f) async {
+    setState(() => _style = f);
+    await _store?.setSetting('folder_style', f.name);
   }
 
   List<PhotoPoint> _buildPoints() => [
@@ -469,7 +471,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   List<String> _segments(Visit v, String city) {
     final all = _summaries();
-    return segmentsFor(_rule, all[_visits.indexOf(v)], city, all, depth: _depth);
+    return segmentsFor(_style, all[_visits.indexOf(v)], city, all);
   }
 
   /// 정리 전 검토 화면에 넘길 폴더 목록. 같은 폴더로 가는 도시는 한 줄로 합친다.
@@ -483,7 +485,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         byCity.putIfAbsent(p.city ?? '', () => []).add(p.id);
       }
       byCity.forEach((city, ids) {
-        final seg = segmentsFor(_rule, all[i], city, all, depth: _depth);
+        final seg = segmentsFor(_style, all[i], city, all);
         final key = seg.join('/');
         (map[key] ??= PlanItem(key: key, defaultSegments: seg, start: v.start)).assetIds.addAll(ids);
       });
@@ -511,33 +513,160 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     }
   }
 
-  String _ruleLabel(FolderRule r, AppLocalizations l) => switch (r) {
-        FolderRule.countryThenDate => l.ruleCountryThenDate,
-        FolderRule.dateThenCountry => l.ruleDateThenCountry,
+  String _styleLabel(FolderStyle f, AppLocalizations l) => switch (f) {
+        FolderStyle.countryThenDate => l.styleCountryThenDate,
+        FolderStyle.dateCountry => l.styleDateCountry,
+        FolderStyle.dateFlagCountry => l.styleDateFlagCountry,
+        FolderStyle.dateCountryCity => l.styleDateCountryCity,
+        FolderStyle.countryThenDateCity => l.styleCountryThenDateCity,
+        FolderStyle.countryCity => l.styleCountryCity,
       };
 
-  Widget _samplePanel(AppLocalizations l) {
-    final example = _visits.isEmpty;
-    final visits = example ? exampleVisits(lang: _folderLang) : _summaries();
-    final lines = previewLines(_organizer.appFolder, planFolders(_rule, visits, depth: _depth),
-        countLabel: l.previewCount, moreLabel: l.previewMore);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (example) Text(l.previewExample, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 6),
-          for (final line in lines) Text(line, style: const TextStyle(fontFamily: 'monospace', height: 1.4)),
-          if (!example) ...[
-            const SizedBox(height: 8),
-            FilledButton.icon(
-              icon: const Icon(Icons.edit_note),
-              label: Text(l.planReview),
-              onPressed: _busy ? null : _openPlan,
-            ),
+  /// 폴더 모양 미리보기에 쓸 여행: 불러온 사진이 있으면 내 여행, 없으면 예시 여행.
+  List<VisitSummary> _mockVisits() => _visits.isEmpty ? exampleVisits(lang: _folderLang) : _summaries();
+
+  /// 폴더 이름 고르기: 형식마다 갤러리에서 보일 모습을 그림으로 보여 주고, 누르면 바로 정해진다.
+  Future<void> _pickStyle(AppLocalizations l) async {
+    final visits = _mockVisits();
+    final picked = await showModalBottomSheet<FolderStyle>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.85,
+        maxChildSize: 0.95,
+        builder: (c, scroll) => ListView(
+          controller: scroll,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          children: [
+            Text(l.styleSheetTitle, style: Theme.of(c).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(_visits.isEmpty ? l.previewExample : l.styleSheetHint,
+                style: TextStyle(color: Theme.of(c).colorScheme.onSurfaceVariant)),
+            const SizedBox(height: 12),
+            for (final f in FolderStyle.values)
+              _StyleOption(
+                label: _styleLabel(f, l),
+                selected: f == _style,
+                onTap: () => Navigator.pop(c, f),
+                child: FolderMockup(
+                  entries: planFolders(f, visits),
+                  countLabel: l.previewCount,
+                  max: 3,
+                ),
+              ),
           ],
-        ]),
+        ),
       ),
+    );
+    if (picked != null) await _setStyle(picked);
+  }
+
+  /// 설정: 자주 안 바꾸는 것들과 개발자 메뉴는 여기로 모은다.
+  Future<void> _openSettings(AppLocalizations l) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) => StatefulBuilder(builder: (c, setSheet) {
+        void both(VoidCallback f) {
+          setState(f);
+          setSheet(() {});
+        }
+
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.7,
+          maxChildSize: 0.95,
+          builder: (c, scroll) => ListView(
+            controller: scroll,
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Text(l.settingsTitle,
+                    style: Theme.of(c).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+              ),
+              // 폴더 이름 언어는 앱 화면 언어와 따로 고를 수 있다(기본: 앱 언어 따라가기).
+              ListTile(
+                leading: const Icon(Icons.translate),
+                title: Text(l.folderLanguage),
+                trailing: DropdownButton<String>(
+                  value: _folderLangSetting,
+                  underline: const SizedBox(),
+                  items: ['auto', ...folderLangs]
+                      .map((code) => DropdownMenuItem(value: code, child: Text(_langName(code, l))))
+                      .toList(),
+                  onChanged: _busy
+                      ? null
+                      : (v) async {
+                          await _setFolderLang(v ?? 'auto');
+                          setSheet(() {});
+                        },
+                ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.home_outlined),
+                title: Text(l.includeHome),
+                value: _includeHome,
+                onChanged: _busy
+                    ? null
+                    : (v) async {
+                        await _setIncludeHome(v);
+                        setSheet(() {});
+                      },
+              ),
+              ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(l.saveTo(_organizer.appFolder)),
+                subtitle: Text(_organizer.hasPicked
+                    ? l.pickedKept
+                    : (_pickedSaved != null ? l.pickedLost : l.pickedNone)),
+                trailing: _organizer.hasPicked
+                    ? TextButton(onPressed: () => both(_organizer.forgetPicked), child: Text(l.changeFolder))
+                    : null,
+              ),
+              if (Platform.isAndroid)
+                ListTile(
+                  leading: const Icon(Icons.bolt_outlined),
+                  title: Text(_manageMedia ? l.manageMediaOn : l.manageMedia),
+                  trailing: _manageMedia ? const Icon(Icons.check_circle, color: Colors.green) : const Icon(Icons.chevron_right),
+                  onTap: _manageMedia ? null : AndroidStorage.openManageMediaSettings,
+                ),
+              const Divider(height: 24),
+              ExpansionTile(
+                leading: const Icon(Icons.code),
+                title: Text(l.devMenu),
+                subtitle: Text(l.devMenuHint),
+                shape: const Border(),
+                children: [
+                  SwitchListTile(
+                    title: Text(l.devCityActions),
+                    value: _devMode,
+                    onChanged: (v) {
+                      both(() => _devMode = v);
+                      _store?.setSetting('dev_mode', v ? '1' : '0');
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.copy_all),
+                    title: Text(l.copyLog),
+                    onTap: () => Clipboard.setData(ClipboardData(text: _log.join('\n'))),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      for (final line in _log.take(60))
+                        Text(line, style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
+                    ]),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      }),
     );
   }
 
@@ -592,9 +721,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final countries = _items.map((s) => s.place?.countryCode).whereType<String>().toSet();
     final cities = _items.map((s) => s.place?.cityName).whereType<String>().toSet();
     final noGps = _items.where((s) => s.place == null).toList();
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: Text(l.appTitle),
+        title: Row(children: [
+          Icon(Icons.location_on, color: scheme.primary),
+          const SizedBox(width: 4),
+          Text(l.appTitle),
+        ]),
         actions: [
           IconButton(
             tooltip: l.tripTitle,
@@ -607,101 +741,56 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             onPressed: _items.isEmpty ? null : _openMap,
           ),
           IconButton(
-            tooltip: l.log,
-            icon: const Icon(Icons.copy_all),
-            onPressed: () => Clipboard.setData(ClipboardData(text: _log.join('\n'))),
+            tooltip: l.settingsTitle,
+            icon: const Icon(Icons.tune),
+            onPressed: () => _openSettings(l),
           ),
+          const SizedBox(width: 4),
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         children: [
+          if (!_scanned && !_busy) _hero(l),
           _sourceCard(l),
           if (_trip != null) _tripCard(l),
-          Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            // 폴더 이름 언어는 앱 화면 언어와 따로 고를 수 있다(기본: 앱 언어 따라가기).
-            DropdownButton<String>(
-              value: _folderLangSetting,
-              items: ['auto', ...folderLangs]
-                  .map((c) => DropdownMenuItem(value: c, child: Text(l.folderLang(_langName(c, l)))))
-                  .toList(),
-              onChanged: _busy ? null : (v) => _setFolderLang(v ?? 'auto'),
-            ),
-            DropdownButton<FolderRule>(
-              value: _rule,
-              items: FolderRule.values
-                  .map((r) => DropdownMenuItem(value: r, child: Text(_ruleLabel(r, l))))
-                  .toList(),
-              onChanged: (v) {
-                if (v == null) return;
-                setState(() => _rule = v);
-                _store?.setSetting('folder_rule', v.name);
-              },
-            ),
-            DropdownButton<FolderDepth>(
-              value: _depth,
-              items: [
-                DropdownMenuItem(value: FolderDepth.country, child: Text(l.depthCountry)),
-                DropdownMenuItem(value: FolderDepth.city, child: Text(l.depthCity)),
-              ],
-              onChanged: (v) {
-                if (v != null) _setDepth(v);
-              },
-            ),
-            // 다시 누르면 닫힌다.
-            OutlinedButton.icon(
-              icon: Icon(_showSample ? Icons.close : Icons.account_tree_outlined),
-              label: Text(_showSample ? l.previewHide : l.previewShow),
-              onPressed: () => setState(() => _showSample = !_showSample),
-            ),
-            if (_organizer.hasPicked)
-              TextButton(
-                onPressed: () => setState(_organizer.forgetPicked),
-                child: Text(l.changeFolder),
-              ),
-            if (Platform.isAndroid)
-              _manageMedia
-                  ? Chip(avatar: const Icon(Icons.check, size: 16), label: Text(l.manageMediaOn))
-                  : TextButton(
-                      onPressed: () async {
-                        await AndroidStorage.openManageMediaSettings();
-                      },
-                      child: Text(l.manageMedia),
-                    ),
-          ]),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(l.includeHome),
-            value: _includeHome,
-            onChanged: _busy ? null : _setIncludeHome,
-          ),
-          Text(
-            '${l.saveTo(_organizer.appFolder)} · ${_organizer.hasPicked ? l.pickedKept : (_pickedSaved != null ? l.pickedLost : l.pickedNone)}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          if (_showSample) _samplePanel(l),
-          if (_busy) Text(l.scanning(_done, _total)),
+          _styleCard(l),
+          if (_busy) _progress(l),
           if (_limited) _notice(l.limitedNotice(_items.length), l.allowAll, _allowAllPhotos),
-          if (_items.isNotEmpty)
-            Text(l.summary(_items.length, withGps, countries.length, cities.length)),
           if (_scanned && !_busy && _visits.isEmpty) _emptyReason(l, withGps),
-          const Divider(),
-          for (final v in _visits) _visitTile(v, l),
-          if (noGps.isNotEmpty)
-            ExpansionTile(
-              title: Text('${l.noLocation} · ${noGps.length}'),
-              children: [
-                for (final s in noGps.take(50))
-                  ListTile(
-                    dense: true,
-                    title: Text(s.takenAt.toIso8601String().substring(0, 16)),
-                    subtitle: Text(_suggestionText(s, l)),
-                  ),
-              ],
+          if (_visits.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Text(l.tripsFound(_visits.length),
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
             ),
-          const Divider(),
-          Text(l.log, style: Theme.of(context).textTheme.titleSmall),
-          for (final line in _log.take(100)) Text(line, style: const TextStyle(fontSize: 11)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
+              child: Text(l.tripsFoundSub(countries.length, cities.length, withGps),
+                  style: TextStyle(color: scheme.onSurfaceVariant)),
+            ),
+            for (final v in _visits) _visitTile(v, l),
+          ],
+          if (noGps.isNotEmpty)
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: ExpansionTile(
+                shape: const Border(),
+                leading: const Text('🧭', style: TextStyle(fontSize: 22)),
+                title: Text(l.noLocationTitle(noGps.length)),
+                subtitle: Text(l.noLocationHint),
+                children: [
+                  for (final s in noGps.take(50))
+                    ListTile(
+                      dense: true,
+                      leading: _Thumb(s.asset, size: 40),
+                      title: Text(s.takenAt.toIso8601String().substring(0, 16).replaceFirst('T', ' ')),
+                      subtitle: Text(_suggestionText(s, l)),
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
       // 정리 실행은 언제나 화면 아래에 있다: 정리하기 → 검토 화면 → 이대로 정리
@@ -728,17 +817,17 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final scheme = Theme.of(context).colorScheme;
     final albumText = _albums.isAll ? l.albumsAll : _albums.names.values.join(', ');
     return Card(
-      elevation: 0,
-      color: scheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(l.sourceTitle, style: Theme.of(context).textTheme.titleMedium),
+          Text(l.sourceTitle, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           ListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.photo_library_outlined),
+            leading: CircleAvatar(
+              backgroundColor: scheme.primaryContainer,
+              child: Icon(Icons.photo_library_outlined, color: scheme.onPrimaryContainer),
+            ),
             title: Text(l.albumsTitle),
             subtitle: Text(albumText, maxLines: 1, overflow: TextOverflow.ellipsis),
             trailing: const Icon(Icons.chevron_right),
@@ -773,11 +862,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final now = DateTime.now();
     final state = t.over(now) ? l.tripStateOver : (t.started(now) ? l.tripStateOn : l.tripStateSoon);
     return Card(
-      elevation: 0,
       color: Theme.of(context).colorScheme.tertiaryContainer,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: ListTile(
-        leading: const Icon(Icons.flight_takeoff),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+        leading: const Text('🧳', style: TextStyle(fontSize: 26)),
         title: Text('${t.name} · ${md(t.start)}~${md(t.end)}'),
         subtitle: Text(state),
         trailing: const Icon(Icons.chevron_right),
@@ -786,33 +874,141 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _notice(String text, String action, VoidCallback onPressed) => Card(
+  Widget _notice(String text, String action, VoidCallback onPressed, {String emoji = '🌤️'}) => Card(
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(18),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(text),
+            Text(emoji, style: const TextStyle(fontSize: 28)),
+            const SizedBox(height: 8),
+            Text(text, style: const TextStyle(height: 1.4)),
+            const SizedBox(height: 10),
+            FilledButton.tonal(onPressed: onPressed, child: Text(action)),
+          ]),
+        ),
+      );
+
+  Widget _soft(String text, String emoji) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Row(children: [
+            Text(emoji, style: const TextStyle(fontSize: 28)),
+            const SizedBox(width: 12),
+            Expanded(child: Text(text, style: const TextStyle(height: 1.4))),
+          ]),
+        ),
+      );
+
+  /// 처음 화면: 무엇을 하는 앱인지 한눈에. 파스텔 동그라미와 핀으로 만든 작은 그림.
+  Widget _hero(AppLocalizations l) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget dot(double s, Color c, String e) => Container(
+          width: s,
+          height: s,
+          decoration: BoxDecoration(color: c.withValues(alpha: 0.85), shape: BoxShape.circle),
+          alignment: Alignment.center,
+          child: Text(e, style: TextStyle(fontSize: s * 0.42)),
+        );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(
+          height: 120,
+          child: Stack(children: [
+            Positioned(left: 0, top: 18, child: dot(84, pastels[1], '🗺️')),
+            Positioned(left: 70, top: 0, child: dot(56, pastels[0], '📍')),
+            Positioned(left: 110, top: 52, child: dot(64, pastels[2], '📷')),
+            Positioned(left: 168, top: 14, child: dot(40, pastels[3], '✈️')),
+            Positioned(left: 200, top: 62, child: dot(32, pastels[4], '💌')),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        Text(l.helloTitle,
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.5)),
+        const SizedBox(height: 6),
+        Text(l.helloSub, style: TextStyle(color: scheme.onSurfaceVariant, height: 1.45)),
+      ]),
+    );
+  }
+
+  /// 폴더 이름: 지금 고른 형식이 갤러리에서 어떻게 보일지 그림으로. 누르면 다른 형식을 고른다.
+  Widget _styleCard(AppLocalizations l) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _pickStyle(l),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(l.styleTitle, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                  Text(_styleLabel(_style, l), style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w600)),
+                ]),
+              ),
+              TextButton(onPressed: () => _pickStyle(l), child: Text(l.styleChange)),
+            ]),
+            const SizedBox(height: 8),
+            FolderMockup(
+              entries: planFolders(_style, _mockVisits()),
+              countLabel: l.previewCount,
+              max: 3,
+              title: _visits.isEmpty ? l.styleExampleCaption : l.galleryLooks,
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _progress(AppLocalizations l) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(l.scanningFriendly, style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: LinearProgressIndicator(minHeight: 8, value: _total == 0 ? null : _done / _total),
+            ),
             const SizedBox(height: 6),
-            OutlinedButton(onPressed: onPressed, child: Text(action)),
+            Text(l.scanning(_done, _total), style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
           ]),
         ),
       );
 
   /// 정리할 여행이 없을 때 이유를 쉬운 말로 보여 준다.
   Widget _emptyReason(AppLocalizations l, int withGps) {
-    if (_items.isEmpty) return _notice(l.emptyNoPhotos, l.widenPeriod, () => _pickPeriod(PeriodPreset.all));
-    if (withGps == 0) return Card(child: Padding(padding: const EdgeInsets.all(12), child: Text(l.emptyNoGps)));
+    if (_items.isEmpty) {
+      return _notice(l.emptyNoPhotos, l.widenPeriod, () => _pickPeriod(PeriodPreset.all), emoji: '🫙');
+    }
+    if (withGps == 0) return _soft(l.emptyNoGps, '🧭');
     final homeName = _items.firstWhere((s) => s.place?.countryCode == _home, orElse: () => _items.first).place?.countryName ?? '';
-    if (!_includeHome) return _notice(l.emptyOnlyHome(homeName), l.includeHome, () => _setIncludeHome(true));
-    return Card(child: Padding(padding: const EdgeInsets.all(12), child: Text(l.emptyNoGps)));
+    if (!_includeHome) {
+      return _notice(l.emptyOnlyHome(homeName), l.includeHome, () => _setIncludeHome(true), emoji: '🏡');
+    }
+    return _soft(l.emptyNoGps, '🧭');
   }
 
   Widget _visitTile(Visit v, AppLocalizations l) {
     final cover = _byId(v.effectiveCoverId).asset;
     final country = _byId(v.photos.first.id).place!.countryName;
-    return ExpansionTile(
-      leading: _Thumb(cover, size: 48),
-      title: Text('${flagEmoji(v.countryCode)} $country · ${v.folderName()}'),
-      subtitle: Text('${v.cities.join(', ')} · ${v.photos.length}'),
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+      shape: const Border(),
+      tilePadding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      leading: Stack(clipBehavior: Clip.none, children: [
+        _Thumb(cover, size: 56, radius: 16),
+        Positioned(
+          right: -6,
+          bottom: -6,
+          child: Text(flagEmoji(v.countryCode), style: const TextStyle(fontSize: 20)),
+        ),
+      ]),
+      title: Text(country, style: const TextStyle(fontWeight: FontWeight.w700)),
+      subtitle: Text('${v.folderName()} · ${v.cities.take(3).join(', ')}${v.cities.length > 3 ? '…' : ''}\n${l.previewCount(v.photos.length)}'),
       children: [
         // 표지 고르기: 사진을 누르면 이 방문의 표지가 된다(앱 안에만 저장).
         SizedBox(
@@ -828,19 +1024,21 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   },
                   child: Padding(
                     padding: const EdgeInsets.all(2),
-                    child: _Thumb(_byId(pnt.id).asset, size: 68, selected: pnt.id == v.effectiveCoverId),
+                    child: _Thumb(_byId(pnt.id).asset, size: 68, radius: 12, selected: pnt.id == v.effectiveCoverId),
                   ),
                 ),
             ],
           ),
         ),
         ListTile(
-          leading: const Icon(Icons.edit_note),
+          leading: const Text('💭', style: TextStyle(fontSize: 20)),
           title: Text(l.tripNote),
+          subtitle: Text(l.noteHint),
           onTap: () => _editNote(v, l),
         ),
-        for (final city in v.cities) _cityActions(v, city, l),
+        if (_devMode) for (final city in v.cities) _cityActions(v, city, l),
       ],
+    ),
     );
   }
 
@@ -889,10 +1087,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 }
 
 class _Thumb extends StatelessWidget {
-  const _Thumb(this.asset, {required this.size, this.selected = false});
+  const _Thumb(this.asset, {required this.size, this.selected = false, this.radius = 10});
   final AssetEntity asset;
   final double size;
   final bool selected;
+  final double radius;
 
   @override
   Widget build(BuildContext context) {
@@ -902,11 +1101,53 @@ class _Thumb extends StatelessWidget {
         width: size,
         height: size,
         decoration: BoxDecoration(
-          border: selected ? Border.all(color: Colors.teal, width: 3) : null,
-          borderRadius: BorderRadius.circular(8),
+          border: selected ? Border.all(color: Theme.of(context).colorScheme.primary, width: 3) : null,
+          borderRadius: BorderRadius.circular(radius),
         ),
         clipBehavior: Clip.antiAlias,
-        child: s.data == null ? const ColoredBox(color: Colors.black12) : Image.memory(s.data!, fit: BoxFit.cover),
+        child: s.data == null
+            ? ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHighest)
+            : Image.memory(s.data!, fit: BoxFit.cover),
+      ),
+    );
+  }
+}
+
+/// 폴더 이름 형식 하나: 이름과 갤러리 미리보기. 고른 것은 테두리로 표시.
+class _StyleOption extends StatelessWidget {
+  const _StyleOption({required this.label, required this.selected, required this.onTap, required this.child});
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: Theme.of(context).cardTheme.color,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: selected ? scheme.primary : scheme.outlineVariant, width: selected ? 2 : 1),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+                Icon(selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                    color: selected ? scheme.primary : scheme.outline),
+              ]),
+              const SizedBox(height: 10),
+              child,
+            ]),
+          ),
+        ),
       ),
     );
   }

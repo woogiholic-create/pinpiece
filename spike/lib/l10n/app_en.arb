@@ -1,6 +1,6 @@
 {
   "@@locale": "en",
-  "appTitle": "PinPiece check",
+  "appTitle": "PinPiece",
   "scanning": "Scanning {done} of {total}",
   "@scanning": {
     "placeholders": {
@@ -232,5 +232,57 @@
         "type": "String"
       }
     }
-  }
+  },
+  "albumsSize": "Cover size",
+  "styleTitle": "Folder names",
+  "styleChange": "Change",
+  "styleSheetTitle": "How should folders be named?",
+  "styleSheetHint": "Made from your trips. This is how they look in your gallery.",
+  "styleExampleCaption": "Example trips · how your gallery shows them",
+  "galleryLooks": "How your gallery shows them",
+  "styleCountryThenDate": "Country › Date_Country",
+  "styleDateCountry": "Date_Country",
+  "styleDateFlagCountry": "Date_Flag_Country",
+  "styleDateCountryCity": "Date_Country_City",
+  "styleCountryThenDateCity": "Country › Date_Country_City",
+  "styleCountryCity": "Country_City (no date)",
+  "settingsTitle": "Settings",
+  "devMenu": "Developer menu",
+  "devMenuHint": "Only needed when something goes wrong",
+  "devCityActions": "Show per-city actions",
+  "copyLog": "Copy log",
+  "tripsFound": "Found {n} trips",
+  "@tripsFound": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "tripsFoundSub": "{countries} countries · {cities} cities · {photos} photos",
+  "@tripsFoundSub": {
+    "placeholders": {
+      "countries": {
+        "type": "int"
+      },
+      "cities": {
+        "type": "int"
+      },
+      "photos": {
+        "type": "int"
+      }
+    }
+  },
+  "noLocationTitle": "{n} photos without a place",
+  "@noLocationTitle": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "noLocationHint": "We suggest a trip from the date taken",
+  "helloTitle": "Shall we gather your travel pieces?",
+  "helloSub": "Pick an album and a period, and we will sort your photos into country folders by where they were taken.",
+  "scanningFriendly": "Finding the places in your photos"
 }

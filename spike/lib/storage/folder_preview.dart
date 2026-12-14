@@ -21,9 +21,12 @@ class VisitSummary {
 }
 
 class FolderEntry {
-  const FolderEntry(this.segments, this.count);
+  const FolderEntry(this.segments, this.count, {this.countryCode = ''});
   final List<String> segments;
   final int count;
+
+  /// 미리보기 그림의 색과 국기에 쓴다.
+  final String countryCode;
 }
 
 /// 같은 나라를 같은 달에 두 번 갔으면 날짜까지 붙인다(폴더가 섞이지 않도록).
@@ -33,34 +36,34 @@ bool needDayFor(VisitSummary v, List<VisitSummary> all) {
       !identical(o, v) && o.countryCode == v.countryCode && visitLabel(o.start, o.end) == label);
 }
 
-List<String> segmentsFor(FolderRule rule, VisitSummary v, String city, List<VisitSummary> all,
-        {FolderDepth depth = FolderDepth.country}) =>
+List<String> segmentsFor(FolderStyle style, VisitSummary v, String city, List<VisitSummary> all) =>
     folderSegments(
-      rule: rule,
-      depth: depth,
+      style: style,
+      countryCode: v.countryCode,
       country: v.country,
       city: city,
       visitStart: v.start,
       visitEnd: v.end,
-      needDay: needDayFor(v, all),
+      needDay: style != FolderStyle.countryCity && needDayFor(v, all),
     );
 
-/// 방문들을 [rule]로 정리하면 생길 폴더와 사진 수. 같은 폴더로 가는 도시는 합친다.
-List<FolderEntry> planFolders(FolderRule rule, List<VisitSummary> visits,
-    {FolderDepth depth = FolderDepth.country}) {
+/// 방문들을 [style]로 정리하면 생길 폴더와 사진 수. 같은 폴더로 가는 도시는 합친다.
+List<FolderEntry> planFolders(FolderStyle style, List<VisitSummary> visits) {
   final counts = <String, int>{};
   final segs = <String, List<String>>{};
+  final codes = <String, String>{};
   for (final v in visits) {
     final cities = v.cityCounts.isEmpty ? {'': 0} : v.cityCounts;
     cities.forEach((city, n) {
-      final s = segmentsFor(rule, v, city, visits, depth: depth);
+      final s = segmentsFor(style, v, city, visits);
       final key = s.join('/');
       segs[key] = s;
+      codes[key] = v.countryCode;
       counts[key] = (counts[key] ?? 0) + n;
     });
   }
   final keys = counts.keys.toList()..sort();
-  return [for (final k in keys) FolderEntry(segs[k]!, counts[k]!)];
+  return [for (final k in keys) FolderEntry(segs[k]!, counts[k]!, countryCode: codes[k]!)];
 }
 
 /// 폴더 트리를 글자로 그린다. 맨 끝 폴더에만 사진 수를 붙인다.

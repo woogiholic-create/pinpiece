@@ -16,11 +16,11 @@ void main() {
 
   test('나라 → 날짜, 날짜_나라', () {
     final all = exampleVisits();
-    expect(planFolders(FolderRule.countryThenDate, all).map((e) => e.segments.join('/')).toList(),
+    expect(planFolders(FolderStyle.countryThenDate, all).map((e) => e.segments.join('/')).toList(),
         ['그리스/26.01_그리스', '그리스/26.12_그리스', '스위스/26.02~03_스위스']);
-    expect(planFolders(FolderRule.dateThenCountry, all).map((e) => e.segments.join('/')).toList(),
+    expect(planFolders(FolderStyle.dateCountry, all).map((e) => e.segments.join('/')).toList(),
         ['26.01_그리스', '26.02~03_스위스', '26.12_그리스']);
-    expect(planFolders(FolderRule.countryThenDate, all).first.count, 73); // 아테네+산토리니
+    expect(planFolders(FolderStyle.countryThenDate, all).first.count, 73); // 아테네+산토리니
   });
 
   test('같은 달 같은 나라 두 번이면 날짜까지', () {
@@ -28,7 +28,7 @@ void main() {
         countryCode: 'JP', country: '일본', start: DateTime(2026, 5, 2), end: DateTime(2026, 5, 4), cityCounts: const {'오사카': 1});
     final b = VisitSummary(
         countryCode: 'JP', country: '일본', start: DateTime(2026, 5, 20), end: DateTime(2026, 5, 22), cityCounts: const {'도쿄': 1});
-    expect(planFolders(FolderRule.dateThenCountry, [a, b]).map((e) => e.segments.first).toList(),
+    expect(planFolders(FolderStyle.dateCountry, [a, b]).map((e) => e.segments.first).toList(),
         ['26.05.02~05.04_일본', '26.05.20~05.22_일본']);
   });
 
@@ -48,7 +48,7 @@ void main() {
   });
 
   test('미리보기 트리', () {
-    final lines = previewLines('여행사진', planFolders(FolderRule.countryThenDate, exampleVisits()));
+    final lines = previewLines('여행사진', planFolders(FolderStyle.countryThenDate, exampleVisits()));
     expect(lines, [
       '여행사진/',
       '   그리스/',
@@ -62,7 +62,7 @@ void main() {
   test('나라 안에 도시: 맨 끝 폴더 이름만 봐도 날짜·나라·도시를 알 수 있다', () {
     final all = exampleVisits();
     expect(
-        planFolders(FolderRule.countryThenDate, all, depth: FolderDepth.city)
+        planFolders(FolderStyle.countryThenDateCity, all)
             .map((e) => e.segments.join('/'))
             .toList(),
         [
@@ -73,10 +73,14 @@ void main() {
           '스위스/26.02~03_스위스_체르마트',
         ]);
     expect(
-        planFolders(FolderRule.dateThenCountry, all, depth: FolderDepth.city)
-            .map((e) => e.segments.join('/'))
-            .first,
-        '26.01_그리스/26.01_그리스_산토리니');
+        planFolders(FolderStyle.dateCountryCity, all).map((e) => e.segments.join('/')).first,
+        '26.01_그리스_산토리니');
+    expect(planFolders(FolderStyle.countryCity, all).map((e) => e.segments.join('/')).toList(),
+        ['그리스_산토리니', '그리스_아테네', '스위스_인터라켄', '스위스_체르마트']);
+    expect(planFolders(FolderStyle.countryCity, all).firstWhere((e) => e.segments.first == '그리스_아테네').count, 61);
+    expect(planFolders(FolderStyle.dateFlagCountry, all).first.segments, ['26.01_🇬🇷_그리스']);
+    expect(legacyStyle('dateThenCountry', 'city'), FolderStyle.dateCountryCity);
+    expect(legacyStyle(null, null), FolderStyle.countryThenDate);
   });
 
   test('폴더 이름 언어는 앱 언어와 따로', () {
@@ -86,7 +90,7 @@ void main() {
     expect(resolveFolderLang('auto', 'fr'), 'en');
     expect(rootFolderName('en'), 'Travel Photos');
     expect(
-        planFolders(FolderRule.countryThenDate, exampleVisits(lang: 'en'))
+        planFolders(FolderStyle.countryThenDate, exampleVisits(lang: 'en'))
             .map((e) => e.segments.join('/'))
             .toList(),
         ['Greece/26.01_Greece', 'Greece/26.12_Greece', 'Switzerland/26.02~03_Switzerland']);

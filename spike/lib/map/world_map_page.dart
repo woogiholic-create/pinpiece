@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../l10n/gen/app_localizations.dart';
 import '../storage/folder_rules.dart';
+import '../ui/palette.dart';
 
 /// 지도에 찍을 사진 한 장의 위치.
 class MapPhoto {
@@ -17,32 +19,60 @@ class MapPhoto {
   final String city;
 }
 
-/// 아이폰 느낌의 부드러운 색. 다녀온 나라마다 하나씩 돌려 쓴다.
-const _pastels = [
-  Color(0xFFFF8FAB), // 핑크
-  Color(0xFF7FC8F8), // 하늘
-  Color(0xFFFFC56E), // 살구
-  Color(0xFF8EDCB8), // 민트
-  Color(0xFFB79CF2), // 라벤더
-  Color(0xFFFF9F80), // 코랄
-  Color(0xFF7ED6D6), // 청록
-  Color(0xFFF5D76E), // 레몬
-];
-
-/// 나라 코드 → 색. 같은 나라는 늘 같은 색.
-Color countryColor(String iso) {
-  var h = 0;
-  for (final c in iso.codeUnits) {
-    h = (h * 31 + c) & 0x7fffffff;
-  }
-  return _pastels[h % _pastels.length];
+/// 나라 경계선 한 개. 미리 투영해 둔 경로(가로 1 기준 단위).
+class _Shape {
+  _Shape(this.iso, this.path);
+  final String iso;
+  final Path path;
 }
 
-/// 나라 경계선 한 개(경도·위도 꼭짓점들).
-class _Shape {
-  _Shape(this.iso, this.rings);
-  final String iso;
-  final List<List<Offset>> rings; // Offset(lon, lat)
+/// Natural Earth 투영(둥근 옆선의 세계지도). 남극 아래는 잘라 낸다.
+/// 좌표는 가로 1, 세로 1/aspect 인 단위로 돌려준다.
+class NaturalEarth {
+  static const latTop = 84.0;
+  static const latBottom = -57.0;
+
+  static Offset raw(double lon, double lat) {
+    final l = lon * math.pi / 180, p = lat * math.pi / 180;
+    final p2 = p * p, p4 = p2 * p2;
+    final x = l * (0.8707 - 0.131979 * p2 + p4 * (-0.013791 + p4 * (0.003971 * p2 - 0.001529 * p4)));
+    final y = p * (1.007226 + p2 * (0.015085 + p4 * (-0.044475 + 0.028874 * p2 - 0.005916 * p4)));
+    return Offset(x, y);
+  }
+
+  static final double _xMax = raw(180, 0).dx;
+  static final double _yTop = raw(0, latTop).dy;
+  static final double _yBot = raw(0, latBottom).dy;
+
+  /// 가로 / 세로 비율.
+  static double get aspect => 2 * _xMax / (_yTop - _yBot);
+
+  static Offset unit(double lon, double lat) {
+    final r = raw(lon, lat.clamp(-89.9, 89.9).toDouble());
+    return Offset((r.dx + _xMax) / (2 * _xMax), (_yTop - r.dy) / (2 * _xMax));
+  }
+
+  /// 바다(지구 테두리) 모양.
+  static Path outline() {
+    final path = Path();
+    final left = [for (var lat = latBottom; lat <= latTop; lat += 2) unit(-180, lat)];
+    final right = [for (var lat = latTop; lat >= latBottom; lat -= 2) unit(180, lat)];
+    path.addPolygon([...left, ...right], true);
+    return path;
+  }
+}
+
+/// 꼭짓점을 둥글게: Chaikin 한 번.
+List<Offset> smoothRing(List<Offset> ring) {
+  if (ring.length < 4) return ring;
+  final out = <Offset>[];
+  for (var i = 0; i < ring.length; i++) {
+    final a = ring[i], b = ring[(i + 1) % ring.length];
+    out
+      ..add(a * 0.75 + b * 0.25)
+      ..add(a * 0.25 + b * 0.75);
+  }
+  return out;
 }
 
 /// 간단한 여행 지도: 인터넷 없이 Natural Earth 경계선(assets/world.geojson)을 그리고,
@@ -108,15 +138,18 @@ class _WorldMapPageState extends State<WorldMapPage> {
         'MultiPolygon' => (g['coordinates'] as List).cast<List>(),
         _ => <List>[],
       };
-      final rings = <List<Offset>>[];
+      if (iso == 'AQ') continue; // 남극은 그리지 않는다
+      final path = Path()..fillType = PathFillType.evenOdd;
       for (final poly in polys) {
         for (final ring in poly) {
-          rings.add([
-            for (final pt in ring as List) Offset((pt[0] as num).toDouble(), (pt[1] as num).toDouble()),
-          ]);
+          final pts = [
+            for (final pt in ring as List)
+              NaturalEarth.unit((pt[0] as num).toDouble(), (pt[1] as num).toDouble()),
+          ];
+          path.addPolygon(smoothRing(pts), true);
         }
       }
-      out.add(_Shape(iso, rings));
+      out.add(_Shape(iso, path));
     }
     return out;
   }
@@ -135,11 +168,12 @@ class _WorldMapPageState extends State<WorldMapPage> {
       maxLon = math.max(maxLon, p.lon);
     }
     final w = _viewport.width, h = _viewport.height;
-    final spanX = math.max(4.0, (maxLon - minLon) * 1.6) / 360 * w;
-    final spanY = math.max(3.0, (maxLat - minLat) * 1.6) / 180 * h;
+    final a = NaturalEarth.unit(minLon, maxLat) * w, b = NaturalEarth.unit(maxLon, minLat) * w;
+    final spanX = math.max(w * 0.03, (b.dx - a.dx).abs() * 1.6);
+    final spanY = math.max(h * 0.04, (b.dy - a.dy).abs() * 1.6);
     final s = math.min(40.0, math.max(1.0, math.min(w / spanX, h / spanY)));
-    final cx = ((minLon + maxLon) / 2 + 180) / 360 * w;
-    final cy = (90 - (minLat + maxLat) / 2) / 180 * h;
+    final c = NaturalEarth.unit((minLon + maxLon) / 2, (minLat + maxLat) / 2) * w;
+    final cx = c.dx, cy = c.dy;
     final tx = (w / 2 - cx * s).clamp(w - w * s, 0.0).toDouble();
     final ty = (h / 2 - cy * s).clamp(h - h * s, 0.0).toDouble();
     _tc.value = Matrix4.translationValues(tx, ty, 0)..multiply(Matrix4.diagonal3Values(s, s, 1));
@@ -159,11 +193,13 @@ class _WorldMapPageState extends State<WorldMapPage> {
     final rows = visited.entries.toList()..sort((a, b) => b.value.$2.compareTo(a.value.$2));
     final most = rows.isEmpty ? 1 : rows.first.value.$2;
     final scheme = Theme.of(context).colorScheme;
+    // 수채화 느낌의 부드러운 바다와 크림색 땅.
     final ocean = dark
-        ? const [Color(0xFF0F1B2D), Color(0xFF16263D)]
-        : const [Color(0xFFEAF4FD), Color(0xFFD9EAF8)];
-    final land = dark ? const Color(0xFF2A3445) : const Color(0xFFF7F3EE);
-    final border = dark ? const Color(0x33FFFFFF) : const Color(0xFFFFFFFF);
+        ? const [Color(0xFF2B3A5C), Color(0xFF1C2742)]
+        : const [Color(0xFFCDEBFA), Color(0xFFA9D8F2)];
+    final land = dark ? const Color(0xFF4A4558) : const Color(0xFFFFF6EA);
+    final border = dark ? const Color(0x22FFFFFF) : const Color(0xFFF1DFC8);
+    final paper = dark ? const Color(0xFF26232D) : Colors.white;
     final title = const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: -0.5);
     return Scaffold(
       appBar: AppBar(title: Text(l.mapTitle), centerTitle: true, scrolledUnderElevation: 0),
@@ -192,11 +228,9 @@ class _WorldMapPageState extends State<WorldMapPage> {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(24),
                   child: AspectRatio(
-                    aspectRatio: 1.6,
+                    aspectRatio: NaturalEarth.aspect,
                     child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: ocean),
-                      ),
+                      decoration: BoxDecoration(color: paper),
                       child: LayoutBuilder(builder: (c, box) {
                         _viewport = box.biggest;
                         return InteractiveViewer(
@@ -212,6 +246,7 @@ class _WorldMapPageState extends State<WorldMapPage> {
                               scale: _scale,
                               land: land,
                               border: border,
+                              ocean: ocean,
                               dark: dark,
                             ),
                           ),
@@ -299,6 +334,7 @@ class _MapPainter extends CustomPainter {
     required this.scale,
     required this.land,
     required this.border,
+    required this.ocean,
     required this.dark,
   });
 
@@ -307,38 +343,60 @@ class _MapPainter extends CustomPainter {
   final List<MapPhoto> photos;
   final double scale;
   final Color land, border;
+  final List<Color> ocean;
   final bool dark;
 
-  Offset _xy(double lon, double lat, Size s) => Offset((lon + 180) / 360 * s.width, (90 - lat) / 180 * s.height);
+  static final _outline = NaturalEarth.outline();
 
   @override
   void paint(Canvas canvas, Size size) {
-    final stroke = Paint()
+    final w = size.width;
+    final unit = 1 / (w * scale); // 화면에서 1px 이 되는 두께
+    canvas.save();
+    canvas.scale(w);
+    // 바다: 둥근 지구 모양에 위에서 아래로 번지는 색
+    canvas.drawPath(
+      _outline,
+      Paint()
+        ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: ocean)
+            .createShader(Rect.fromLTWH(0, 0, 1, 1 / NaturalEarth.aspect)),
+    );
+    canvas.clipPath(_outline);
+    // 아주 옅은 위도·경도 선
+    final grid = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.7 / scale
-      ..strokeJoin = StrokeJoin.round
-      ..color = border;
-    if (shapes == null) {
-      for (var lon = -180; lon <= 180; lon += 30) {
-        canvas.drawLine(_xy(lon.toDouble(), 90, size), _xy(lon.toDouble(), -90, size), stroke);
+      ..strokeWidth = unit * 0.8
+      ..color = Colors.white.withValues(alpha: dark ? 0.06 : 0.35);
+    for (var lon = -150; lon <= 150; lon += 30) {
+      final pts = [for (var lat = NaturalEarth.latBottom; lat <= NaturalEarth.latTop; lat += 4) NaturalEarth.unit(lon.toDouble(), lat)];
+      canvas.drawPoints(ui.PointMode.polygon, pts, grid);
+    }
+    for (var lat = -30; lat <= 60; lat += 30) {
+      canvas.drawLine(NaturalEarth.unit(-180, lat.toDouble()), NaturalEarth.unit(180, lat.toDouble()), grid);
+    }
+    if (shapes != null) {
+      // 땅 아래 살짝 그림자를 깔아 종이를 붙인 듯이
+      final shadow = Paint()
+        ..color = (dark ? Colors.black : const Color(0xFF6FA8C9)).withValues(alpha: dark ? 0.35 : 0.25)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, unit * 3);
+      final stroke = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = unit * 0.8
+        ..strokeJoin = StrokeJoin.round
+        ..color = border;
+      canvas.save();
+      canvas.translate(0, unit * 1.5);
+      for (final sh in shapes!) {
+        canvas.drawPath(sh.path, shadow);
       }
-      for (var lat = -90; lat <= 90; lat += 30) {
-        canvas.drawLine(_xy(-180, lat.toDouble(), size), _xy(180, lat.toDouble(), size), stroke);
-      }
-    } else {
+      canvas.restore();
       for (final sh in shapes!) {
         final on = visited.contains(sh.iso);
-        final fill = Paint()..color = on ? countryColor(sh.iso).withValues(alpha: dark ? 0.75 : 0.85) : land;
-        final path = Path()..fillType = PathFillType.evenOdd;
-        for (final ring in sh.rings) {
-          if (ring.isEmpty) continue;
-          path.addPolygon([for (final o in ring) _xy(o.dx, o.dy, size)], true);
-        }
-        canvas.drawPath(path, fill);
-        canvas.drawPath(path, stroke);
+        canvas.drawPath(sh.path, Paint()..color = on ? countryColor(sh.iso).withValues(alpha: dark ? 0.85 : 0.9) : land);
+        canvas.drawPath(sh.path, stroke);
       }
     }
-    // 가까운 사진은 한 점으로 모으고, 장수가 많을수록 조금 크게 그린다.
+    // 가까운 사진은 한 핀으로 모으고, 장수가 많을수록 조금 크게 그린다.
     final cell = 2.0 / scale; // 확대할수록 잘게 나눈다(도 단위)
     final groups = <(int, int), (double, double, int, String)>{};
     for (final p in photos) {
@@ -346,17 +404,18 @@ class _MapPainter extends CustomPainter {
       final g = groups[k];
       groups[k] = g == null ? (p.lat, p.lon, 1, p.countryCode) : (g.$1, g.$2, g.$3 + 1, g.$4);
     }
-    final shadow = Paint()
-      ..color = Colors.black.withValues(alpha: 0.18)
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2 / scale);
+    final pinShadow = Paint()
+      ..color = Colors.black.withValues(alpha: 0.2)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, unit * 2);
     final white = Paint()..color = Colors.white;
     for (final g in groups.values) {
-      final r = (4 + math.min(6, math.log(g.$3) * 1.5)) / scale;
-      final c = _xy(g.$2, g.$1, size);
-      canvas.drawCircle(c + Offset(0, 1 / scale), r + 1.5 / scale, shadow);
-      canvas.drawCircle(c, r + 1.5 / scale, white);
-      canvas.drawCircle(c, r, Paint()..color = HSLColor.fromColor(countryColor(g.$4)).withLightness(0.55).toColor());
+      final r = unit * (4 + math.min(6, math.log(g.$3) * 1.5));
+      final c = NaturalEarth.unit(g.$2, g.$1);
+      canvas.drawCircle(c + Offset(0, unit), r + unit * 2, pinShadow);
+      canvas.drawCircle(c, r + unit * 2, white);
+      canvas.drawCircle(c, r, Paint()..color = HSLColor.fromColor(countryColor(g.$4)).withLightness(0.6).toColor());
     }
+    canvas.restore();
   }
 
   @override
