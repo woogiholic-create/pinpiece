@@ -374,5 +374,55 @@
   "tripEmpty": "Set the dates and a folder name,\nand photos from those days gather in one folder.",
   "tripSetup": "Set trip dates",
   "tripFolder": "Folder",
-  "tripEdit": "Edit trip"
+  "tripEdit": "Edit trip",
+  "heroTitle": "Add photos and we sort them\nby country · city",
+  "heroPrivacy": "Photo GPS is read only on this device. Your photos never leave it.",
+  "pickAlbum": "Choose albums",
+  "pickPhotos": "Select photos",
+  "sampleView": "See a sample",
+  "periodAllShort": "All time",
+  "pickedAlbums": "Albums: {names}",
+  "@pickedAlbums": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "noPhotosTitle": "No photos yet.",
+  "noPhotosSub": "Choose albums or photos, or try the sample.",
+  "runOrganize": "Organize like this",
+  "runOrganizeN": "Organize like this ({n})",
+  "@runOrganizeN": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "rulesTitle": "Folder setup",
+  "rulesOpen": "Set folder names",
+  "resultLooks": "How it will look",
+  "photoCountBadge": "{n} photos",
+  "@photoCountBadge": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "mapZoomHint": "Pinch or use + / − to zoom, and drag to move the map.",
+  "stampCollected": "{n} collected",
+  "@stampCollected": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "routeTitle": "Route",
+  "sampleTitle": "Sample trip",
+  "sampleSub": "This is how an example trip gets organized.",
+  "changeCover": "Change cover",
+  "brandTagline": "Travel photos, sorted automatically"
 }

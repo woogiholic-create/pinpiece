@@ -10,12 +10,12 @@ class MapStyle {
   static const tiles = 'https://tiles.openfreemap.org/planet';
   static const glyphs = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
 
-  static const sea = '#A9D9F3';
-  static const land = '#F3F0DF';
-  static const green = '#DCEFCB';
-  static const sand = '#F2EACB';
-  static const border = '#C8B79B';
-  static const pin = '#0B6BEF';
+  static const sea = '#6FC1F2';
+  static const land = '#EEF1DE';
+  static const green = '#C6E1A8';
+  static const sand = '#F1EACB';
+  static const border = '#B8A88E';
+  static const pin = '#3D9BFF';
 
   /// [lang] 의 이름이 있으면 그걸, 없으면 로마자, 그것도 없으면 현지 이름.
   static List<Object> _name(String lang) => [
@@ -28,7 +28,8 @@ class MapStyle {
   static Map<String, Object> emptyGeoJson() => {'type': 'FeatureCollection', 'features': <Object>[]};
 
   /// 사진 핀: 도시마다 하나(라벨은 도시 이름).
-  static Map<String, Object> pinsGeoJson(List<MapPinData> pins) => {
+  /// [images] 에 있는 사진 그림(지도에 올린 것)만 말풍선으로 보여 준다.
+  static Map<String, Object> pinsGeoJson(List<MapPinData> pins, {Set<String> images = const {}}) => {
         'type': 'FeatureCollection',
         'features': [
           for (final p in pins)
@@ -38,7 +39,11 @@ class MapStyle {
                 'type': 'Point',
                 'coordinates': [p.lon, p.lat],
               },
-              'properties': {'label': p.label, 'count': p.count},
+              'properties': {
+                'label': p.label,
+                'count': p.count,
+                if (p.imageName != null && images.contains(p.imageName)) 'img': p.imageName!,
+              },
             },
         ],
       };
@@ -89,7 +94,7 @@ class MapStyle {
             ['get', 'class'],
             ['literal', ['grass', 'wood', 'farmland', 'wetland']],
           ],
-          'paint': {'fill-color': green, 'fill-opacity': 0.8},
+          'paint': {'fill-color': green, 'fill-opacity': 0.9},
         },
         {
           'id': 'sand',
@@ -217,11 +222,25 @@ class MapStyle {
             'text-field': ['get', 'label'],
             'text-font': ['Noto Sans Bold'],
             'text-size': 12,
-            'text-anchor': 'top',
-            'text-offset': [0, 0.9],
+            'text-anchor': 'left',
+            'text-offset': [0.9, 0],
             'text-allow-overlap': false,
           },
-          'paint': {'text-color': '#111111', 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.6},
+          'paint': {'text-color': '#1A2230', 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.6},
+        },
+        {
+          // 도시마다 대표 사진 말풍선(사진은 기기 안에서 그림으로 만들어 지도에 올린다)
+          'id': 'pin-photo',
+          'type': 'symbol',
+          'source': 'pins',
+          'filter': ['has', 'img'],
+          'layout': {
+            'icon-image': ['get', 'img'],
+            'icon-anchor': 'bottom',
+            'icon-offset': [0, -8],
+            'icon-allow-overlap': false,
+            'icon-padding': 4,
+          },
         },
       ],
     };
@@ -230,9 +249,15 @@ class MapStyle {
 }
 
 class MapPinData {
-  const MapPinData(this.lat, this.lon, this.label, {this.count = 1});
+  const MapPinData(this.lat, this.lon, this.label, {this.count = 1, this.imageId});
   final double lat;
   final double lon;
   final String label;
   final int count;
+
+  /// 말풍선에 넣을 대표 사진(기기 안 사진 id). 없으면 점과 이름만.
+  final String? imageId;
+
+  /// 지도에 올릴 그림 이름(사진 id 를 글자·숫자로만).
+  String? get imageName => imageId == null ? null : 'ph_${imageId!.replaceAll(RegExp('[^A-Za-z0-9]'), '_')}';
 }

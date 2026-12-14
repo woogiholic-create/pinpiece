@@ -130,6 +130,22 @@ def get_fonts():
     print(f"Pretendard 글꼴: {', '.join(ok)}")
 
 
+def copy_icons():
+    """tools/make_icons.py 로 그린 런처 아이콘을 넣고, 앱 이름을 PinPiece 로."""
+    src = os.path.join(SPIKE, "native", "android", "res")
+    dst = os.path.join(SPIKE, "android", "app", "src", "main", "res")
+    if os.path.isdir(src):
+        shutil.copytree(src, dst, dirs_exist_ok=True)
+        print("런처 아이콘: PinPiece 퍼즐 핀")
+    path = os.path.join(SPIKE, "android", "app", "src", "main", "AndroidManifest.xml")
+    s = open(path, encoding="utf-8").read()
+    s2 = re.sub(r'android:label="[^"]*"', 'android:label="PinPiece"', s, count=1)
+    if 'android:roundIcon' not in s2:
+        s2 = s2.replace('android:icon="@mipmap/ic_launcher"', 'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"', 1)
+    if s2 != s:
+        open(path, "w", encoding="utf-8").write(s2)
+
+
 def patch_min_sdk():
     for name in ("build.gradle.kts", "build.gradle"):
         path = os.path.join(SPIKE, "android", "app", name)
@@ -188,6 +204,7 @@ def main():
     os.makedirs(kt_dir, exist_ok=True)
     shutil.copy(os.path.join(SPIKE, "native", "android", "MainActivity.kt"), os.path.join(kt_dir, "MainActivity.kt"))
     patch_manifest()
+    copy_icons()
     patch_min_sdk()
 
     get_fonts()

@@ -1,24 +1,130 @@
 import 'package:flutter/material.dart';
 
-/// PinPiece 색. 짙은 남색 바탕에 하늘색 강조, 노란 포인트.
+/// PinPiece 색. 짙은 남색 바탕에 옅은 하늘빛 파랑 강조(목업보다 한 톤 밝게).
 class Pin {
-  static const navy = Color(0xFF0E1522); // 바탕
-  static const bar = Color(0xFF121A27); // 위쪽 막대
-  static const card = Color(0xFF1B2537); // 카드
-  static const cardHi = Color(0xFF223049); // 칩·선택 안 된 버튼
-  static const line = Color(0xFF2A3852); // 테두리
-  static const sky = Color(0xFF38A8E0); // 강조
-  static const skyText = Color(0xFF5BB8EA); // 강조 글자
-  static const yellow = Color(0xFFF5B400); // 탭 밑줄
-  static const mint = Color(0xFF2CC9A0);
+  static const navy = Color(0xFF0E1626); // 바탕
+  static const bar = Color(0xFF0E1626); // 위·아래 막대(바탕과 같게)
+  static const navBar = Color(0xFF131D30); // 아래 모드 탭 바
+  static const card = Color(0xFF18223A); // 카드
+  static const cardHi = Color(0xFF1F2A44); // 칩·선택 안 된 버튼
+  static const line = Color(0xFF2B3958); // 테두리
+  static const glassLine = Color(0x40A9C6F5); // 유리 카드 테두리
+  static const sky = Color(0xFF55AAFF); // 강조(옅은 파랑)
+  static const skyLight = Color(0xFF5ED0F7); // 그라데이션 끝(하늘)
+  static const skyText = Color(0xFF8CC8FF); // 강조 글자
+  static const skySoft = Color(0xFFBFE3FF); // 갤러리 폴더 그림
+  static const yellow = Color(0xFFF5B400);
+  static const mint = Color(0xFF34D3A2);
   static const text = Color(0xFFF2F5FA);
-  static const sub = Color(0xFF9AA7BB);
+  static const sub = Color(0xFF98A5BC);
+
+  /// 큰 버튼·선택된 칩에 쓰는 파랑 → 하늘 그라데이션.
+  static const grad = LinearGradient(colors: [Color(0xFF5AA6FF), skyLight]);
+
+  /// 반투명 유리 느낌 카드.
+  static BoxDecoration glass({double radius = 20}) => BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: glassLine),
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF223252), Color(0xFF18223A)],
+        ),
+        boxShadow: const [BoxShadow(color: Color(0x40000000), blurRadius: 18, offset: Offset(0, 8))],
+      );
 
   // 예전 이름(다른 곳에서 쓰면 남색 톤으로)
   static const coral = sky;
   static const cream = navy;
   static const ink = text;
   static const night = navy;
+}
+
+/// 파랑→하늘 그라데이션 큰 버튼. [onPressed] 가 없으면 흐리게.
+class GradientButton extends StatelessWidget {
+  const GradientButton({
+    super.key,
+    required this.label,
+    this.icon,
+    this.onPressed,
+    this.height = 54,
+  });
+  final String label;
+  final IconData? icon;
+  final VoidCallback? onPressed;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = onPressed != null;
+    return Opacity(
+      opacity: on ? 1 : 0.45,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: Pin.grad,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: on
+              ? [BoxShadow(color: Pin.sky.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 6))]
+              : null,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: onPressed,
+            child: SizedBox(
+              height: height,
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                if (icon != null) ...[
+                  Icon(icon, color: Colors.white, size: 21),
+                  const SizedBox(width: 8),
+                ],
+                Flexible(
+                  child: Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16)),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 둥근 알약 칩. 고르면 파랑으로 채우고, 아니면 어두운 바탕에 얇은 테두리.
+class PillChip extends StatelessWidget {
+  const PillChip({super.key, required this.label, required this.selected, this.onTap, this.leading, this.trailing});
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+  final Widget? leading;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: selected ? Pin.sky : Pin.cardHi,
+        shape: StadiumBorder(side: BorderSide(color: selected ? Pin.sky : Pin.line)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(leading != null ? 6 : 14, 8, 14, 8),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (leading != null) ...[leading!, const SizedBox(width: 6)],
+              Text(label,
+                  style: TextStyle(
+                    color: selected ? Colors.white : Pin.text,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                    fontSize: 13.5,
+                  )),
+              if (trailing != null) ...[const SizedBox(width: 6), trailing!],
+            ]),
+          ),
+        ),
+      );
 }
 
 /// 나라 스탬프 카드: 보라 · 민트 · 하늘을 번갈아.
@@ -56,10 +162,10 @@ ThemeData pinTheme([Brightness _ = Brightness.dark]) {
     brightness: Brightness.dark,
     primary: Pin.sky,
     onPrimary: Colors.white,
-    primaryContainer: Color(0xFF16466A),
-    onPrimaryContainer: Color(0xFFD6EEFB),
-    secondary: Pin.yellow,
-    onSecondary: Color(0xFF231A00),
+    primaryContainer: Color(0xFF1D4E80),
+    onPrimaryContainer: Color(0xFFDCEEFF),
+    secondary: Pin.skyLight,
+    onSecondary: Color(0xFF00283A),
     secondaryContainer: Pin.cardHi,
     onSecondaryContainer: Pin.text,
     tertiary: Pin.mint,
@@ -72,15 +178,15 @@ ThemeData pinTheme([Brightness _ = Brightness.dark]) {
     onSurface: Pin.text,
     onSurfaceVariant: Pin.sub,
     surfaceContainerLowest: Pin.navy,
-    surfaceContainerLow: Color(0xFF151E2D),
+    surfaceContainerLow: Color(0xFF141D30),
     surfaceContainer: Pin.card,
     surfaceContainerHigh: Pin.cardHi,
-    surfaceContainerHighest: Color(0xFF29385A),
+    surfaceContainerHighest: Color(0xFF2A3858),
     outline: Pin.line,
-    outlineVariant: Color(0xFF223049),
+    outlineVariant: Color(0xFF223050),
     inverseSurface: Pin.text,
     onInverseSurface: Pin.navy,
-    inversePrimary: Color(0xFF0B6A99),
+    inversePrimary: Color(0xFF1C6FC4),
     shadow: Colors.black,
     scrim: Colors.black,
   );
@@ -100,13 +206,14 @@ ThemeData pinTheme([Brightness _ = Brightness.dark]) {
     labelSmall: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
   );
   final base = ThemeData(
+    dividerTheme: const DividerThemeData(color: Pin.line, thickness: 1),
     colorScheme: scheme,
     useMaterial3: true,
     brightness: Brightness.dark,
     fontFamily: font,
     textTheme: textTheme.apply(fontFamily: font, bodyColor: Pin.text, displayColor: Pin.text),
   );
-  final pill = RoundedRectangleBorder(borderRadius: BorderRadius.circular(28));
+  final pill = RoundedRectangleBorder(borderRadius: BorderRadius.circular(14));
   return base.copyWith(
     scaffoldBackgroundColor: Pin.navy,
     canvasColor: Pin.navy,
@@ -125,22 +232,19 @@ ThemeData pinTheme([Brightness _ = Brightness.dark]) {
       color: Pin.card,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
-        side: const BorderSide(color: Color(0xFF223049)),
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: Pin.glassLine),
       ),
       margin: const EdgeInsets.symmetric(vertical: 6),
     ),
     listTileTheme: const ListTileThemeData(iconColor: Pin.skyText),
     chipTheme: base.chipTheme.copyWith(
       backgroundColor: Pin.cardHi,
-      selectedColor: const Color(0xFF16466A),
+      selectedColor: Pin.sky,
       labelStyle: const TextStyle(color: Pin.text, fontWeight: FontWeight.w600),
-      secondaryLabelStyle: const TextStyle(color: Pin.text, fontWeight: FontWeight.w700),
-      checkmarkColor: Pin.skyText,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(22),
-        side: const BorderSide(color: Pin.line),
-      ),
+      secondaryLabelStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+      checkmarkColor: Colors.white,
+      shape: const StadiumBorder(side: BorderSide(color: Pin.line)),
       side: const BorderSide(color: Pin.line),
     ),
     filledButtonTheme: FilledButtonThemeData(
@@ -155,10 +259,11 @@ ThemeData pinTheme([Brightness _ = Brightness.dark]) {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: Pin.skyText,
-        side: const BorderSide(color: Pin.sky, width: 2),
+        foregroundColor: Pin.text,
+        backgroundColor: const Color(0x14FFFFFF),
+        side: const BorderSide(color: Color(0x66A9C6F5)),
         shape: pill,
-        textStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -168,9 +273,9 @@ ThemeData pinTheme([Brightness _ = Brightness.dark]) {
       style: ButtonStyle(
         side: const WidgetStatePropertyAll(BorderSide(color: Pin.line)),
         backgroundColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? const Color(0xFF16466A) : Pin.card),
+            (s) => s.contains(WidgetState.selected) ? Pin.sky : Pin.card),
         foregroundColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? Pin.skyText : Pin.sub),
+            (s) => s.contains(WidgetState.selected) ? Colors.white : Pin.sub),
       ),
     ),
     switchTheme: SwitchThemeData(
@@ -181,18 +286,20 @@ ThemeData pinTheme([Brightness _ = Brightness.dark]) {
     tabBarTheme: const TabBarThemeData(
       labelColor: Pin.skyText,
       unselectedLabelColor: Pin.sub,
-      indicatorColor: Pin.yellow,
+      indicatorColor: Pin.sky,
       dividerColor: Pin.line,
       indicatorSize: TabBarIndicatorSize.tab,
-      labelStyle: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-      unselectedLabelStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+      labelStyle: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+      unselectedLabelStyle: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: Pin.bar,
+      backgroundColor: Pin.navBar,
       surfaceTintColor: Colors.transparent,
-      indicatorColor: const Color(0xFF16466A),
+      indicatorColor: Colors.transparent,
+      height: 64,
+      labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
       iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(
-          color: s.contains(WidgetState.selected) ? Pin.skyText : Pin.sub)),
+          size: 26, color: s.contains(WidgetState.selected) ? Pin.sky : Pin.sub)),
       labelTextStyle: WidgetStateProperty.resolveWith((s) => TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w700,
