@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -27,6 +26,7 @@ import 'trip/trip_mode.dart';
 import 'trip/trip_page.dart';
 import 'ui/folder_mockup.dart';
 import 'ui/palette.dart';
+import 'view/asset_thumb.dart';
 import 'view/view_mode.dart';
 
 void main() => runApp(const SpikeApp());
@@ -1245,33 +1245,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 }
 
 class _Thumb extends StatelessWidget {
-  const _Thumb(this.asset, {required this.size, this.selected = false, this.radius = 10, this.quality = 300});
+  const _Thumb(this.asset, {required this.size});
   final AssetEntity asset;
   final double size;
-  final bool selected;
-  final double radius;
-
-  /// 불러올 섬네일 크기(px). 큰 표지는 크게.
-  final int quality;
 
   @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<Uint8List?>(
-      future: asset.thumbnailDataWithSize(ThumbnailSize(quality, quality)),
-      builder: (c, s) => Container(
+  Widget build(BuildContext context) => SizedBox(
         width: size,
         height: size,
-        decoration: BoxDecoration(
-          border: selected ? Border.all(color: Theme.of(context).colorScheme.primary, width: 3) : null,
-          borderRadius: BorderRadius.circular(radius),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: s.data == null
-            ? ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHighest)
-            : Image.memory(s.data!, fit: BoxFit.cover),
-      ),
-    );
-  }
+        child: ClipRRect(borderRadius: BorderRadius.circular(10), child: AssetThumb(asset, quality: 300)),
+      );
 }
 
 /// 위 오른쪽 모드 아이콘 3개: 뷰 · 정리 · 여행.
