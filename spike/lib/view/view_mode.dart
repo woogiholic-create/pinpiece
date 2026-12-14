@@ -339,7 +339,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                   child: Container(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(14),
-                      border: photos[i].id == current ? Border.all(color: Pin.sky, width: 3) : null,
+                      border: photos[i].id == current ? Border.all(color: Pin.accent, width: 3) : null,
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: AssetThumb(photos[i].asset, quality: 300),
@@ -383,9 +383,9 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
           child: Container(
             padding: const EdgeInsets.only(left: 16, right: 8),
             decoration: BoxDecoration(
-              color: Pin.cardHi,
+              color: Pin.card,
               borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: Pin.line),
+              border: Border.all(color: Pin.glassLine),
             ),
             child: DropdownButtonHideUnderline(
               child: DropdownButton<ViewSort>(
@@ -393,7 +393,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                 isDense: true,
                 padding: const EdgeInsets.symmetric(vertical: 10),
                 borderRadius: BorderRadius.circular(16),
-                dropdownColor: Pin.cardHi,
+                dropdownColor: Pin.card,
                 icon: const Icon(Icons.arrow_drop_down, color: Pin.text, size: 22),
                 style: const TextStyle(color: Pin.text, fontWeight: FontWeight.w700, fontSize: 13.5, fontFamily: 'Pretendard'),
                 items: [
@@ -437,7 +437,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
 
   Widget _chip(String label, bool on, VoidCallback onTap) => Padding(
         padding: const EdgeInsets.only(right: 8),
-        child: PillChip(label: label, selected: on, onTap: onTap),
+        child: PillChip(label: label, selected: on, outline: false, onTap: onTap),
       );
 
   Widget _empty(AppLocalizations l) => ListView(
@@ -463,7 +463,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
             Center(
               child: SizedBox(
                 width: 240,
-                child: GradientButton(icon: Icons.photo_library_outlined, label: l.viewEmptyButton, onPressed: widget.onOrganize),
+                child: PinButton(icon: Icons.photo_library_outlined, label: l.viewEmptyButton, onPressed: widget.onOrganize),
               ),
             ),
           ],
@@ -557,7 +557,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
         Expanded(
           child: Text.rich(TextSpan(children: [
             TextSpan(text: title, style: Theme.of(context).textTheme.titleLarge),
-            TextSpan(text: '  ${l.previewCount(shown.length)}', style: const TextStyle(color: Pin.skyText, fontWeight: FontWeight.w700)),
+            TextSpan(text: '  ${l.previewCount(shown.length)}', style: TextStyle(color: Pin.accentDeep, fontWeight: FontWeight.w700)),
           ])),
         ),
         IconButton(
@@ -586,7 +586,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
           Expanded(
             child: Wrap(crossAxisAlignment: WrapCrossAlignment.end, spacing: 8, children: [
               Text(c.city,
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: on ? Pin.skyText : Pin.text)),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: on ? Pin.accentDeep : Pin.text)),
               GestureDetector(
                 onTap: () => _goCountry(c.cc),
                 child: Text(c.country, style: const TextStyle(fontSize: 13.5, color: Pin.sub)),
@@ -594,7 +594,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
             ]),
           ),
           Text(l.previewCount(c.photos.length),
-              style: const TextStyle(color: Pin.skyText, fontWeight: FontWeight.w800, fontSize: 14)),
+              style: TextStyle(color: Pin.accentDeep, fontWeight: FontWeight.w800, fontSize: 14)),
         ]),
       ),
     );
@@ -616,161 +616,144 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
         ),
       );
 
-  // 폴더 미리보기 + 정리 결과 카드
+  // 폴더 미리보기: 여행마다 점선 카드 안에 폴더 나무(여행 > 나라 > 도시)와 항공 우표.
   Widget _foldersTab(AppLocalizations l) {
     final trips = _trips;
-    return ListView.separated(
+    return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
-      itemCount: trips.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 10),
-      itemBuilder: (c, i) => _resultCard(trips[i], l),
+      children: [
+        for (final t in trips) ...[
+          _folderCard(t, l),
+          const SizedBox(height: 14),
+        ],
+        _routeRow(l),
+      ],
     );
   }
 
-  Widget _resultCard(ViewTrip t, AppLocalizations l) {
-    final cover = t.photos.firstWhere((p) => p.id == t.coverId, orElse: () => t.photos.first);
+  /// 이동 경로 켜기/끄기(스킨 색 스위치).
+  Widget _routeRow(AppLocalizations l) => Padding(
+        padding: const EdgeInsets.fromLTRB(6, 4, 0, 0),
+        child: Row(children: [
+          Icon(Icons.route_outlined, color: Pin.accentDeep, size: 22),
+          const SizedBox(width: 10),
+          Expanded(child: Text(l.routeTitle, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5))),
+          Switch(value: widget.showRoute, onChanged: widget.onRouteChanged),
+        ]),
+      );
+
+  Widget _folderCard(ViewTrip t, AppLocalizations l) {
     final nights = DateTime(t.end.year, t.end.month, t.end.day)
         .difference(DateTime(t.start.year, t.start.month, t.start.day))
         .inDays;
-    final cities = t.cities;
     final note = _notes[ScopeKey.visit(t.visit)];
     final dates = t.start.year == t.end.year
         ? '${t.start.year}.${_md(t.start)} ~ ${_md(t.end)}'
         : '${_ymd(t.start)} ~ ${_ymd(t.end)}';
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        GestureDetector(
-          onTap: () => _view(t.photos, t.photos.indexOf(cover)),
-          onLongPress: () async {
-            final id = await _pickCover(t.photos, t.coverId, l);
-            if (id != null) widget.onCoverChanged(t, id);
-          },
-          child: SizedBox(
-            height: 210,
-            child: Stack(fit: StackFit.expand, children: [
-              AssetThumb(cover.asset, quality: 900),
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Colors.transparent, Color(0xB3000000)],
-                    stops: [0.4, 1],
-                  ),
-                ),
-              ),
-              Positioned(
-                left: 18,
-                right: 18,
-                bottom: 14,
+    final byCity = <String, List<ViewPhoto>>{};
+    for (final p in t.photos) {
+      final c = (p.city == null || p.city!.isEmpty) ? t.country : p.city!;
+      (byCity[c] ??= []).add(p);
+    }
+    Widget tag(String text, {Color? color}) => DecoratedBox(
+          decoration: BoxDecoration(
+            color: color ?? Pin.cardHi,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Pin.edge.withValues(alpha: 0.7)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+            child: Text(text, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+          ),
+        );
+    Widget count(int n) => DecoratedBox(
+          decoration: BoxDecoration(color: Pin.mintSoft, borderRadius: BorderRadius.circular(12)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: Text(l.previewCount(n),
+                style: const TextStyle(color: Pin.mint, fontSize: 13, fontWeight: FontWeight.w800)),
+          ),
+        );
+    // 나무 줄: 왼쪽에 점선 가지
+    Widget branch(Widget child, {double indent = 0}) => Padding(
+          padding: EdgeInsets.only(left: indent, top: 10),
+          child: Row(children: [
+            const Text('└', style: TextStyle(color: Pin.edge, fontSize: 18, height: 1)),
+            const SizedBox(width: 8),
+            Flexible(child: child),
+          ]),
+        );
+
+    return DashedCard(
+      padding: const EdgeInsets.fromLTRB(20, 18, 18, 16),
+      child: Stack(children: [
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => _view(t.photos, 0),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('📁', style: TextStyle(fontSize: 24)),
+              const SizedBox(width: 10),
+              Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('${flagEmoji(t.cc)}  ${t.country}',
-                      style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.5)),
-                  const SizedBox(height: 2),
-                  Text('$dates · ${nights == 0 ? l.dayTrip : l.nights(nights)}',
-                      style: const TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.w600)),
+                  Text(l.folderTreeTitle(t.start.year.toString(), t.country),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+                  const SizedBox(height: 3),
+                  Text('$dates · ${nights == 0 ? l.dayTrip : l.nights(nights)} · ${l.previewCount(t.photos.length)}',
+                      style: const TextStyle(color: Pin.sub, fontSize: 13)),
                 ]),
               ),
             ]),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 6),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (cities.isNotEmpty)
-              Text(cities.join('  →  '),
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, height: 1.45)),
-            const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 6, children: [
-              _pill('🏙️ ${l.mapCities} ${cities.length}'),
-              _pill('📷 ${l.previewCount(t.photos.length)}'),
-            ]),
-            const SizedBox(height: 12),
-            InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => _editNote(t, l),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(color: Pin.navy, borderRadius: BorderRadius.circular(14)),
-                child: Text(
-                  note == null ? '💭  ${l.memoAdd}' : '💭  $note',
-                  style: TextStyle(
-                    color: note == null ? Pin.sub : Pin.text,
-                    fontSize: 14,
-                    height: 1.5,
-                    fontStyle: note == null ? FontStyle.normal : FontStyle.italic,
-                  ),
+          branch(tag('${flagEmoji(t.cc)} ${t.country}'), indent: 10),
+          for (final e in byCity.entries)
+            branch(
+              InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => _view(e.value, 0),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(child: tag('📁 ${e.key}', color: const Color(0xFFFCF8F1))),
+                  const SizedBox(width: 8),
+                  count(e.value.length),
+                ]),
+              ),
+              indent: 40,
+            ),
+          if (t.folders.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text(l.galleryFolder, style: const TextStyle(color: Pin.sub, fontSize: 12.5)),
+            const SizedBox(height: 4),
+            for (final f in _merged(t.folders).entries.take(4))
+              Padding(
+                padding: const EdgeInsets.only(right: 96, top: 2, bottom: 2),
+                child: Text('📁 ${f.key}  ·  ${l.previewCount(f.value)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, color: Pin.accentDeep, fontWeight: FontWeight.w600)),
+              ),
+          ],
+          const SizedBox(height: 12),
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => _editNote(t, l),
+            child: Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(right: 88),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(color: Pin.navy, borderRadius: BorderRadius.circular(14)),
+              child: Text(
+                note == null ? '💭  ${l.memoAdd}' : '💭  $note',
+                style: TextStyle(
+                  color: note == null ? Pin.sub : Pin.text,
+                  fontSize: 14,
+                  height: 1.5,
+                  fontStyle: note == null ? FontStyle.normal : FontStyle.italic,
                 ),
               ),
             ),
-            const SizedBox(height: 6),
-            Theme(
-              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                childrenPadding: const EdgeInsets.only(bottom: 10),
-                title: Text(l.tabFolders, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
-                children: [_tree(t, l)],
-              ),
-            ),
-          ]),
-        ),
-      ]),
-    );
-  }
-
-  Widget _pill(String text) => DecoratedBox(
-        decoration: BoxDecoration(color: Pin.cardHi, borderRadius: BorderRadius.circular(16)),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          child: Text(text, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-        ),
-      );
-
-  /// 📁 2026 일본 여행 > 🇯🇵 일본 > 📁 도시 (그리고 갤러리에 생길 실제 폴더 이름)
-  Widget _tree(ViewTrip t, AppLocalizations l) {
-    const sub = TextStyle(color: Pin.sub, fontSize: 12.5);
-    Widget row(int depth, String icon, String text, String trailing, {bool strong = false}) => Padding(
-          padding: EdgeInsets.only(left: depth * 18.0, top: 5, bottom: 5),
-          child: Row(children: [
-            Text(icon, style: const TextStyle(fontSize: 16)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontWeight: strong ? FontWeight.w800 : FontWeight.w600, fontSize: 14)),
-            ),
-            Text(trailing, style: sub),
-          ]),
-        );
-    final byCity = <String, int>{};
-    for (final p in t.photos) {
-      final c = (p.city == null || p.city!.isEmpty) ? t.country : p.city!;
-      byCity[c] = (byCity[c] ?? 0) + 1;
-    }
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-      decoration: BoxDecoration(color: Pin.navy, borderRadius: BorderRadius.circular(16)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        row(0, '📁', l.folderTreeTitle(t.start.year.toString(), t.country),
-            '${_md(t.start)}~${_md(t.end)} · ${l.previewCount(t.photos.length)}',
-            strong: true),
-        row(1, flagEmoji(t.cc), t.country, ''),
-        for (final e in byCity.entries) row(2, '📁', e.key, l.previewCount(e.value)),
-        if (t.folders.isNotEmpty) ...[
-          const Divider(height: 18, color: Pin.line),
-          Text(l.galleryFolder, style: sub),
-          const SizedBox(height: 4),
-          for (final f in _merged(t.folders).entries.take(6))
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Text('📁 ${f.key}  ·  ${l.previewCount(f.value)}',
-                  style: const TextStyle(fontSize: 13, color: Pin.skyText, fontWeight: FontWeight.w600)),
-            ),
-        ],
+          ),
+        ]),
+        const Positioned(right: 0, bottom: 0, child: AirmailMark()),
       ]),
     );
   }
@@ -785,7 +768,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     return m;
   }
 
-  // 나라 스탬프
+  // 나라 스탬프: 톱니 우표 카드 + 큰 사진 + TRAVEL MEMORIES 소인.
   Widget _stampsTab(AppLocalizations l) {
     final stamps = _stamps;
     final wide = MediaQuery.of(context).size.width > 700;
@@ -801,25 +784,15 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: wide ? 2 : 1,
-            mainAxisSpacing: 14,
-            crossAxisSpacing: 14,
-            mainAxisExtent: 352,
+            mainAxisSpacing: 16,
+            crossAxisSpacing: 16,
+            mainAxisExtent: 360,
           ),
           itemCount: stamps.length,
           itemBuilder: (c, i) => _stampCard(stamps[i], l),
         ),
         const SizedBox(height: 14),
-        // 이동 경로 켜기/끄기
-        Container(
-          decoration: Pin.glass(radius: 18),
-          padding: const EdgeInsets.fromLTRB(16, 6, 10, 6),
-          child: Row(children: [
-            const Icon(Icons.map_outlined, color: Pin.sky, size: 20),
-            const SizedBox(width: 10),
-            Expanded(child: Text(l.routeTitle, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
-            Switch(value: widget.showRoute, onChanged: widget.onRouteChanged),
-          ]),
-        ),
+        _routeRow(l),
       ],
     );
   }
@@ -828,8 +801,8 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     final photos = s.photos;
     final coverId = _stampCovers[s.cc] ?? s.trips.first.coverId;
     final cover = photos.where((p) => p.id == coverId).firstOrNull ?? photos.first;
-    final first = s.trips.first;
     final city = s.cities.isEmpty ? s.country : s.cities.join(' · ');
+    final dateLabel = '${s.start.year}.${s.start.month.toString().padLeft(2, '0')}';
     Future<void> changeCover() async {
       final id = await _pickCover(photos, coverId, l);
       if (id == null) return;
@@ -837,45 +810,51 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
       await widget.store?.setSetting('stamp_cover_${s.cc}', id);
     }
 
-    return Container(
-      decoration: Pin.glass(radius: 20),
-      clipBehavior: Clip.antiAlias,
+    return StampBox(
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SizedBox(
-          height: 190,
-          child: Stack(fit: StackFit.expand, children: [
+        Expanded(
+          child: Stack(fit: StackFit.expand, clipBehavior: Clip.none, children: [
             GestureDetector(
               onTap: () => _openStamp(s),
               onLongPress: changeCover,
-              child: AssetThumb(cover.asset, quality: 900),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: AssetThumb(cover.asset, quality: 900),
+              ),
             ),
+            // 오른쪽 위 소인(가운데를 누르면 대표 사진 바꾸기)
             Positioned(
-              right: 10,
-              top: 10,
-              child: Material(
-                color: Colors.white,
-                shape: const CircleBorder(),
-                elevation: 2,
-                child: InkWell(
-                  customBorder: const CircleBorder(),
+              right: -6,
+              top: -6,
+              child: Tooltip(
+                message: l.changeCover,
+                child: GestureDetector(
                   onTap: changeCover,
-                  child: Tooltip(
-                    message: l.changeCover,
-                    child: const SizedBox(
-                        width: 38, height: 38, child: Icon(Icons.photo_outlined, size: 20, color: Color(0xFF1A2230))),
+                  child: Container(
+                    decoration: const BoxDecoration(color: Color(0xE6FBF6EE), shape: BoxShape.circle),
+                    child: Postmark(
+                      size: 78,
+                      date: dateLabel,
+                      child: const Icon(Icons.photo_outlined, size: 20, color: Color(0xCC6E5B4B)),
+                    ),
                   ),
                 ),
               ),
             ),
             Positioned(
-              left: 12,
-              bottom: 12,
+              left: 10,
+              bottom: 10,
               child: DecoratedBox(
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                decoration: BoxDecoration(
+                  color: const Color(0xF2FBF6EE),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Pin.glassLine),
+                ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
                   child: Text('${flagEmoji(s.cc)} ${s.country}',
-                      style: const TextStyle(color: Color(0xFF1A2230), fontWeight: FontWeight.w800, fontSize: 13)),
+                      style: const TextStyle(color: Pin.text, fontWeight: FontWeight.w800, fontSize: 13)),
                 ),
               ),
             ),
@@ -884,49 +863,28 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
         InkWell(
           onTap: () => _openStamp(s),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            padding: const EdgeInsets.fromLTRB(4, 14, 4, 0),
             child: Row(children: [
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(city, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+                  Text(city,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
                   const SizedBox(height: 4),
-                  Text(_ymd(s.start), style: const TextStyle(color: Pin.sub, fontSize: 13)),
+                  Text('${_ymd(s.start)} ~ ${_ymd(s.end)}', style: const TextStyle(color: Pin.sub, fontSize: 13)),
                 ]),
               ),
               DecoratedBox(
-                decoration: BoxDecoration(color: Pin.mint.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(10)),
+                decoration: BoxDecoration(color: Pin.mintSoft, borderRadius: BorderRadius.circular(12)),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   child: Text(l.stampCollected(photos.length),
-                      style: const TextStyle(color: Pin.mint, fontSize: 12, fontWeight: FontWeight.w800)),
+                      style: const TextStyle(color: Pin.mint, fontSize: 12.5, fontWeight: FontWeight.w800)),
                 ),
               ),
             ]),
           ),
-        ),
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Divider(height: 1),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Padding(
-              padding: EdgeInsets.only(top: 1),
-              child: Icon(Icons.folder_rounded, color: Pin.sky, size: 20),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(l.folderTreeTitle(first.start.year.toString(), s.country),
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                const SizedBox(height: 3),
-                Text('${_ymd(s.start)} ~ ${_ymd(s.end)} · ${l.previewCount(photos.length)}',
-                    style: const TextStyle(color: Pin.sub, fontSize: 12.5)),
-              ]),
-            ),
-          ]),
         ),
       ]),
     );
@@ -960,11 +918,15 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                     left: 8,
                     top: 8,
                     child: DecoratedBox(
-                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                      decoration: BoxDecoration(
+                        color: const Color(0xF2FBF6EE),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Pin.glassLine),
+                      ),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         child: Text('${flagEmoji(p.cc)} ${p.city ?? p.country}',
-                            style: const TextStyle(color: Color(0xFF1B2537), fontWeight: FontWeight.w800, fontSize: 12)),
+                            style: const TextStyle(color: Pin.text, fontWeight: FontWeight.w800, fontSize: 12)),
                       ),
                     ),
                   ),
@@ -981,8 +943,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                       child: Text(_ymd(p.takenAt), style: const TextStyle(color: Pin.sub, fontSize: 12)),
                     ),
                     DecoratedBox(
-                      decoration: BoxDecoration(
-                          color: Pin.mint.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(8)),
+                      decoration: BoxDecoration(color: Pin.mintSoft, borderRadius: BorderRadius.circular(8)),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         child: Text(l.gpsBadge,

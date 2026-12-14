@@ -427,7 +427,7 @@ class _WorldMapPageState extends State<WorldMapPage> {
                                   child: LinearProgressIndicator(
                                     value: r.value.$2 / most,
                                     minHeight: 4,
-                                    color: Pin.sky,
+                                    color: Pin.accent,
                                     backgroundColor: Pin.cardHi,
                                   ),
                                 ),
@@ -435,7 +435,7 @@ class _WorldMapPageState extends State<WorldMapPage> {
                             ),
                             const SizedBox(width: 14),
                             Text(l.previewCount(r.value.$2),
-                                style: const TextStyle(color: Pin.skyText, fontWeight: FontWeight.w800, fontSize: 17)),
+                                style: TextStyle(color: Pin.accentDeep, fontWeight: FontWeight.w800, fontSize: 17)),
                             const Icon(Icons.chevron_right, color: Pin.sub),
                           ]),
                         ),

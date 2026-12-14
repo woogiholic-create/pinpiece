@@ -36,7 +36,10 @@ class SpikeApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    // 고른 스킨 색이 바뀌면 앱 전체 색(버튼·칩·탭·스위치)이 함께 바뀐다.
+    return ValueListenableBuilder<Skin>(
+      valueListenable: skinNotifier,
+      builder: (context, skin, _) => MaterialApp(
       onGenerateTitle: (c) => AppLocalizations.of(c).appTitle,
       localizationsDelegates: const [
         AppLocalizations.delegate,
@@ -45,10 +48,10 @@ class SpikeApp extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
       supportedLocales: AppLocalizations.supportedLocales,
-      theme: pinTheme(),
-      darkTheme: pinTheme(),
-      themeMode: ThemeMode.dark,
+      theme: pinTheme(skin),
+      themeMode: ThemeMode.light,
       home: const ScanPage(),
+    ),
     );
   }
 }
@@ -133,6 +136,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   Future<void> _init() async {
     final s = await AppStore.open();
     _store = s;
+    skinNotifier.value = skinById(await s.setting('skin'));
     // 한 번 고른 폴더와 폴더 규칙은 기억해서 다시 묻지 않는다.
     _pickedSaved = await s.setting('picked_folder');
     final kept = await _organizer.restorePicked(_pickedSaved);
@@ -694,6 +698,26 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 child: Text(l.settingsTitle,
                     style: Theme.of(c).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
               ),
+              _section(c, l.settingsSkin),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+                child: Text(l.skinHint, style: const TextStyle(color: Pin.sub, fontSize: 13)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                child: Wrap(spacing: 10, runSpacing: 12, children: [
+                  for (final k in skins)
+                    _SkinSwatch(
+                      skin: k,
+                      label: _skinName(k, l),
+                      selected: k.id == Pin.skin.id,
+                      onTap: () async {
+                        await _setSkin(k);
+                        setSheet(() {});
+                      },
+                    ),
+                ]),
+              ),
               _section(c, l.settingsFolders),
               // 폴더 이름 언어는 앱 화면 언어와 따로 고를 수 있다(기본: 앱 언어 따라가기).
               ListTile(
@@ -799,9 +823,23 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _setSkin(Skin k) async {
+    skinNotifier.value = k;
+    setState(() {});
+    await _store?.setSetting('skin', k.id);
+  }
+
+  String _skinName(Skin k, AppLocalizations l) => switch (k.id) {
+        'green' => l.skinGreen,
+        'blue' => l.skinBlue,
+        'lavender' => l.skinLavender,
+        'peach' => l.skinPeach,
+        _ => l.skinPink,
+      };
+
   Widget _section(BuildContext c, String text) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-        child: Text(text, style: const TextStyle(color: Pin.skyText, fontWeight: FontWeight.w800, fontSize: 13)),
+        child: Text(text, style: TextStyle(color: Pin.accentDeep, fontWeight: FontWeight.w800, fontSize: 13)),
       );
 
   String _suggestionText(Scanned s, AppLocalizations l) {
@@ -824,20 +862,36 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
+        toolbarHeight: 68,
         title: const _Logo(),
         actions: [
-          for (final m in UiMode.values)
-            IconButton(
-              tooltip: labels[m],
-              icon: Icon(_modeIcons[m], color: m == _mode ? Pin.sky : Pin.sub),
-              onPressed: () => _setMode(m),
+          // 위쪽 오른편: 둥근 알약 안의 모드 아이콘(고른 것은 동그랗게 강조) + 설정.
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: Pin.card,
+              borderRadius: BorderRadius.circular(30),
+              border: Border.all(color: Pin.glassLine),
             ),
-          IconButton(
-            tooltip: l.settingsTitle,
-            icon: const Icon(Icons.settings_outlined, color: Pin.sub),
-            onPressed: () => _openSettings(l),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              for (final m in UiMode.values)
+                _ModeDot(
+                  icon: _modeIcons[m]!,
+                  tooltip: labels[m]!,
+                  selected: m == _mode,
+                  onTap: () => _setMode(m),
+                ),
+            ]),
           ),
           const SizedBox(width: 6),
+          _ModeDot(
+            icon: Icons.settings_outlined,
+            tooltip: l.settingsTitle,
+            selected: false,
+            framed: true,
+            onTap: () => _openSettings(l),
+          ),
+          const SizedBox(width: 12),
         ],
       ),
       body: AnimatedSwitcher(
@@ -859,29 +913,25 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           },
         ),
       ),
-      // 정리 모드에서는 아래에 정리 실행 버튼, 다른 모드에서는 모드 탭 바.
+      // 아래 탭 바는 두지 않는다(모드는 위쪽 아이콘으로 바꾼다). 정리 모드에서만 아래에 실행 버튼.
       bottomNavigationBar: _mode == UiMode.organize
-          ? SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-                child: GradientButton(
-                  icon: Icons.auto_awesome,
-                  label: _visits.isEmpty ? l.runOrganize : l.runOrganizeN(_planItems().length),
-                  onPressed: _busy || _visits.isEmpty ? null : _openPlan,
+          ? Container(
+              decoration: const BoxDecoration(
+                color: Pin.paper,
+                border: Border(top: BorderSide(color: Pin.line)),
+              ),
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                  child: PinButton(
+                    icon: Icons.auto_awesome,
+                    label: _visits.isEmpty ? l.runOrganize : l.runOrganizeN(_planItems().length),
+                    onPressed: _busy || _visits.isEmpty ? null : _openPlan,
+                  ),
                 ),
               ),
             )
-          : Container(
-              decoration: const BoxDecoration(border: Border(top: BorderSide(color: Pin.line))),
-              child: NavigationBar(
-                selectedIndex: _mode.index,
-                onDestinationSelected: (i) => i == 3 ? _openSettings(l) : _setMode(UiMode.values[i]),
-                destinations: [
-                  for (final m in UiMode.values) NavigationDestination(icon: Icon(_modeIcons[m]), label: labels[m]!),
-                  NavigationDestination(icon: const Icon(Icons.settings_outlined), label: l.settingsTitle),
-                ],
-              ),
-            ),
+          : null,
     );
   }
 
@@ -1012,7 +1062,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
   Widget _infoRow(IconData icon, String title, String value) => Row(children: [
-        Icon(icon, color: Pin.skyText, size: 22),
+        Icon(icon, color: Pin.accentDeep, size: 22),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1028,9 +1078,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final info = <String>[
       if (_pickedPhotos != null) l.photosPicked(_pickedPhotos!.length) else if (!_albums.isAll) l.pickedAlbums(_albums.names.values.join(', ')),
     ];
-    return Container(
-      decoration: Pin.glass(),
-      padding: const EdgeInsets.fromLTRB(18, 20, 18, 18),
+    // 우표 모양 카드: 가장자리 톱니 구멍 + 안쪽 점선.
+    return StampBox(
+      padding: const EdgeInsets.fromLTRB(26, 26, 26, 24),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(l.heroTitle,
             style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800, height: 1.4, fontSize: 21)),
@@ -1044,26 +1094,21 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           Expanded(child: Text(l.heroPrivacy, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.5))),
         ]),
         const SizedBox(height: 16),
-        GradientButton(icon: Icons.photo_album_outlined, label: l.pickAlbum, onPressed: _busy ? null : _pickAlbums),
+        PinButton(icon: Icons.photo_album_outlined, label: l.pickAlbum, onPressed: _busy ? null : _pickAlbums),
         const SizedBox(height: 10),
         Row(children: [
           Expanded(
             flex: 3,
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-              icon: const Icon(Icons.photo_library_outlined, size: 20),
-              label: Text(l.pickPhotos),
+            child: DashedButton(
+              icon: Icons.photo_library_outlined,
+              label: l.pickPhotos,
               onPressed: _busy ? null : _pickPhotos,
             ),
           ),
           const SizedBox(width: 10),
           Expanded(
             flex: 2,
-            child: OutlinedButton(
-              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-              onPressed: () => _openSample(l),
-              child: Text(l.sampleView),
-            ),
+            child: DashedButton(label: l.sampleView, onPressed: () => _openSample(l)),
           ),
         ]),
         const SizedBox(height: 14),
@@ -1097,7 +1142,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               IconButton(
                 tooltip: l.reloadPhotos,
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.refresh, size: 20, color: Pin.skyText),
+                icon: Icon(Icons.refresh, size: 20, color: Pin.accentDeep),
                 onPressed: _busy ? null : _scan,
               ),
           ]),
@@ -1106,26 +1151,91 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     );
   }
 
-  /// 아직 사진이 없을 때: 폴더·핀·조각으로 만든 작은 그림.
+  /// 아직 사진이 없을 때: 우표·여권·소인으로 만든 작은 여행 그림(그림은 코드로 그린다).
   Widget _noPhotos(AppLocalizations l) {
-    Widget e(String t, double s) => Text(t, style: TextStyle(fontSize: s));
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 28, 8, 12),
+      padding: const EdgeInsets.fromLTRB(8, 24, 8, 12),
       child: Column(children: [
         SizedBox(
-          width: 170,
-          height: 120,
-          child: Stack(children: [
-            Positioned(left: 45, top: 26, child: e('📂', 72)),
-            Positioned(left: 74, top: 0, child: e('📍', 34)),
-            Positioned(left: 112, top: 14, child: e('🖼️', 30)),
-            Positioned(left: 22, top: 70, child: e('🧩', 28)),
-            Positioned(left: 128, top: 74, child: e('🧩', 22)),
-            Positioned(left: 30, top: 18, child: e('✨', 18)),
-            Positioned(left: 140, top: 50, child: e('📍', 18)),
+          width: 230,
+          height: 150,
+          child: Stack(clipBehavior: Clip.none, children: [
+            // 여권(스킨 색)
+            Positioned(
+              left: 18,
+              top: 34,
+              child: Transform.rotate(
+                angle: -0.16,
+                child: Container(
+                  width: 62,
+                  height: 84,
+                  decoration: BoxDecoration(
+                    color: Pin.accent,
+                    borderRadius: BorderRadius.circular(9),
+                    boxShadow: const [BoxShadow(color: Color(0x33785532), blurRadius: 6, offset: Offset(0, 3))],
+                  ),
+                  child: const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Icon(Icons.public, color: Color(0xFFFFF6EC), size: 30),
+                    SizedBox(height: 6),
+                    SizedBox(width: 32, height: 3, child: ColoredBox(color: Color(0xCCFFF6EC))),
+                  ]),
+                ),
+              ),
+            ),
+            // 가운데 큰 우표(폴더)
+            Positioned(
+              left: 70,
+              top: 14,
+              child: Transform.rotate(
+                angle: 0.05,
+                child: SizedBox(
+                  width: 92,
+                  height: 112,
+                  child: StampBox(
+                    padding: const EdgeInsets.all(12),
+                    color: const Color(0xFFFCF7EE),
+                    hole: 4,
+                    pitch: 12,
+                    dashInset: 0,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(color: Pin.mintSoft, borderRadius: BorderRadius.circular(6)),
+                      child: const Center(child: Icon(Icons.folder_rounded, color: Pin.yellow, size: 44)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // 작은 하늘색 우표
+            Positioned(
+              left: 150,
+              top: 82,
+              child: Transform.rotate(
+                angle: 0.18,
+                child: const SizedBox(
+                  width: 46,
+                  height: 54,
+                  child: StampBox(
+                    padding: EdgeInsets.all(7),
+                    color: Color(0xFFFCF7EE),
+                    hole: 2.5,
+                    pitch: 8,
+                    dashInset: 0,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(color: Pin.blueChip, borderRadius: BorderRadius.all(Radius.circular(4))),
+                      child: Center(child: Icon(Icons.location_on_rounded, color: Colors.white, size: 20)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // 소인 + 물결선
+            const Positioned(left: 160, top: 0, child: Postmark(size: 62, icon: Icons.flight_rounded)),
+            const Positioned(left: 0, top: 6, child: WavyLines(width: 40, height: 22, lines: 3)),
+            const Positioned(left: 200, top: 70, child: Icon(Icons.auto_awesome, size: 16, color: Pin.yellow)),
+            const Positioned(left: 58, top: 6, child: Icon(Icons.auto_awesome, size: 13, color: Pin.yellow)),
           ]),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 14),
         Text(l.noPhotosTitle, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
         const SizedBox(height: 4),
         Text(l.noPhotosSub, textAlign: TextAlign.center, style: const TextStyle(color: Pin.sub, fontSize: 13)),
@@ -1146,7 +1256,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
           child: Row(children: [
-            const Icon(Icons.folder_rounded, color: Color(0xFFFFC24B), size: 26),
+            const Icon(Icons.folder_rounded, color: Pin.yellow, size: 26),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1154,7 +1264,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 if (sample.isNotEmpty) ...[
                   const SizedBox(height: 2),
                   Text(sample, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Pin.skyText, fontSize: 13, fontWeight: FontWeight.w600)),
+                      style: TextStyle(color: Pin.accentDeep, fontSize: 13, fontWeight: FontWeight.w600)),
                 ],
               ]),
             ),
@@ -1193,72 +1303,106 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             final parts = _pattern.parts;
             final entries = planFolders(_pattern, _mockVisits(), citySub: _citySub);
             final total = _visits.fold<int>(0, (n, v) => n + v.photos.length);
+            // 이름 조각마다 다른 파스텔 색(날짜=스킨 색, 국기=민트, 나라=하늘, 도시=베이지).
+            Color partColor(FolderPart p) => switch (p) {
+                  FolderPart.date => Pin.accent,
+                  FolderPart.flag => Pin.mintChip,
+                  FolderPart.country => Pin.blueChip,
+                  FolderPart.city => const Color(0xFFD9B98F),
+                };
             return Scaffold(
               appBar: AppBar(
-                centerTitle: true,
-                title: Text(l.rulesTitle),
-                shape: const Border(bottom: BorderSide(color: Pin.line)),
+                titleSpacing: 0,
+                toolbarHeight: 64,
+                title: const _Logo(),
               ),
               body: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
                 children: [
-                  Row(children: [
-                    Expanded(child: Text(l.rulesTitle, style: Theme.of(c).textTheme.titleMedium)),
-                    TextButton(
-                      onPressed: _pattern == _defaultPattern
-                          ? null
-                          : () async {
-                              await _setPattern(_defaultPattern);
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 14),
+                    child: Text(l.rulesTitle,
+                        style: Theme.of(c).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, fontSize: 24)),
+                  ),
+                  DashedCard(
+                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Row(children: [
+                        Expanded(
+                          child: Text(l.styleTitle,
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+                        ),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: Pin.cardHi,
+                            foregroundColor: Pin.text,
+                            side: const BorderSide(color: Pin.edge),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(Icons.refresh_rounded, size: 17),
+                          label: Text(l.styleReset),
+                          onPressed: _pattern == _defaultPattern
+                              ? null
+                              : () async {
+                                  await _setPattern(_defaultPattern);
+                                  setPage(() {});
+                                },
+                        ),
+                      ]),
+                      const SizedBox(height: 6),
+                      Text(l.styleBuildHint, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
+                      const SizedBox(height: 14),
+                      Wrap(spacing: 8, runSpacing: 10, children: [
+                        for (final p in FolderPart.values)
+                          PillChip(
+                            label: _partLabel(p, l),
+                            selected: parts.contains(p),
+                            color: partColor(p),
+                            outline: false,
+                            leading: parts.contains(p)
+                                ? Container(
+                                    width: 24,
+                                    height: 24,
+                                    alignment: Alignment.center,
+                                    decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                                    child: Text('${parts.indexOf(p) + 1}',
+                                        style: TextStyle(color: partColor(p), fontWeight: FontWeight.w800, fontSize: 12.5)),
+                                  )
+                                : null,
+                            onTap: () {
+                              _togglePart(p);
                               setPage(() {});
                             },
-                      child: Text(l.styleReset),
-                    ),
-                  ]),
-                  Text(l.styleBuildHint, style: const TextStyle(color: Pin.sub, fontSize: 13)),
-                  const SizedBox(height: 12),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    for (final p in FolderPart.values)
-                      PillChip(
-                        label: _partLabel(p, l),
-                        selected: parts.contains(p),
-                        leading: parts.contains(p)
-                            ? Container(
-                                width: 24,
-                                height: 24,
-                                alignment: Alignment.center,
-                                decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                                child: Text('${parts.indexOf(p) + 1}',
-                                    style: const TextStyle(color: Pin.sky, fontWeight: FontWeight.w800, fontSize: 12.5)),
-                              )
-                            : null,
-                        onTap: () {
-                          _togglePart(p);
-                          setPage(() {});
-                        },
+                          ),
+                      ]),
+                      const SizedBox(height: 18),
+                      GalleryTiles(
+                        title: _visits.isEmpty ? l.styleExampleCaption : l.galleryLooks,
+                        entries: entries,
+                        countLabel: l.previewCount,
                       ),
-                  ]),
-                  const SizedBox(height: 18),
-                  GalleryPreview(
-                    title: _visits.isEmpty ? l.styleExampleCaption : l.galleryLooks,
-                    entries: entries,
-                    countLabel: l.previewCount,
-                    root: _organizer.appFolder,
+                    ]),
                   ),
+                  const SizedBox(height: 14),
+                  FolderPathRows(entries: entries, root: _organizer.appFolder),
                   if (_visits.isNotEmpty) ...[
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 16),
                     Text(l.resultLooks, style: Theme.of(c).textTheme.titleMedium),
                     const SizedBox(height: 10),
                     _resultStrip(l, total),
                   ],
                 ],
               ),
-              bottomNavigationBar: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-                  child: GradientButton(
-                    icon: Icons.auto_awesome,
-                    label: _visits.isEmpty ? l.runOrganize : l.runOrganizeN(_planItems().length),
-                    onPressed: _busy || _visits.isEmpty ? null : _openPlan,
+              bottomNavigationBar: Container(
+                decoration: const BoxDecoration(color: Pin.paper, border: Border(top: BorderSide(color: Pin.line))),
+                child: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                    child: PinButton(
+                      icon: Icons.auto_awesome,
+                      label: _visits.isEmpty ? l.runOrganize : l.runOrganizeN(_planItems().length),
+                      onPressed: _busy || _visits.isEmpty ? null : _openPlan,
+                    ),
                   ),
                 ),
               ),
@@ -1289,11 +1433,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           left: 10,
           top: 10,
           child: DecoratedBox(
-            decoration: BoxDecoration(color: const Color(0xB30E1626), borderRadius: BorderRadius.circular(10)),
+            decoration: BoxDecoration(
+              color: const Color(0xEEFBF6EE),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Pin.glassLine),
+            ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
               child: Text(l.photoCountBadge(total),
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 12)),
+                  style: const TextStyle(color: Pin.text, fontWeight: FontWeight.w700, fontSize: 12)),
             ),
           ),
         ),
@@ -1395,7 +1543,7 @@ class _Thumb extends StatelessWidget {
 
 /// 퍼즐 핀 로고 + PinPiece. [tagline] 이 있으면 아래에 작게(설정 화면 위쪽 브랜드 로고).
 class _Logo extends StatelessWidget {
-  const _Logo({this.size = 28, this.tagline});
+  const _Logo({this.size = 34, this.tagline});
   final double size;
   final String? tagline;
 
@@ -1406,11 +1554,17 @@ class _Logo extends StatelessWidget {
       width: size,
       height: size,
       filterQuality: FilterQuality.medium,
-      errorBuilder: (_, __, ___) => Icon(Icons.location_on_rounded, color: Pin.sky, size: size),
+      errorBuilder: (_, __, ___) => Icon(Icons.location_on_rounded, color: Pin.accent, size: size),
     );
+    // 갈색 세리프 글씨(빌드할 때 받는 PinSerif 글꼴, 없으면 기본 세리프 모양 없이 굵게).
     final name = Text('PinPiece',
         style: TextStyle(
-            fontWeight: FontWeight.w800, fontSize: size * 0.72, letterSpacing: -0.4, color: Colors.white, height: 1.1));
+            fontFamily: 'PinSerif',
+            fontWeight: FontWeight.w400,
+            fontSize: size * 0.86,
+            letterSpacing: -0.2,
+            color: const Color(0xFF6B4A35),
+            height: 1.1));
     return Row(mainAxisSize: MainAxisSize.min, children: [
       mark,
       SizedBox(width: size * 0.22),
@@ -1424,4 +1578,85 @@ class _Logo extends StatelessWidget {
         ]),
     ]);
   }
+}
+
+
+/// 위쪽 모드 아이콘 한 개. 고른 모드는 베이지 동그라미 위에 스킨 색으로 보인다.
+class _ModeDot extends StatelessWidget {
+  const _ModeDot({
+    required this.icon,
+    required this.tooltip,
+    required this.selected,
+    required this.onTap,
+    this.framed = false,
+  });
+  final IconData icon;
+  final String tooltip;
+  final bool selected;
+  final bool framed;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: tooltip,
+        child: InkResponse(
+          onTap: onTap,
+          radius: 24,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: selected ? Pin.cardHi : (framed ? Pin.card : Colors.transparent),
+              border: framed ? Border.all(color: Pin.glassLine) : null,
+            ),
+            child: Icon(icon, size: 22, color: selected ? Pin.accentDeep : Pin.sub),
+          ),
+        ),
+      );
+}
+
+/// 설정의 스킨 색 고르기 한 칸: 우표 모양 색 견본 + 이름.
+class _SkinSwatch extends StatelessWidget {
+  const _SkinSwatch({required this.skin, required this.label, required this.selected, required this.onTap});
+  final Skin skin;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        onTap: onTap,
+        child: SizedBox(
+          width: 66,
+          child: Column(children: [
+            SizedBox(
+              width: 58,
+              height: 58,
+              child: StampBox(
+                padding: const EdgeInsets.all(7),
+                color: selected ? skin.soft : const Color(0xFFFCF7EE),
+                hole: 3,
+                pitch: 9,
+                dashInset: 0,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: skin.main, borderRadius: BorderRadius.circular(8)),
+                  child: selected ? const Icon(Icons.check_rounded, color: Colors.white, size: 22) : null,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(label,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                  color: selected ? skin.deep : Pin.text,
+                )),
+          ]),
+        ),
+      );
 }

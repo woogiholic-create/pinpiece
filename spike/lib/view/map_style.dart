@@ -10,12 +10,12 @@ class MapStyle {
   static const tiles = 'https://tiles.openfreemap.org/planet';
   static const glyphs = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
 
-  static const sea = '#6FC1F2';
-  static const land = '#EEF1DE';
-  static const green = '#C6E1A8';
-  static const sand = '#F1EACB';
-  static const border = '#B8A88E';
-  static const pin = '#3D9BFF';
+  static const sea = '#B3D7DA';
+  static const land = '#EDF0DA';
+  static const green = '#CFE0B6';
+  static const sand = '#F2E8CF';
+  static const border = '#B59C7E';
+  static const pin = '#E8998D';
 
   /// [lang] 의 이름이 있으면 그걸, 없으면 로마자, 그것도 없으면 현지 이름.
   static List<Object> _name(String lang) => [
@@ -166,7 +166,7 @@ class MapStyle {
             'text-font': ['Noto Sans Regular'],
             'text-size': 11,
           },
-          'paint': {'text-color': '#8C969C', 'text-halo-color': land, 'text-halo-width': 1.2},
+          'paint': {'text-color': '#8C7A69', 'text-halo-color': land, 'text-halo-width': 1.2},
         },
         {
           'id': 'city',
@@ -180,7 +180,7 @@ class MapStyle {
             'text-font': ['Noto Sans Regular'],
             'text-size': ['interpolate', ['linear'], ['zoom'], 3, 10, 8, 13],
           },
-          'paint': {'text-color': '#7D8890', 'text-halo-color': land, 'text-halo-width': 1.2},
+          'paint': {'text-color': '#7D6A58', 'text-halo-color': land, 'text-halo-width': 1.2},
         },
         {
           'id': 'country',
@@ -226,7 +226,7 @@ class MapStyle {
             'text-offset': [0.9, 0],
             'text-allow-overlap': false,
           },
-          'paint': {'text-color': '#1A2230', 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.6},
+          'paint': {'text-color': '#3F3129', 'text-halo-color': '#FBF6EE', 'text-halo-width': 1.6},
         },
         {
           // 도시마다 대표 사진 말풍선(사진은 기기 안에서 그림으로 만들어 지도에 올린다)

@@ -191,5 +191,12 @@
   "sampleTitle": "샘플 여행",
   "sampleSub": "예시 여행으로 정리하면 이렇게 돼요.",
   "changeCover": "대표 사진 바꾸기",
-  "brandTagline": "여행 사진 자동 정리"
+  "brandTagline": "여행 사진 자동 정리",
+  "settingsSkin": "스킨 색",
+  "skinHint": "버튼·칩·스위치 색이 함께 바뀌어요.",
+  "skinPink": "파스텔 핑크",
+  "skinGreen": "그린",
+  "skinBlue": "블루",
+  "skinLavender": "라벤더",
+  "skinPeach": "피치"
 }

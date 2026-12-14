@@ -130,6 +130,40 @@ def get_fonts():
     print(f"Pretendard 글꼴: {', '.join(ok)}")
 
 
+SERIF_URLS = [
+    "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/dmserifdisplay/DMSerifDisplay-Regular.ttf",
+    "https://raw.githubusercontent.com/google/fonts/main/ofl/dmserifdisplay/DMSerifDisplay-Regular.ttf",
+    "https://cdn.jsdelivr.net/fontsource/fonts/dm-serif-display@latest/latin-400-normal.ttf",
+]
+
+
+def get_serif():
+    """머리글 'PinPiece' 글씨에 쓰는 세리프 글꼴(DM Serif Display, SIL OFL 1.1)을 PinSerif 로 등록.
+    못 받으면 등록하지 않고, 앱은 기본 글꼴로 글씨를 쓴다."""
+    d = os.path.join(SPIKE, "fonts")
+    os.makedirs(d, exist_ok=True)
+    out = os.path.join(d, "PinSerif-Regular.ttf")
+    if not (os.path.exists(out) and os.path.getsize(out) > 10000):
+        for u in SERIF_URLS:
+            try:
+                urllib.request.urlretrieve(u, out)
+                if os.path.getsize(out) > 10000:
+                    break
+            except Exception:  # noqa: BLE001
+                pass
+    if not (os.path.exists(out) and os.path.getsize(out) > 10000):
+        print("세리프 글꼴을 받지 못했어요. 로고 글씨는 기본 글꼴로 써요.")
+        return
+    pub = os.path.join(SPIKE, "pubspec.yaml")
+    s = open(pub, encoding="utf-8").read()
+    if "family: PinSerif" not in s:
+        if "\n  fonts:\n" not in s:
+            s = s.rstrip() + "\n  fonts:\n"
+        s = s.rstrip() + "\n    - family: PinSerif\n      fonts:\n        - asset: fonts/PinSerif-Regular.ttf\n"
+        open(pub, "w", encoding="utf-8").write(s)
+    print("세리프 글꼴: PinSerif(DM Serif Display)")
+
+
 def copy_icons():
     """tools/make_icons.py 로 그린 런처 아이콘을 넣고, 앱 이름을 PinPiece 로."""
     src = os.path.join(SPIKE, "native", "android", "res")
@@ -254,6 +288,7 @@ def main():
     patch_signing()
 
     get_fonts()
+    get_serif()
     run(["flutter", "pub", "get"])
     run(["flutter", "gen-l10n"])
     run(["flutter", "analyze", "--no-fatal-infos", "--no-fatal-warnings"])

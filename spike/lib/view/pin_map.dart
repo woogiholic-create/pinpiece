@@ -113,27 +113,44 @@ class PinMapState extends State<PinMap> {
     if (added && mounted) await _pushData();
   }
 
-  /// 사진 → 하얀 둥근 테두리 + 아래 꼬리 말풍선 PNG.
+  /// 사진 → 톱니 테두리 크림색 우표 + 아래 꼬리 말풍선 PNG(휴대폰 안에서만 그린다).
   static Future<Uint8List?> _callout(Uint8List raw) async {
     try {
       final codec = await ui.instantiateImageCodec(raw, targetWidth: 200);
       final photo = (await codec.getNextFrame()).image;
-      const w = 210.0, box = 180.0, tail = 22.0, m = 15.0;
+      const w = 210.0, box = 180.0, tail = 22.0, m = 15.0, hole = 6.0;
       final rec = ui.PictureRecorder();
       final canvas = Canvas(rec);
-      final frame = RRect.fromRectAndRadius(const Rect.fromLTWH(m, m, box, box), const Radius.circular(26));
-      final path = Path()
-        ..addRRect(frame)
-        ..moveTo(w / 2 - 16, m + box - 2)
+      final stamp = Path()..addRect(const Rect.fromLTWH(m, m, box, box));
+      final holes = Path();
+      const n = 9;
+      for (var i = 0; i <= n; i++) {
+        final t = m + box * i / n;
+        holes
+          ..addOval(Rect.fromCircle(center: Offset(t, m), radius: hole))
+          ..addOval(Rect.fromCircle(center: Offset(t, m + box), radius: hole))
+          ..addOval(Rect.fromCircle(center: Offset(m, t), radius: hole))
+          ..addOval(Rect.fromCircle(center: Offset(m + box, t), radius: hole));
+      }
+      final tailPath = Path()
+        ..moveTo(w / 2 - 15, m + box - 4)
         ..lineTo(w / 2, m + box + tail)
-        ..lineTo(w / 2 + 16, m + box - 2)
+        ..lineTo(w / 2 + 15, m + box - 4)
         ..close();
+      final path = Path.combine(
+          PathOperation.union, Path.combine(PathOperation.difference, stamp, holes), tailPath);
       canvas.drawPath(path.shift(const Offset(0, 4)),
           Paint()
-            ..color = const Color(0x55000000)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7));
-      canvas.drawPath(path, Paint()..color = Colors.white);
-      final inner = RRect.fromRectAndRadius(const Rect.fromLTWH(m + 9, m + 9, box - 18, box - 18), const Radius.circular(18));
+            ..color = const Color(0x55785532)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6));
+      canvas.drawPath(path, Paint()..color = const Color(0xFFFCF7EE));
+      canvas.drawPath(
+          path,
+          Paint()
+            ..color = const Color(0xFFD5C0A0)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5);
+      final inner = RRect.fromRectAndRadius(const Rect.fromLTWH(m + 16, m + 16, box - 32, box - 32), const Radius.circular(6));
       canvas.save();
       canvas.clipRRect(inner);
       final pw = photo.width.toDouble(), ph = photo.height.toDouble();
@@ -204,14 +221,22 @@ class PinMapState extends State<PinMap> {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
+    // 크림색 액자 안의 지도
+    return Container(
       height: widget.height,
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8F0E3),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFDCC9AC)),
+        boxShadow: const [BoxShadow(color: Color(0x1F785532), blurRadius: 10, offset: Offset(0, 4))],
+      ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(18),
         child: Stack(children: [
           Positioned.fill(
             child: ColoredBox(
-              color: const Color(0xFF6FC1F2),
+              color: const Color(0xFFB5D8DC),
               child: MapLibreMap(
                 styleString: _style,
                 initialCameraPosition: const CameraPosition(target: LatLng(25, 20), zoom: 0.6),
@@ -234,28 +259,28 @@ class PinMapState extends State<PinMap> {
             right: 10,
             top: 10,
             child: Column(children: [
-              // 하얀 세로 알약: + / −
+              // 크림색 세로 알약: + / −
               Material(
-                color: Colors.white,
-                shape: const StadiumBorder(),
-                elevation: 3,
-                shadowColor: Colors.black26,
+                color: const Color(0xFFF8F0E3),
+                shape: const StadiumBorder(side: BorderSide(color: Color(0xFFD5C0A0))),
+                elevation: 2,
+                shadowColor: const Color(0x55785532),
                 clipBehavior: Clip.antiAlias,
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   _MapButton(icon: Icons.add, onTap: () => _go(CameraUpdate.zoomIn(), ms: 300)),
-                  Container(width: 22, height: 1, color: const Color(0xFFE1E6EE)),
+                  Container(width: 22, height: 1, color: const Color(0xFFDCC9AC)),
                   _MapButton(icon: Icons.remove, onTap: () => _go(CameraUpdate.zoomOut(), ms: 300)),
                 ]),
               ),
               const SizedBox(height: 12),
               // 나침반: 누르면 모든 핀이 보이게
               Material(
-                color: Colors.white,
-                shape: const CircleBorder(),
-                elevation: 3,
-                shadowColor: Colors.black26,
+                color: const Color(0xFFF8F0E3),
+                shape: const CircleBorder(side: BorderSide(color: Color(0xFFD5C0A0))),
+                elevation: 2,
+                shadowColor: const Color(0x55785532),
                 clipBehavior: Clip.antiAlias,
-                child: _MapButton(icon: Icons.navigation_rounded, color: const Color(0xFFE5484D), onTap: home),
+                child: _MapButton(icon: Icons.explore_outlined, color: const Color(0xFF6B4A35), onTap: home),
               ),
             ]),
           ),
@@ -265,14 +290,29 @@ class PinMapState extends State<PinMap> {
               right: 64,
               top: 12,
               child: DecoratedBox(
-                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.92), borderRadius: BorderRadius.circular(14)),
+                decoration: BoxDecoration(color: const Color(0xEBFBF6EE), borderRadius: BorderRadius.circular(14)),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   child: Text(widget.offlineText,
-                      style: const TextStyle(color: Color(0xFF39424E), fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      style: const TextStyle(color: Color(0xFF3F3129), fontSize: 12.5, fontWeight: FontWeight.w600)),
                 ),
               ),
             ),
+          // 지도 출처(아래 왼쪽)
+          const Positioned(
+            left: 8,
+            bottom: 6,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: Color(0xCCFBF6EE), borderRadius: BorderRadius.all(Radius.circular(8))),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  child: Text('OpenFreeMap · © OpenMapTiles · © OpenStreetMap',
+                      style: TextStyle(color: Color(0xFF6E5B4B), fontSize: 9.5)),
+                ),
+              ),
+            ),
+          ),
         ]),
       ),
     );
@@ -280,7 +320,7 @@ class PinMapState extends State<PinMap> {
 }
 
 class _MapButton extends StatelessWidget {
-  const _MapButton({required this.icon, required this.onTap, this.color = const Color(0xFF1A2230)});
+  const _MapButton({required this.icon, required this.onTap, this.color = const Color(0xFF3F3129)});
   final IconData icon;
   final VoidCallback onTap;
   final Color color;

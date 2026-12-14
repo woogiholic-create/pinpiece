@@ -424,5 +424,12 @@
   "sampleTitle": "Sample trip",
   "sampleSub": "This is how an example trip gets organized.",
   "changeCover": "Change cover",
-  "brandTagline": "Travel photos, sorted automatically"
+  "brandTagline": "Travel photos, sorted automatically",
+  "settingsSkin": "Skin color",
+  "skinHint": "Buttons, chips and switches change together.",
+  "skinPink": "Pastel pink",
+  "skinGreen": "Green",
+  "skinBlue": "Blue",
+  "skinLavender": "Lavender",
+  "skinPeach": "Peach"
 }
