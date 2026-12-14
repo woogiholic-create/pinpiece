@@ -9,11 +9,33 @@ import '../storage/folder_rules.dart';
 
 /// 지도에 찍을 사진 한 장의 위치.
 class MapPhoto {
-  const MapPhoto(this.lat, this.lon, this.countryCode, this.countryName);
+  const MapPhoto(this.lat, this.lon, this.countryCode, this.countryName, {this.city = ''});
   final double lat;
   final double lon;
   final String countryCode;
   final String countryName;
+  final String city;
+}
+
+/// 아이폰 느낌의 부드러운 색. 다녀온 나라마다 하나씩 돌려 쓴다.
+const _pastels = [
+  Color(0xFFFF8FAB), // 핑크
+  Color(0xFF7FC8F8), // 하늘
+  Color(0xFFFFC56E), // 살구
+  Color(0xFF8EDCB8), // 민트
+  Color(0xFFB79CF2), // 라벤더
+  Color(0xFFFF9F80), // 코랄
+  Color(0xFF7ED6D6), // 청록
+  Color(0xFFF5D76E), // 레몬
+];
+
+/// 나라 코드 → 색. 같은 나라는 늘 같은 색.
+Color countryColor(String iso) {
+  var h = 0;
+  for (final c in iso.codeUnits) {
+    h = (h * 31 + c) & 0x7fffffff;
+  }
+  return _pastels[h % _pastels.length];
 }
 
 /// 나라 경계선 한 개(경도·위도 꼭짓점들).
@@ -99,68 +121,174 @@ class _WorldMapPageState extends State<WorldMapPage> {
     return out;
   }
 
+  Size _viewport = Size.zero;
+
+  /// 나라를 누르면 그 나라 사진들이 화면 가운데 오도록 확대한다.
+  void _focus(String iso) {
+    final ps = widget.photos.where((p) => p.countryCode == iso).toList();
+    if (ps.isEmpty || _viewport.isEmpty) return;
+    var minLat = 90.0, maxLat = -90.0, minLon = 180.0, maxLon = -180.0;
+    for (final p in ps) {
+      minLat = math.min(minLat, p.lat);
+      maxLat = math.max(maxLat, p.lat);
+      minLon = math.min(minLon, p.lon);
+      maxLon = math.max(maxLon, p.lon);
+    }
+    final w = _viewport.width, h = _viewport.height;
+    final spanX = math.max(4.0, (maxLon - minLon) * 1.6) / 360 * w;
+    final spanY = math.max(3.0, (maxLat - minLat) * 1.6) / 180 * h;
+    final s = math.min(40.0, math.max(1.0, math.min(w / spanX, h / spanY)));
+    final cx = ((minLon + maxLon) / 2 + 180) / 360 * w;
+    final cy = (90 - (minLat + maxLat) / 2) / 180 * h;
+    final tx = (w / 2 - cx * s).clamp(w - w * s, 0.0).toDouble();
+    final ty = (h / 2 - cy * s).clamp(h - h * s, 0.0).toDouble();
+    _tc.value = Matrix4.translationValues(tx, ty, 0)..multiply(Matrix4.diagonal3Values(s, s, 1));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final visited = <String, (String, int)>{};
+    final cities = <String>{};
     for (final p in widget.photos) {
       final old = visited[p.countryCode];
       visited[p.countryCode] = (p.countryName, (old?.$2 ?? 0) + 1);
+      if (p.city.isNotEmpty) cities.add('${p.countryCode}/${p.city}');
     }
     final rows = visited.entries.toList()..sort((a, b) => b.value.$2.compareTo(a.value.$2));
+    final most = rows.isEmpty ? 1 : rows.first.value.$2;
     final scheme = Theme.of(context).colorScheme;
+    final ocean = dark
+        ? const [Color(0xFF0F1B2D), Color(0xFF16263D)]
+        : const [Color(0xFFEAF4FD), Color(0xFFD9EAF8)];
+    final land = dark ? const Color(0xFF2A3445) : const Color(0xFFF7F3EE);
+    final border = dark ? const Color(0x33FFFFFF) : const Color(0xFFFFFFFF);
+    final title = const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: -0.5);
     return Scaffold(
-      appBar: AppBar(title: Text(l.mapTitle)),
+      appBar: AppBar(title: Text(l.mapTitle), centerTitle: true, scrolledUnderElevation: 0),
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
-          : Column(children: [
+          : ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
+              // 숫자 세 개: 나라, 도시, 사진
+              Row(children: [
+                _Stat(value: '${visited.length}', label: l.mapCountries, style: title),
+                _Stat(value: '${cities.length}', label: l.mapCities, style: title),
+                _Stat(value: '${widget.photos.length}', label: l.mapPhotos, style: title),
+              ]),
+              const SizedBox(height: 12),
               if (_shapes == null)
                 Padding(
-                  padding: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.only(bottom: 8),
                   child: Text(l.mapNoOutline, style: Theme.of(context).textTheme.bodySmall),
                 ),
-              AspectRatio(
-                aspectRatio: 2,
-                child: ClipRect(
-                  child: ColoredBox(
-                    color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                    child: InteractiveViewer(
-                      transformationController: _tc,
-                      minScale: 1,
-                      maxScale: 60,
-                      child: CustomPaint(
-                        size: Size.infinite,
-                        painter: _MapPainter(
-                          shapes: _shapes,
-                          visited: visited.keys.toSet(),
-                          photos: widget.photos,
-                          scale: _scale,
-                          land: scheme.surfaceContainerHigh,
-                          border: scheme.outlineVariant,
-                          visitedFill: scheme.primaryContainer,
-                          pin: scheme.primary,
-                        ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: [
+                    BoxShadow(color: Colors.black.withValues(alpha: dark ? 0.4 : 0.08), blurRadius: 24, offset: const Offset(0, 8)),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(24),
+                  child: AspectRatio(
+                    aspectRatio: 1.6,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: ocean),
                       ),
+                      child: LayoutBuilder(builder: (c, box) {
+                        _viewport = box.biggest;
+                        return InteractiveViewer(
+                          transformationController: _tc,
+                          minScale: 1,
+                          maxScale: 60,
+                          child: CustomPaint(
+                            size: Size.infinite,
+                            painter: _MapPainter(
+                              shapes: _shapes,
+                              visited: visited.keys.toSet(),
+                              photos: widget.photos,
+                              scale: _scale,
+                              land: land,
+                              border: border,
+                              dark: dark,
+                            ),
+                          ),
+                        );
+                      }),
                     ),
                   ),
                 ),
               ),
-              Expanded(
-                child: widget.photos.isEmpty
-                    ? Center(child: Text(l.mapNoData))
-                    : ListView(children: [
-                        for (final r in rows)
-                          ListTile(
-                            dense: true,
-                            leading: Text(flagEmoji(r.key), style: const TextStyle(fontSize: 22)),
-                            title: Text(r.value.$1),
-                            trailing: Text(l.previewCount(r.value.$2)),
-                          ),
-                      ]),
-              ),
+              const SizedBox(height: 20),
+              if (widget.photos.isEmpty)
+                Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(l.mapNoData)))
+              else
+                for (final r in rows)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Material(
+                      color: scheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(18),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: () => _focus(r.key),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                          child: Row(children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: countryColor(r.key).withValues(alpha: 0.25),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Text(flagEmoji(r.key), style: const TextStyle(fontSize: 24)),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(r.value.$1, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                                const SizedBox(height: 6),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: LinearProgressIndicator(
+                                    value: r.value.$2 / most,
+                                    minHeight: 6,
+                                    color: countryColor(r.key),
+                                    backgroundColor: countryColor(r.key).withValues(alpha: 0.15),
+                                  ),
+                                ),
+                              ]),
+                            ),
+                            const SizedBox(width: 12),
+                            Text(l.previewCount(r.value.$2),
+                                style: TextStyle(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w500)),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
             ]),
     );
   }
+}
+
+class _Stat extends StatelessWidget {
+  const _Stat({required this.value, required this.label, required this.style});
+  final String value;
+  final String label;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+        child: Column(children: [
+          Text(value, style: style),
+          Text(label, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13)),
+        ]),
+      );
 }
 
 class _MapPainter extends CustomPainter {
@@ -171,15 +299,15 @@ class _MapPainter extends CustomPainter {
     required this.scale,
     required this.land,
     required this.border,
-    required this.visitedFill,
-    required this.pin,
+    required this.dark,
   });
 
   final List<_Shape>? shapes;
   final Set<String> visited;
   final List<MapPhoto> photos;
   final double scale;
-  final Color land, border, visitedFill, pin;
+  final Color land, border;
+  final bool dark;
 
   Offset _xy(double lon, double lat, Size s) => Offset((lon + 180) / 360 * s.width, (90 - lat) / 180 * s.height);
 
@@ -187,7 +315,8 @@ class _MapPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final stroke = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.6 / scale
+      ..strokeWidth = 0.7 / scale
+      ..strokeJoin = StrokeJoin.round
       ..color = border;
     if (shapes == null) {
       for (var lon = -180; lon <= 180; lon += 30) {
@@ -198,7 +327,8 @@ class _MapPainter extends CustomPainter {
       }
     } else {
       for (final sh in shapes!) {
-        final fill = Paint()..color = visited.contains(sh.iso) ? visitedFill : land;
+        final on = visited.contains(sh.iso);
+        final fill = Paint()..color = on ? countryColor(sh.iso).withValues(alpha: dark ? 0.75 : 0.85) : land;
         final path = Path()..fillType = PathFillType.evenOdd;
         for (final ring in sh.rings) {
           if (ring.isEmpty) continue;
@@ -210,26 +340,26 @@ class _MapPainter extends CustomPainter {
     }
     // 가까운 사진은 한 점으로 모으고, 장수가 많을수록 조금 크게 그린다.
     final cell = 2.0 / scale; // 확대할수록 잘게 나눈다(도 단위)
-    final groups = <(int, int), (double, double, int)>{};
+    final groups = <(int, int), (double, double, int, String)>{};
     for (final p in photos) {
       final k = ((p.lat / cell).floor(), (p.lon / cell).floor());
       final g = groups[k];
-      groups[k] = g == null ? (p.lat, p.lon, 1) : (g.$1, g.$2, g.$3 + 1);
+      groups[k] = g == null ? (p.lat, p.lon, 1, p.countryCode) : (g.$1, g.$2, g.$3 + 1, g.$4);
     }
-    final dot = Paint()..color = pin;
-    final ring = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5 / scale
-      ..color = Colors.white;
+    final shadow = Paint()
+      ..color = Colors.black.withValues(alpha: 0.18)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2 / scale);
+    final white = Paint()..color = Colors.white;
     for (final g in groups.values) {
-      final r = (3 + math.min(6, math.log(g.$3) * 1.5)) / scale;
+      final r = (4 + math.min(6, math.log(g.$3) * 1.5)) / scale;
       final c = _xy(g.$2, g.$1, size);
-      canvas.drawCircle(c, r, dot);
-      canvas.drawCircle(c, r, ring);
+      canvas.drawCircle(c + Offset(0, 1 / scale), r + 1.5 / scale, shadow);
+      canvas.drawCircle(c, r + 1.5 / scale, white);
+      canvas.drawCircle(c, r, Paint()..color = HSLColor.fromColor(countryColor(g.$4)).withLightness(0.55).toColor());
     }
   }
 
   @override
   bool shouldRepaint(covariant _MapPainter old) =>
-      old.scale != scale || old.shapes != shapes || old.photos != photos || old.visited != visited;
+      old.scale != scale || old.shapes != shapes || old.photos != photos || old.visited != visited || old.dark != dark;
 }

@@ -1,7 +1,6 @@
 {
   "@@locale": "en",
   "appTitle": "PinPiece check",
-  "scanButton": "Scan photos",
   "scanning": "Scanning {done} of {total}",
   "@scanning": {
     "placeholders": {
@@ -131,7 +130,7 @@
       }
     }
   },
-  "organizeNeedScan": "Scan photos to organize",
+  "organizeNeedScan": "Pick an album or dates to start",
   "organizeNothing": "No trips to organize",
   "emptyNoPhotos": "No photos in this period.",
   "widenPeriod": "Use all dates",
@@ -172,6 +171,64 @@
   "@folderLang": {
     "placeholders": {
       "name": {
+        "type": "String"
+      }
+    }
+  },
+  "albumsTitle": "Albums",
+  "albumsAll": "All photos",
+  "albumsDone": "Use {n}",
+  "albumsDoneAll": "Use all photos",
+  "sourceTitle": "Which photos?",
+  "loadPhotos": "Load photos",
+  "reloadPhotos": "Reload",
+  "tripTitle": "Trip mode",
+  "tripHint": "Set your trip dates and photos taken in that period are gathered into one folder. New photos are gathered each time you open the app.",
+  "tripDates": "Trip dates",
+  "tripPickDates": "Pick dates",
+  "tripName": "Folder name",
+  "tripWord": "Trip",
+  "tripWhere": "Save to: {path}",
+  "tripWherePicked": "Picked folder/{folder}",
+  "tripWhen": "New photos are gathered when you open or return to the app, not while it is closed.",
+  "tripCollectNow": "Gather now",
+  "tripNotStarted": "The trip hasn't started yet.",
+  "tripNeedsFolder": "Pick a folder first.",
+  "tripCollected": "Gathered {n} trip photos into '{folder}'",
+  "tripTurnOff": "Turn off trip mode",
+  "tripStateOn": "On a trip. New photos are gathered when you open the app.",
+  "tripStateSoon": "Photos will be gathered once the trip starts.",
+  "tripStateOver": "Trip is over. You can turn it off.",
+  "mapCountries": "Countries",
+  "mapCities": "Cities",
+  "mapPhotos": "Photos",
+  "@albumsDone": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "@tripWhere": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "@tripWherePicked": {
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
+  "@tripCollected": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      },
+      "folder": {
         "type": "String"
       }
     }

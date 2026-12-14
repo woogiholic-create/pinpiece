@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -15,6 +16,7 @@ import 'map/world_map_page.dart';
 import 'plan/folder_plan.dart';
 import 'plan/plan_page.dart';
 import 'l10n/gen/app_localizations.dart';
+import 'scan/album_picker_page.dart';
 import 'scan/scan_range.dart';
 import 'store/app_store.dart';
 import 'store/sidecar.dart';
@@ -22,6 +24,8 @@ import 'storage/folder_preview.dart';
 import 'storage/folder_rules.dart';
 import 'storage/organizer.dart';
 import 'storage/storage_channel.dart';
+import 'trip/trip_mode.dart';
+import 'trip/trip_page.dart';
 
 void main() => runApp(const SpikeApp());
 
@@ -77,7 +81,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   FolderDepth _depth = FolderDepth.country;
   bool _showSample = false;
   bool _manageMedia = false;
-  PeriodPreset _preset = PeriodPreset.all;
+  // 전체 스캔 대신 기본은 지난 1달. 앨범과 기간을 골라 필요한 사진만 불러온다.
+  PeriodPreset _preset = PeriodPreset.lastMonth;
+  AlbumChoice _albums = const AlbumChoice({});
+  TripStore? _trips;
+  TripPlan? _trip;
+  bool _collecting = false;
   DateTime? _customStart;
   DateTime? _customEnd;
   bool _scanned = false;
@@ -103,7 +112,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   // "미디어 관리" 설정 화면에서 돌아오면 다시 확인한다.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshManageMedia();
+    if (state == AppLifecycleState.resumed) {
+      _refreshManageMedia();
+      _collectTrip();
+    }
   }
 
   Future<void> _init() async {
@@ -115,6 +127,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final rule = await s.setting('folder_rule');
     final depth = await s.setting('folder_depth');
     final lang = await s.setting('folder_lang');
+    final albums = await s.setting('scan_albums');
+    final period = await s.setting('period');
+    final customStart = await s.setting('period_start');
+    final customEnd = await s.setting('period_end');
+    _trips = TripStore(s);
+    final trip = await _trips!.load();
     final includeHome = await s.setting('include_home') == '1';
     final manage = Platform.isAndroid && await AndroidStorage.canManageMedia();
     if (!mounted) return;
@@ -126,12 +144,83 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           orElse: () => legacyCity ? FolderDepth.city : FolderDepth.country);
       _folderLangSetting = lang ?? 'auto';
       _organizer.appFolder = rootFolderName(_folderLang);
+      if (albums != null && albums.isNotEmpty) {
+        _albums = AlbumChoice((jsonDecode(albums) as Map).cast<String, String>());
+      }
+      _customStart = customStart == null ? null : DateTime.tryParse(customStart);
+      _customEnd = customEnd == null ? null : DateTime.tryParse(customEnd);
+      final pp = PeriodPreset.values.firstWhere((p) => p.name == period, orElse: () => _preset);
+      _preset = pp == PeriodPreset.custom && (_customStart == null || _customEnd == null) ? _preset : pp;
+      _trip = trip;
       _manageMedia = manage;
       _includeHome = includeHome;
     });
     // none: 아직 고른 적 없음, kept: 기억함, lost: 저장은 됐지만 권한이 사라짐(앱 재설치 등)
     final picked = _pickedSaved == null ? 'none' : (kept ? 'kept' : 'lost');
     _addLog('picked folder: $picked, manage media: $manage');
+    await _collectTrip();
+  }
+
+  /// 여행 모드: 앱을 열거나 앱으로 돌아올 때 여행 기간에 찍은 새 사진을 모은다.
+  Future<void> _collectTrip() async {
+    final t = _trip, ts = _trips;
+    if (t == null || ts == null || _collecting || !t.enabled) return;
+    _collecting = true;
+    try {
+      final r = await collectTrip(t, ts, _organizer);
+      if (!mounted) return;
+      final l = AppLocalizations.of(context);
+      if (r.collected > 0) {
+        _addLog('trip ${t.folder}: ${r.collected} (${r.detail})');
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.tripCollected(r.collected, t.folder))));
+      } else if (r.needsFolder) {
+        _addLog('trip ${t.folder}: needs folder');
+      }
+    } catch (e) {
+      _addLog('trip error: $e');
+    } finally {
+      _collecting = false;
+    }
+  }
+
+  Future<void> _openTrip() async {
+    final ts = _trips;
+    if (ts == null) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => TripPage(trips: ts, organizer: _organizer, initial: _trip)),
+    );
+    final t = await ts.load();
+    if (mounted) setState(() => _trip = t);
+  }
+
+  /// 사진 권한. 이미 허용돼 있으면 다시 묻지 않는다(묻는 창은 처음 한 번만).
+  Future<bool> _ensurePhotoPermission() async {
+    const option = PermissionRequestOption(
+      androidPermission: AndroidPermission(type: RequestType.image, mediaLocation: true),
+    );
+    var ps = await PhotoManager.getPermissionState(requestOption: option);
+    if (!ps.hasAccess) ps = await PhotoManager.requestPermissionExtend(requestOption: option);
+    _addLog('photo permission: $ps');
+    setState(() => _limited = ps == PermissionState.limited);
+    return ps.hasAccess;
+  }
+
+  /// 갤러리처럼 앨범을 골라 그 앨범만 불러온다.
+  Future<void> _pickAlbums() async {
+    if (!await _ensurePhotoPermission()) {
+      if (mounted) _addLog(AppLocalizations.of(context).permissionDenied);
+      return;
+    }
+    if (!mounted) return;
+    final r = await Navigator.push<AlbumChoice>(
+      context,
+      MaterialPageRoute(builder: (_) => AlbumPickerPage(initial: _albums)),
+    );
+    if (r == null) return;
+    setState(() => _albums = r);
+    await _store?.setSetting('scan_albums', jsonEncode(r.names));
+    await _scan();
   }
 
   /// 실제로 폴더 이름에 쓸 언어.
@@ -213,7 +302,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   void _openMap() {
     final photos = [
       for (final s in _items)
-        if (s.lat != null && s.place != null) MapPhoto(s.lat!, s.lon!, s.place!.countryCode, s.place!.countryName),
+        if (s.lat != null && s.place != null) MapPhoto(s.lat!, s.lon!, s.place!.countryCode, s.place!.countryName, city: s.place!.cityName),
     ];
     Navigator.push(context, MaterialPageRoute(builder: (_) => WorldMapPage(photos: photos)));
   }
@@ -225,15 +314,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   Future<void> _scan() async {
     final l = AppLocalizations.of(context);
-    // 이미 허용돼 있으면 다시 묻지 않는다(묻는 창은 처음 한 번만).
-    const option = PermissionRequestOption(
-      androidPermission: AndroidPermission(type: RequestType.image, mediaLocation: true),
-    );
-    var ps = await PhotoManager.getPermissionState(requestOption: option);
-    if (!ps.hasAccess) ps = await PhotoManager.requestPermissionExtend(requestOption: option);
-    _addLog('photo permission: $ps');
-    setState(() => _limited = ps == PermissionState.limited);
-    if (!ps.hasAccess) {
+    if (!await _ensurePhotoPermission()) {
       _addLog(l.permissionDenied);
       return;
     }
@@ -263,7 +344,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         ),
       );
     }
-    final paths = await PhotoManager.getAssetPathList(type: RequestType.image, onlyAll: true, filterOption: filter);
+    // 고른 앨범만. 고른 게 없으면 모든 사진.
+    var paths = await PhotoManager.getAssetPathList(
+        type: RequestType.image, onlyAll: _albums.isAll, filterOption: filter);
+    if (!_albums.isAll) {
+      paths = paths.where((p) => _albums.names.containsKey(p.id)).toList();
+    }
+    _addLog('albums ${_albums.isAll ? 'all' : _albums.names.values.join(', ')}');
     if (paths.isEmpty) {
       setState(() {
         _busy = false;
@@ -272,14 +359,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       });
       return;
     }
-    final all = paths.first;
-    _total = await all.assetCountAsync;
+    _total = 0;
+    for (final pth in paths) {
+      _total += await pth.assetCountAsync;
+    }
     const size = 200;
     var checked = 0;
-    for (var page = 0; page * size < _total; page++) {
-      final batch = await all.getAssetListPaged(page: page, size: size);
+    final seen = <String>{}; // iOS 는 한 사진이 여러 앨범에 있을 수 있다
+    for (final pth in paths) {
+      final count = await pth.assetCountAsync;
+      for (var page = 0; page * size < count; page++) {
+      final batch = await pth.getAssetListPaged(page: page, size: size);
       for (final a in batch) {
         checked++;
+        if (!seen.add(a.id)) continue;
         final title = await a.titleAsync;
         final nameDate = dateFromFileName(title);
         if (!period.contains(a.createDateTime, nameDate: nameDate)) continue;
@@ -294,6 +387,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             lat: place == null ? null : lat, lon: place == null ? null : lon));
       }
       setState(() => _done = checked);
+      }
     }
     _points = _buildPoints();
     // "집" 나라: 전체 스캔이면 사진이 가장 많은 나라로 정해 저장하고,
@@ -330,28 +424,32 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             : l.periodCustom,
       };
 
+  /// 기간을 고르면 저장하고 바로 그 기간 사진을 불러온다.
   Future<void> _pickPeriod(PeriodPreset? p) async {
     if (p == null) return;
-    if (p != PeriodPreset.custom) {
-      setState(() => _preset = p);
-      return;
+    if (p == PeriodPreset.custom) {
+      final now = DateTime.now();
+      final r = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(1990),
+        lastDate: now,
+        initialDateRange: _customStart != null && _customEnd != null
+            ? DateTimeRange(start: _customStart!, end: _customEnd!)
+            : DateTimeRange(start: now.subtract(const Duration(days: 7)), end: now),
+      );
+      if (r == null) return; // 취소하면 이전 선택 유지
+      setState(() {
+        _customStart = r.start;
+        _customEnd = r.end;
+      });
+      await _store?.setSetting('period_start', r.start.toIso8601String());
+      await _store?.setSetting('period_end', r.end.toIso8601String());
     }
-    final now = DateTime.now();
-    final r = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(1990),
-      lastDate: now,
-      initialDateRange: _customStart != null && _customEnd != null
-          ? DateTimeRange(start: _customStart!, end: _customEnd!)
-          : DateTimeRange(start: now.subtract(const Duration(days: 7)), end: now),
-    );
-    if (r == null) return; // 취소하면 이전 선택 유지
-    setState(() {
-      _preset = PeriodPreset.custom;
-      _customStart = r.start;
-      _customEnd = r.end;
-    });
+    setState(() => _preset = p);
+    await _store?.setSetting('period', p.name);
+    await _scan();
   }
+
 
   Scanned _byId(String id) => _items.firstWhere((s) => s.asset.id == id);
 
@@ -499,6 +597,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         title: Text(l.appTitle),
         actions: [
           IconButton(
+            tooltip: l.tripTitle,
+            icon: Icon(_trip == null ? Icons.luggage_outlined : Icons.luggage),
+            onPressed: _openTrip,
+          ),
+          IconButton(
             tooltip: l.mapTitle,
             icon: const Icon(Icons.public),
             onPressed: _items.isEmpty ? null : _openMap,
@@ -513,8 +616,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       body: ListView(
         padding: const EdgeInsets.all(12),
         children: [
+          _sourceCard(l),
+          if (_trip != null) _tripCard(l),
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            FilledButton(onPressed: _busy ? null : _scan, child: Text(l.scanButton)),
             // 폴더 이름 언어는 앱 화면 언어와 따로 고를 수 있다(기본: 앱 언어 따라가기).
             DropdownButton<String>(
               value: _folderLangSetting,
@@ -522,13 +626,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   .map((c) => DropdownMenuItem(value: c, child: Text(l.folderLang(_langName(c, l)))))
                   .toList(),
               onChanged: _busy ? null : (v) => _setFolderLang(v ?? 'auto'),
-            ),
-            DropdownButton<PeriodPreset>(
-              value: _preset,
-              items: PeriodPreset.values
-                  .map((p) => DropdownMenuItem(value: p, child: Text(_periodLabel(p, l))))
-                  .toList(),
-              onChanged: _busy ? null : _pickPeriod,
             ),
             DropdownButton<FolderRule>(
               value: _rule,
@@ -626,6 +723,69 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     );
   }
 
+  /// 어떤 사진을 정리할지: 앨범(갤러리처럼 골라요)과 기간(빠른 선택 또는 달력).
+  Widget _sourceCard(AppLocalizations l) {
+    final scheme = Theme.of(context).colorScheme;
+    final albumText = _albums.isAll ? l.albumsAll : _albums.names.values.join(', ');
+    return Card(
+      elevation: 0,
+      color: scheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(l.sourceTitle, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 6),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.photo_library_outlined),
+            title: Text(l.albumsTitle),
+            subtitle: Text(albumText, maxLines: 1, overflow: TextOverflow.ellipsis),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _busy ? null : _pickAlbums,
+          ),
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final p in const [PeriodPreset.last7Days, PeriodPreset.lastMonth, PeriodPreset.custom, PeriodPreset.all])
+              ChoiceChip(
+                avatar: p == PeriodPreset.custom ? const Icon(Icons.calendar_month, size: 18) : null,
+                label: Text(_periodLabel(p, l)),
+                selected: _preset == p,
+                onSelected: _busy ? null : (_) => _pickPeriod(p),
+              ),
+          ]),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.tonalIcon(
+              icon: const Icon(Icons.refresh),
+              label: Text(_scanned ? l.reloadPhotos : l.loadPhotos),
+              onPressed: _busy ? null : _scan,
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _tripCard(AppLocalizations l) {
+    final t = _trip!;
+    String md(DateTime d) => '${d.month}.${d.day}';
+    final now = DateTime.now();
+    final state = t.over(now) ? l.tripStateOver : (t.started(now) ? l.tripStateOn : l.tripStateSoon);
+    return Card(
+      elevation: 0,
+      color: Theme.of(context).colorScheme.tertiaryContainer,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: ListTile(
+        leading: const Icon(Icons.flight_takeoff),
+        title: Text('${t.name} · ${md(t.start)}~${md(t.end)}'),
+        subtitle: Text(state),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: _openTrip,
+      ),
+    );
+  }
+
   Widget _notice(String text, String action, VoidCallback onPressed) => Card(
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -639,7 +799,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   /// 정리할 여행이 없을 때 이유를 쉬운 말로 보여 준다.
   Widget _emptyReason(AppLocalizations l, int withGps) {
-    if (_items.isEmpty) return _notice(l.emptyNoPhotos, l.widenPeriod, () => setState(() => _preset = PeriodPreset.all));
+    if (_items.isEmpty) return _notice(l.emptyNoPhotos, l.widenPeriod, () => _pickPeriod(PeriodPreset.all));
     if (withGps == 0) return Card(child: Padding(padding: const EdgeInsets.all(12), child: Text(l.emptyNoGps)));
     final homeName = _items.firstWhere((s) => s.place?.countryCode == _home, orElse: () => _items.first).place?.countryName ?? '';
     if (!_includeHome) return _notice(l.emptyOnlyHome(homeName), l.includeHome, () => _setIncludeHome(true));
