@@ -23,6 +23,63 @@ enum FolderStyle {
   countryCity,
 }
 
+/// 폴더 이름에 넣을 수 있는 조각. 사용자가 누른 순서대로 이어 붙인다.
+enum FolderPart { date, flag, country, city }
+
+/// 사용자가 조합한 폴더 이름 모양.
+/// [parts] 순서대로 '_' 로 이어 맨 끝 폴더 이름을 만들고, [countryParent] 면 나라 폴더 안에 넣는다.
+class FolderPattern {
+  const FolderPattern(this.parts, {this.countryParent = false});
+
+  final List<FolderPart> parts;
+  final bool countryParent;
+
+  /// 기본: 그리스/26.01_그리스
+  static const standard = FolderPattern([FolderPart.date, FolderPart.country], countryParent: true);
+
+  bool get hasDate => parts.contains(FolderPart.date);
+
+  FolderPattern copyWith({List<FolderPart>? parts, bool? countryParent}) =>
+      FolderPattern(parts ?? this.parts, countryParent: countryParent ?? this.countryParent);
+
+  /// 설정에 저장하는 글자: 'date,flag,country|parent'
+  String encode() => '${parts.map((p) => p.name).join(',')}${countryParent ? '|parent' : ''}';
+
+  static FolderPattern? decode(String? s) {
+    if (s == null || s.isEmpty) return null;
+    final bits = s.split('|');
+    final parts = <FolderPart>[];
+    for (final n in bits.first.split(',')) {
+      for (final p in FolderPart.values) {
+        if (p.name == n && !parts.contains(p)) parts.add(p);
+      }
+    }
+    if (parts.isEmpty) return null;
+    return FolderPattern(parts, countryParent: bits.length > 1 && bits[1] == 'parent');
+  }
+
+  @override
+  bool operator ==(Object o) =>
+      o is FolderPattern && o.countryParent == countryParent && o.encode() == encode();
+
+  @override
+  int get hashCode => encode().hashCode;
+}
+
+/// 예전 형식 이름 → 조합.
+extension FolderStylePattern on FolderStyle {
+  FolderPattern get pattern => switch (this) {
+        FolderStyle.countryThenDate => FolderPattern.standard,
+        FolderStyle.dateCountry => const FolderPattern([FolderPart.date, FolderPart.country]),
+        FolderStyle.dateFlagCountry => const FolderPattern([FolderPart.date, FolderPart.flag, FolderPart.country]),
+        FolderStyle.dateCountryCity =>
+          const FolderPattern([FolderPart.date, FolderPart.country, FolderPart.city]),
+        FolderStyle.countryThenDateCity =>
+          const FolderPattern([FolderPart.date, FolderPart.country, FolderPart.city], countryParent: true),
+        FolderStyle.countryCity => const FolderPattern([FolderPart.country, FolderPart.city]),
+      };
+}
+
 /// 예전 설정(폴더 규칙 + 깊이)을 새 형식으로.
 FolderStyle legacyStyle(String? rule, String? depth) {
   final city = depth == 'city' || const ['countryVisitCity', 'countryCity', 'yearCountryCity'].contains(rule);
@@ -76,7 +133,7 @@ String visitLabel(DateTime start, DateTime end, {bool needDay = false}) {
 /// 안드로이드 갤러리는 맨 끝 폴더 이름만 보여 주므로, 맨 끝 이름만 봐도 언제·어디인지 알 수 있게 만든다.
 /// 같은 나라를 같은 달에 두 번 갔으면 [needDay] 로 날짜까지 붙인다.
 List<String> folderSegments({
-  required FolderStyle style,
+  required FolderPattern pattern,
   String countryCode = '',
   required String country,
   required String city,
@@ -85,26 +142,19 @@ List<String> folderSegments({
   bool needDay = false,
 }) {
   final label = visitLabel(visitStart, visitEnd ?? visitStart, needDay: needDay);
-  final hasCity = city.trim().isNotEmpty;
-  final trip = sanitize('${label}_$country');
-  final tripCity = hasCity ? sanitize('${label}_${country}_$city') : trip;
-  switch (style) {
-    case FolderStyle.countryThenDate:
-      return [sanitize(country), trip];
-    case FolderStyle.dateCountry:
-      return [trip];
-    case FolderStyle.dateFlagCountry:
-      {
-        final flag = flagEmoji(countryCode);
-        return [sanitize(flag.isEmpty ? trip : '${label}_${flag}_$country')];
-      }
-    case FolderStyle.dateCountryCity:
-      return [tripCity];
-    case FolderStyle.countryThenDateCity:
-      return [sanitize(country), tripCity];
-    case FolderStyle.countryCity:
-      return [sanitize(hasCity ? '${country}_$city' : country)];
-  }
+  final bits = <String>[
+    for (final p in pattern.parts)
+      switch (p) {
+        FolderPart.date => label,
+        FolderPart.flag => flagEmoji(countryCode),
+        FolderPart.country => country,
+        FolderPart.city => city.trim(),
+      },
+  ].where((b) => b.isNotEmpty).toList();
+  // 고른 조각이 모두 비면(도시만 골랐는데 도시를 모를 때 등) 나라 이름이라도 쓴다.
+  if (bits.isEmpty || (bits.length == 1 && bits.first == flagEmoji(countryCode))) bits.add(country);
+  final leaf = sanitize(bits.join('_'));
+  return pattern.countryParent ? [sanitize(country), leaf] : [leaf];
 }
 
 /// 안드로이드·윈도우·NAS 에서 문제 되는 글자를 바꾼다.

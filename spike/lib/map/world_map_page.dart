@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 import '../l10n/gen/app_localizations.dart';
 import '../storage/folder_rules.dart';
@@ -11,12 +13,16 @@ import '../ui/palette.dart';
 
 /// 지도에 찍을 사진 한 장의 위치.
 class MapPhoto {
-  const MapPhoto(this.lat, this.lon, this.countryCode, this.countryName, {this.city = ''});
+  const MapPhoto(this.lat, this.lon, this.countryCode, this.countryName, {this.city = '', this.id = '', this.takenAt});
   final double lat;
   final double lon;
   final String countryCode;
   final String countryName;
   final String city;
+
+  /// 사진(AssetEntity) id. 나라를 누르면 이 id 로 사진을 보여 준다.
+  final String id;
+  final DateTime? takenAt;
 }
 
 /// 나라 경계선 한 개. 미리 투영해 둔 경로(가로 1 기준 단위).
@@ -179,6 +185,14 @@ class _WorldMapPageState extends State<WorldMapPage> {
     _tc.value = Matrix4.translationValues(tx, ty, 0)..multiply(Matrix4.diagonal3Values(s, s, 1));
   }
 
+  /// 나라를 누르면 그 나라에서 찍은 사진을 도시별로 보여 준다.
+  void _openCountry(String iso, String name) {
+    final ps = widget.photos.where((p) => p.countryCode == iso && p.id.isNotEmpty).toList()
+      ..sort((a, b) => (a.takenAt ?? DateTime(0)).compareTo(b.takenAt ?? DateTime(0)));
+    if (ps.isEmpty) return;
+    Navigator.push(context, MaterialPageRoute(builder: (_) => CountryPhotosPage(iso: iso, name: name, photos: ps)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -268,7 +282,10 @@ class _WorldMapPageState extends State<WorldMapPage> {
                       borderRadius: BorderRadius.circular(18),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(18),
-                        onTap: () => _focus(r.key),
+                        onTap: () {
+                          _focus(r.key);
+                          _openCountry(r.key, r.value.$1);
+                        },
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                           child: Row(children: [
@@ -301,6 +318,7 @@ class _WorldMapPageState extends State<WorldMapPage> {
                             const SizedBox(width: 12),
                             Text(l.previewCount(r.value.$2),
                                 style: TextStyle(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w500)),
+                            Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
                           ]),
                         ),
                       ),
@@ -421,4 +439,142 @@ class _MapPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _MapPainter old) =>
       old.scale != scale || old.shapes != shapes || old.photos != photos || old.visited != visited || old.dark != dark;
+}
+
+/// 한 나라에서 찍은 사진: 도시별로 묶어 갤러리처럼 보여 주고, 누르면 크게 본다.
+class CountryPhotosPage extends StatelessWidget {
+  const CountryPhotosPage({super.key, required this.iso, required this.name, required this.photos});
+  final String iso;
+  final String name;
+  final List<MapPhoto> photos;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final byCity = <String, List<MapPhoto>>{};
+    for (final p in photos) {
+      byCity.putIfAbsent(p.city, () => []).add(p);
+    }
+    final cities = byCity.keys.toList()..sort((a, b) => byCity[b]!.length.compareTo(byCity[a]!.length));
+    final cols = MediaQuery.sizeOf(context).width >= 600 ? 6 : 3;
+    return Scaffold(
+      appBar: AppBar(title: Text('${flagEmoji(iso)} $name')),
+      body: CustomScrollView(slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text(l.previewCount(photos.length), style: TextStyle(color: scheme.onSurfaceVariant)),
+          ),
+        ),
+        for (final c in cities) ...[
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+              child: Row(children: [
+                Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(color: countryColor(iso), shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 8),
+                Text(c.isEmpty ? name : c, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                const SizedBox(width: 6),
+                Text('${byCity[c]!.length}', style: TextStyle(color: scheme.onSurfaceVariant)),
+              ]),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            sliver: SliverGrid(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: cols,
+                mainAxisSpacing: 4,
+                crossAxisSpacing: 4,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (ctx, i) {
+                  final list = byCity[c]!;
+                  return GestureDetector(
+                    onTap: () => Navigator.push(
+                      ctx,
+                      MaterialPageRoute(builder: (_) => _PhotoViewer(photos: list, index: i)),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: _AssetImage(id: list[i].id, size: 240),
+                    ),
+                  );
+                },
+                childCount: byCity[c]!.length,
+              ),
+            ),
+          ),
+        ],
+        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+      ]),
+    );
+  }
+}
+
+/// id 로 사진을 찾아 그린다.
+class _AssetImage extends StatefulWidget {
+  const _AssetImage({required this.id, required this.size, this.fit = BoxFit.cover});
+  final String id;
+  final int size;
+  final BoxFit fit;
+
+  @override
+  State<_AssetImage> createState() => _AssetImageState();
+}
+
+class _AssetImageState extends State<_AssetImage> {
+  late final Future<Uint8List?> _bytes = _load();
+
+  Future<Uint8List?> _load() async {
+    final a = await AssetEntity.fromId(widget.id);
+    return a?.thumbnailDataWithSize(ThumbnailSize(widget.size, widget.size));
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
+        future: _bytes,
+        builder: (c, s) => s.data == null
+            ? ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHighest)
+            : Image.memory(s.data!, fit: widget.fit, gaplessPlayback: true),
+      );
+}
+
+/// 사진을 크게: 옆으로 넘기며 본다.
+class _PhotoViewer extends StatefulWidget {
+  const _PhotoViewer({required this.photos, required this.index});
+  final List<MapPhoto> photos;
+  final int index;
+
+  @override
+  State<_PhotoViewer> createState() => _PhotoViewerState();
+}
+
+class _PhotoViewerState extends State<_PhotoViewer> {
+  late final _ctrl = PageController(initialPage: widget.index);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white),
+        body: PageView.builder(
+          controller: _ctrl,
+          itemCount: widget.photos.length,
+          itemBuilder: (c, i) => InteractiveViewer(
+            maxScale: 5,
+            child: Center(child: _AssetImage(id: widget.photos[i].id, size: 1600, fit: BoxFit.contain)),
+          ),
+        ),
+      );
 }

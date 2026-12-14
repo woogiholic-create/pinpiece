@@ -284,5 +284,31 @@
   "noLocationHint": "We suggest a trip from the date taken",
   "helloTitle": "Shall we gather your travel pieces?",
   "helloSub": "Pick an album and a period, and we will sort your photos into country folders by where they were taken.",
-  "scanningFriendly": "Finding the places in your photos"
+  "scanningFriendly": "Finding the places in your photos",
+  "partDate": "Date",
+  "partFlag": "Flag",
+  "partCountry": "Country",
+  "partCity": "City",
+  "styleBuildHint": "Tap in the order you want. Tap again to remove.",
+  "styleCountryParent": "Put inside a country folder",
+  "styleReset": "Reset",
+  "photosTitle": "Pick photos",
+  "photosHint": "Choose just the photos to sort",
+  "photosPicked": "{n} photos picked",
+  "@photosPicked": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "photosClear": "Clear",
+  "photosDone": "Use {n}",
+  "@photosDone": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  }
 }

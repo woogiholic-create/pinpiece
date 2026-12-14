@@ -117,5 +117,17 @@
   "noLocationHint": "찍은 날짜로 어느 여행인지 추천해 드려요",
   "helloTitle": "여행의 조각을 모아 볼까요?",
   "helloSub": "앨범과 기간만 고르면, 사진에 남은 위치로 나라별 폴더를 예쁘게 만들어 드려요.",
-  "scanningFriendly": "사진 속 여행지를 찾고 있어요"
+  "scanningFriendly": "사진 속 여행지를 찾고 있어요",
+  "partDate": "날짜",
+  "partFlag": "국기",
+  "partCountry": "나라",
+  "partCity": "도시",
+  "styleBuildHint": "누른 순서대로 폴더 이름이 이어져요. 다시 누르면 빠져요.",
+  "styleCountryParent": "나라 폴더 안에 넣기",
+  "styleReset": "기본으로",
+  "photosTitle": "사진 고르기",
+  "photosHint": "정리할 사진만 한 장씩 골라요",
+  "photosPicked": "{n}장 골랐어요",
+  "photosClear": "선택 해제",
+  "photosDone": "{n}장 고르기"
 }

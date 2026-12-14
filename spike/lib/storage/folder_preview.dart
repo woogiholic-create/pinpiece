@@ -36,26 +36,26 @@ bool needDayFor(VisitSummary v, List<VisitSummary> all) {
       !identical(o, v) && o.countryCode == v.countryCode && visitLabel(o.start, o.end) == label);
 }
 
-List<String> segmentsFor(FolderStyle style, VisitSummary v, String city, List<VisitSummary> all) =>
+List<String> segmentsFor(FolderPattern pattern, VisitSummary v, String city, List<VisitSummary> all) =>
     folderSegments(
-      style: style,
+      pattern: pattern,
       countryCode: v.countryCode,
       country: v.country,
       city: city,
       visitStart: v.start,
       visitEnd: v.end,
-      needDay: style != FolderStyle.countryCity && needDayFor(v, all),
+      needDay: pattern.hasDate && needDayFor(v, all),
     );
 
-/// 방문들을 [style]로 정리하면 생길 폴더와 사진 수. 같은 폴더로 가는 도시는 합친다.
-List<FolderEntry> planFolders(FolderStyle style, List<VisitSummary> visits) {
+/// 방문들을 [pattern]으로 정리하면 생길 폴더와 사진 수. 같은 폴더로 가는 도시는 합친다.
+List<FolderEntry> planFolders(FolderPattern pattern, List<VisitSummary> visits) {
   final counts = <String, int>{};
   final segs = <String, List<String>>{};
   final codes = <String, String>{};
   for (final v in visits) {
     final cities = v.cityCounts.isEmpty ? {'': 0} : v.cityCounts;
     cities.forEach((city, n) {
-      final s = segmentsFor(style, v, city, visits);
+      final s = segmentsFor(pattern, v, city, visits);
       final key = s.join('/');
       segs[key] = s;
       codes[key] = v.countryCode;

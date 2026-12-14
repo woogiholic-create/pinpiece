@@ -17,6 +17,7 @@ import 'plan/folder_plan.dart';
 import 'plan/plan_page.dart';
 import 'l10n/gen/app_localizations.dart';
 import 'scan/album_picker_page.dart';
+import 'scan/photo_picker_page.dart';
 import 'scan/scan_range.dart';
 import 'store/app_store.dart';
 import 'store/sidecar.dart';
@@ -80,7 +81,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   int _total = 0;
   bool _busy = false;
   String _folderLangSetting = 'auto'; // 'auto' = 앱 언어 따라가기
-  FolderStyle _style = FolderStyle.countryThenDate;
+  FolderPattern _pattern = FolderPattern.standard;
+  List<String>? _pickedPhotos; // '사진 고르기'로 고른 사진만 정리할 때
   bool _devMode = false; // 설정 > 개발자 메뉴: 도시별 직접 정리 버튼
   bool _manageMedia = false;
   // 전체 스캔 대신 기본은 지난 1달. 앨범과 기간을 골라 필요한 사진만 불러온다.
@@ -126,6 +128,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     // 한 번 고른 폴더와 폴더 규칙은 기억해서 다시 묻지 않는다.
     _pickedSaved = await s.setting('picked_folder');
     final kept = await _organizer.restorePicked(_pickedSaved);
+    final pattern = await s.setting('folder_pattern');
     final style = await s.setting('folder_style');
     final rule = await s.setting('folder_rule');
     final depth = await s.setting('folder_depth');
@@ -142,7 +145,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       // 예전 버전의 '규칙 + 깊이' 설정은 같은 모양의 새 형식으로 옮겨 준다.
-      _style = FolderStyle.values.firstWhere((f) => f.name == style, orElse: () => legacyStyle(rule, depth));
+      _pattern = FolderPattern.decode(pattern) ??
+          FolderStyle.values.firstWhere((f) => f.name == style, orElse: () => legacyStyle(rule, depth)).pattern;
       _devMode = dev;
       _folderLangSetting = lang ?? 'auto';
       _organizer.appFolder = rootFolderName(_folderLang);
@@ -220,7 +224,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       MaterialPageRoute(builder: (_) => AlbumPickerPage(initial: _albums, store: _store)),
     );
     if (r == null) return;
-    setState(() => _albums = r);
+    setState(() {
+      _albums = r;
+      _pickedPhotos = null;
+    });
     await _store?.setSetting('scan_albums', jsonEncode(r.names));
     await _scan();
   }
@@ -259,9 +266,39 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _addLog('folder names: $lang');
   }
 
-  Future<void> _setStyle(FolderStyle f) async {
-    setState(() => _style = f);
-    await _store?.setSetting('folder_style', f.name);
+  Future<void> _setPattern(FolderPattern f) async {
+    setState(() => _pattern = f);
+    await _store?.setSetting('folder_pattern', f.encode());
+  }
+
+  /// 조각을 누르면 맨 뒤에 붙고, 다시 누르면 빠진다(마지막 하나는 남긴다).
+  void _togglePart(FolderPart p) {
+    final parts = [..._pattern.parts];
+    if (parts.contains(p)) {
+      if (parts.length == 1) return;
+      parts.remove(p);
+    } else {
+      parts.add(p);
+    }
+    _setPattern(_pattern.copyWith(parts: parts));
+  }
+
+  /// 사진을 한 장씩 골라 그 사진만 정리한다.
+  Future<void> _pickPhotos() async {
+    if (!await _ensurePhotoPermission()) return;
+    if (!mounted) return;
+    final r = await Navigator.push<List<String>>(
+      context,
+      MaterialPageRoute(builder: (_) => PhotoPickerPage(initial: _pickedPhotos ?? const [])),
+    );
+    if (r == null || r.isEmpty) return;
+    setState(() => _pickedPhotos = r);
+    await _scan();
+  }
+
+  Future<void> _clearPickedPhotos() async {
+    setState(() => _pickedPhotos = null);
+    await _scan();
   }
 
   List<PhotoPoint> _buildPoints() => [
@@ -288,7 +325,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   /// 스캔한 사진으로 방문을 다시 묶는다(국내 포함을 바꿀 때 다시 스캔하지 않도록).
   Future<void> _regroup() async {
-    _visits = groupVisits(_points, homeCountry: _home, includeHome: _includeHome);
+    // 사진을 직접 골랐으면 국내 사진이라도 정리한다(고른 뜻이 있으니까).
+    _visits = groupVisits(_points, homeCountry: _home, includeHome: _includeHome || _pickedPhotos != null);
     final loose = [
       for (final s in _items.where((s) => s.place == null))
         LoosePhoto(id: s.asset.id, takenAt: s.takenAt, nameDate: s.nameDate),
@@ -304,7 +342,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   void _openMap() {
     final photos = [
       for (final s in _items)
-        if (s.lat != null && s.place != null) MapPhoto(s.lat!, s.lon!, s.place!.countryCode, s.place!.countryName, city: s.place!.cityName),
+        if (s.lat != null && s.place != null)
+          MapPhoto(s.lat!, s.lon!, s.place!.countryCode, s.place!.countryName,
+              city: s.place!.cityName, id: s.asset.id, takenAt: s.takenAt),
     ];
     Navigator.push(context, MaterialPageRoute(builder: (_) => WorldMapPage(photos: photos)));
   }
@@ -333,7 +373,39 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final db = await CityDb.open();
     final lang = _folderLang;
     _addLog('city db open ${sw.elapsedMilliseconds}ms');
-    final period = ScanPeriod.resolve(_preset, now: DateTime.now(), customStart: _customStart, customEnd: _customEnd);
+    final picked = _pickedPhotos;
+    // 사진을 직접 골랐으면 기간과 앨범은 보지 않는다.
+    final period = picked != null
+        ? ScanPeriod.resolve(PeriodPreset.all, now: DateTime.now())
+        : ScanPeriod.resolve(_preset, now: DateTime.now(), customStart: _customStart, customEnd: _customEnd);
+    Future<void> add(AssetEntity a) async {
+      final title = await a.titleAsync;
+      final nameDate = dateFromFileName(title);
+      if (!period.contains(a.createDateTime, nameDate: nameDate)) return;
+      final ll = await a.latlngAsync();
+      final lat = ll?.latitude ?? 0;
+      final lon = ll?.longitude ?? 0;
+      Place? place;
+      if (lat != 0 || lon != 0) {
+        place = await db.nearest(lat, lon, lang: lang);
+      }
+      _items.add(Scanned(a, a.createDateTime, place, place == null ? nameDate : null,
+          lat: place == null ? null : lat, lon: place == null ? null : lon));
+    }
+
+    if (picked != null) {
+      _total = picked.length;
+      var n = 0;
+      for (final id in picked) {
+        final a = await AssetEntity.fromId(id);
+        if (a != null) await add(a);
+        if (++n % 20 == 0) setState(() => _done = n);
+      }
+      setState(() => _done = n);
+      _addLog('picked photos ${picked.length}');
+      await _finishScan(sw, all: false);
+      return;
+    }
     _addLog('period ${_preset.name} ${period.from ?? '-'} ~ ${period.to ?? '-'}');
     // 기기 목록에서는 넓게 거르고(빠름), 정확한 판정은 사진마다 한다(파일 이름 날짜까지 반영).
     FilterOptionGroup? filter;
@@ -375,27 +447,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       for (final a in batch) {
         checked++;
         if (!seen.add(a.id)) continue;
-        final title = await a.titleAsync;
-        final nameDate = dateFromFileName(title);
-        if (!period.contains(a.createDateTime, nameDate: nameDate)) continue;
-        final ll = await a.latlngAsync();
-        final lat = ll?.latitude ?? 0;
-        final lon = ll?.longitude ?? 0;
-        Place? place;
-        if (lat != 0 || lon != 0) {
-          place = await db.nearest(lat, lon, lang: lang);
-        }
-        _items.add(Scanned(a, a.createDateTime, place, place == null ? nameDate : null,
-            lat: place == null ? null : lat, lon: place == null ? null : lon));
+        await add(a);
       }
       setState(() => _done = checked);
       }
     }
+    await _finishScan(sw, all: period.isAll);
+  }
+
+  Future<void> _finishScan(Stopwatch sw, {required bool all}) async {
     _points = _buildPoints();
     // "집" 나라: 전체 스캔이면 사진이 가장 많은 나라로 정해 저장하고,
     // 기간을 좁힌 스캔이면(여행 중 7일만 고르면 여행지가 1등이 되므로) 저장된 값이나 폰 지역 설정을 쓴다.
     String? home;
-    if (period.isAll) {
+    if (all) {
       home = mostFrequentCountry(_points);
       if (home != null) await _store?.setSetting('home_country', home);
     } else {
@@ -447,7 +512,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       await _store?.setSetting('period_start', r.start.toIso8601String());
       await _store?.setSetting('period_end', r.end.toIso8601String());
     }
-    setState(() => _preset = p);
+    setState(() {
+      _preset = p;
+      _pickedPhotos = null;
+    });
     await _store?.setSetting('period', p.name);
     await _scan();
   }
@@ -471,7 +539,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   List<String> _segments(Visit v, String city) {
     final all = _summaries();
-    return segmentsFor(_style, all[_visits.indexOf(v)], city, all);
+    return segmentsFor(_pattern, all[_visits.indexOf(v)], city, all);
   }
 
   /// 정리 전 검토 화면에 넘길 폴더 목록. 같은 폴더로 가는 도시는 한 줄로 합친다.
@@ -485,7 +553,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         byCity.putIfAbsent(p.city ?? '', () => []).add(p.id);
       }
       byCity.forEach((city, ids) {
-        final seg = segmentsFor(_style, all[i], city, all);
+        final seg = segmentsFor(_pattern, all[i], city, all);
         final key = seg.join('/');
         (map[key] ??= PlanItem(key: key, defaultSegments: seg, start: v.start)).assetIds.addAll(ids);
       });
@@ -513,55 +581,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     }
   }
 
-  String _styleLabel(FolderStyle f, AppLocalizations l) => switch (f) {
-        FolderStyle.countryThenDate => l.styleCountryThenDate,
-        FolderStyle.dateCountry => l.styleDateCountry,
-        FolderStyle.dateFlagCountry => l.styleDateFlagCountry,
-        FolderStyle.dateCountryCity => l.styleDateCountryCity,
-        FolderStyle.countryThenDateCity => l.styleCountryThenDateCity,
-        FolderStyle.countryCity => l.styleCountryCity,
-      };
-
   /// 폴더 모양 미리보기에 쓸 여행: 불러온 사진이 있으면 내 여행, 없으면 예시 여행.
   List<VisitSummary> _mockVisits() => _visits.isEmpty ? exampleVisits(lang: _folderLang) : _summaries();
-
-  /// 폴더 이름 고르기: 형식마다 갤러리에서 보일 모습을 그림으로 보여 주고, 누르면 바로 정해진다.
-  Future<void> _pickStyle(AppLocalizations l) async {
-    final visits = _mockVisits();
-    final picked = await showModalBottomSheet<FolderStyle>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (c) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.85,
-        maxChildSize: 0.95,
-        builder: (c, scroll) => ListView(
-          controller: scroll,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          children: [
-            Text(l.styleSheetTitle, style: Theme.of(c).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 4),
-            Text(_visits.isEmpty ? l.previewExample : l.styleSheetHint,
-                style: TextStyle(color: Theme.of(c).colorScheme.onSurfaceVariant)),
-            const SizedBox(height: 12),
-            for (final f in FolderStyle.values)
-              _StyleOption(
-                label: _styleLabel(f, l),
-                selected: f == _style,
-                onTap: () => Navigator.pop(c, f),
-                child: FolderMockup(
-                  entries: planFolders(f, visits),
-                  countLabel: l.previewCount,
-                  max: 3,
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (picked != null) await _setStyle(picked);
-  }
 
   /// 설정: 자주 안 바꾸는 것들과 개발자 메뉴는 여기로 모은다.
   Future<void> _openSettings(AppLocalizations l) async {
@@ -833,12 +854,25 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             trailing: const Icon(Icons.chevron_right),
             onTap: _busy ? null : _pickAlbums,
           ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: CircleAvatar(
+              backgroundColor: scheme.secondaryContainer,
+              child: Icon(Icons.touch_app_outlined, color: scheme.onSecondaryContainer),
+            ),
+            title: Text(l.photosTitle),
+            subtitle: Text(_pickedPhotos == null ? l.photosHint : l.photosPicked(_pickedPhotos!.length)),
+            trailing: _pickedPhotos == null
+                ? const Icon(Icons.chevron_right)
+                : IconButton(tooltip: l.photosClear, icon: const Icon(Icons.close), onPressed: _busy ? null : _clearPickedPhotos),
+            onTap: _busy ? null : _pickPhotos,
+          ),
           Wrap(spacing: 8, runSpacing: 4, children: [
             for (final p in const [PeriodPreset.last7Days, PeriodPreset.lastMonth, PeriodPreset.custom, PeriodPreset.all])
               ChoiceChip(
                 avatar: p == PeriodPreset.custom ? const Icon(Icons.calendar_month, size: 18) : null,
                 label: Text(_periodLabel(p, l)),
-                selected: _preset == p,
+                selected: _pickedPhotos == null && _preset == p,
                 onSelected: _busy ? null : (_) => _pickPeriod(p),
               ),
           ]),
@@ -930,34 +964,61 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     );
   }
 
-  /// 폴더 이름: 지금 고른 형식이 갤러리에서 어떻게 보일지 그림으로. 누르면 다른 형식을 고른다.
+  String _partLabel(FolderPart p, AppLocalizations l) => switch (p) {
+        FolderPart.date => l.partDate,
+        FolderPart.flag => l.partFlag,
+        FolderPart.country => l.partCountry,
+        FolderPart.city => l.partCity,
+      };
+
+  /// 폴더 이름: 날짜·국기·나라·도시를 누른 순서대로 이어 붙이고, 갤러리에서 보일 모습을 바로 보여 준다.
   Widget _styleCard(AppLocalizations l) {
     final scheme = Theme.of(context).colorScheme;
+    final parts = _pattern.parts;
     return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _pickStyle(l),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(l.styleTitle, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                  Text(_styleLabel(_style, l), style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w600)),
-                ]),
-              ),
-              TextButton(onPressed: () => _pickStyle(l), child: Text(l.styleChange)),
-            ]),
-            const SizedBox(height: 8),
-            FolderMockup(
-              entries: planFolders(_style, _mockVisits()),
-              countLabel: l.previewCount,
-              max: 3,
-              title: _visits.isEmpty ? l.styleExampleCaption : l.galleryLooks,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(
+              child: Text(l.styleTitle,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
             ),
+            if (_pattern != FolderPattern.standard)
+              TextButton(onPressed: () => _setPattern(FolderPattern.standard), child: Text(l.styleReset)),
           ]),
-        ),
+          Text(l.styleBuildHint, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final p in FolderPart.values)
+              FilterChip(
+                showCheckmark: false,
+                avatar: parts.contains(p)
+                    ? CircleAvatar(
+                        backgroundColor: scheme.primary,
+                        child: Text('${parts.indexOf(p) + 1}',
+                            style: TextStyle(fontSize: 12, color: scheme.onPrimary, fontWeight: FontWeight.w700)),
+                      )
+                    : null,
+                label: Text(_partLabel(p, l)),
+                selected: parts.contains(p),
+                onSelected: (_) => _togglePart(p),
+              ),
+          ]),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: Text(l.styleCountryParent),
+            value: _pattern.countryParent,
+            onChanged: (v) => _setPattern(_pattern.copyWith(countryParent: v)),
+          ),
+          FolderMockup(
+            entries: planFolders(_pattern, _mockVisits()),
+            countLabel: l.previewCount,
+            max: 3,
+            title: _visits.isEmpty ? l.styleExampleCaption : l.galleryLooks,
+          ),
+        ]),
       ),
     );
   }
@@ -1108,46 +1169,6 @@ class _Thumb extends StatelessWidget {
         child: s.data == null
             ? ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHighest)
             : Image.memory(s.data!, fit: BoxFit.cover),
-      ),
-    );
-  }
-}
-
-/// 폴더 이름 형식 하나: 이름과 갤러리 미리보기. 고른 것은 테두리로 표시.
-class _StyleOption extends StatelessWidget {
-  const _StyleOption({required this.label, required this.selected, required this.onTap, required this.child});
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Material(
-        color: Theme.of(context).cardTheme.color,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: BorderSide(color: selected ? scheme.primary : scheme.outlineVariant, width: selected ? 2 : 1),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
-                Icon(selected ? Icons.check_circle : Icons.radio_button_unchecked,
-                    color: selected ? scheme.primary : scheme.outline),
-              ]),
-              const SizedBox(height: 10),
-              child,
-            ]),
-          ),
-        ),
       ),
     );
   }
