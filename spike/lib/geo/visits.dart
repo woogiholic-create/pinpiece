@@ -82,7 +82,7 @@ List<Visit> groupVisits(
     final joins = current != null && (gap! <= maxGap || (!atHome && !homeBetween && gap <= tripGap));
     if (atHome) lastHome = p.takenAt;
     if (joins) {
-      current!.add(p);
+      current.add(p);
     } else {
       final v = Visit(p.countryCode!, p);
       visits.add(v);

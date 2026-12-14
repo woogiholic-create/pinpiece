@@ -1,5 +1,7 @@
 <!-- android/app/src/main/AndroidManifest.xml 의 <manifest> 바로 아래에 넣는다. -->
-<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+<!-- 지도 조각(OpenFreeMap)만 받는다. 사진과 위치는 보내지 않는다. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
 <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />

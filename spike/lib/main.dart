@@ -12,7 +12,6 @@ import 'clues/filename_date.dart';
 import 'clues/suggest.dart';
 import 'geo/city_db.dart';
 import 'geo/visits.dart';
-import 'map/world_map_page.dart';
 import 'plan/folder_plan.dart';
 import 'plan/plan_page.dart';
 import 'l10n/gen/app_localizations.dart';
@@ -20,7 +19,6 @@ import 'scan/album_picker_page.dart';
 import 'scan/photo_picker_page.dart';
 import 'scan/scan_range.dart';
 import 'store/app_store.dart';
-import 'store/sidecar.dart';
 import 'storage/folder_preview.dart';
 import 'storage/folder_rules.dart';
 import 'storage/organizer.dart';
@@ -29,6 +27,7 @@ import 'trip/trip_mode.dart';
 import 'trip/trip_page.dart';
 import 'ui/folder_mockup.dart';
 import 'ui/palette.dart';
+import 'view/view_mode.dart';
 
 void main() => runApp(const SpikeApp());
 
@@ -55,14 +54,18 @@ class SpikeApp extends StatelessWidget {
 }
 
 class Scanned {
-  Scanned(this.asset, this.takenAt, this.place, this.nameDate, {this.lat, this.lon});
+  Scanned(this.asset, this.takenAt, this.place, this.nameDate, {this.lat, this.lon, this.name = ''});
   final AssetEntity asset;
+  final String name; // 파일 이름
   final DateTime takenAt;
   Place? place; // 폴더 이름 언어를 바꾸면 다시 찾는다
   final DateTime? nameDate;
   final double? lat;
   final double? lon;
 }
+
+/// 화면 위 오른쪽 아이콘 3개로 바꾸는 모드. 마지막 모드를 기억한다.
+enum UiMode { view, organize, trip }
 
 class ScanPage extends StatefulWidget {
   const ScanPage({super.key});
@@ -82,9 +85,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   int _total = 0;
   bool _busy = false;
   String _folderLangSetting = 'auto'; // 'auto' = 앱 언어 따라가기
-  FolderPattern _pattern = FolderPattern.standard;
+  static final _defaultPattern = FolderPattern.standard.copyWith(countryParent: false);
+  FolderPattern _pattern = _defaultPattern;
+  UiMode _mode = UiMode.view;
+  bool _citySub = false; // 설정 > 분류 깊이: 나라 > 도시
+  bool _showRoute = false; // 설정 > 지도에 이동 경로(기본 끔)
+  List<ViewTrip>? _viewCache;
   List<String>? _pickedPhotos; // '사진 고르기'로 고른 사진만 정리할 때
-  bool _devMode = false; // 설정 > 개발자 메뉴: 도시별 직접 정리 버튼
   bool _manageMedia = false;
   // 전체 스캔 대신 기본은 지난 1달. 앨범과 기간을 골라 필요한 사진만 불러온다.
   PeriodPreset _preset = PeriodPreset.lastMonth;
@@ -133,7 +140,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final style = await s.setting('folder_style');
     final rule = await s.setting('folder_rule');
     final depth = await s.setting('folder_depth');
-    final dev = await s.setting('dev_mode') == '1';
+    final mode = await s.setting('ui_mode');
+    final citySub = await s.setting('city_subfolder') == '1';
+    final route = await s.setting('show_route') == '1';
     final lang = await s.setting('folder_lang');
     final albums = await s.setting('scan_albums');
     final period = await s.setting('period');
@@ -146,9 +155,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       // 예전 버전의 '규칙 + 깊이' 설정은 같은 모양의 새 형식으로 옮겨 준다.
-      _pattern = FolderPattern.decode(pattern) ??
-          FolderStyle.values.firstWhere((f) => f.name == style, orElse: () => legacyStyle(rule, depth)).pattern;
-      _devMode = dev;
+      // '나라 폴더 안에 넣기'는 없앴다. 도시 폴더는 설정의 분류 깊이로 정한다.
+      _pattern = (FolderPattern.decode(pattern) ??
+              FolderStyle.values.firstWhere((f) => f.name == style, orElse: () => legacyStyle(rule, depth)).pattern)
+          .copyWith(countryParent: false);
+      _mode = UiMode.values.firstWhere((m) => m.name == mode, orElse: () => UiMode.view);
+      _citySub = citySub;
+      _showRoute = route;
       _folderLangSetting = lang ?? 'auto';
       _organizer.appFolder = rootFolderName(_folderLang);
       if (albums != null && albums.isNotEmpty) {
@@ -166,6 +179,78 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final picked = _pickedSaved == null ? 'none' : (kept ? 'kept' : 'lost');
     _addLog('picked folder: $picked, manage media: $manage');
     await _collectTrip();
+    // 사진 권한이 이미 있으면 묻지 않고 기억해 둔 앨범·기간으로 바로 불러온다(뷰모드에 보여 주려고).
+    const option = PermissionRequestOption(
+      androidPermission: AndroidPermission(type: RequestType.image, mediaLocation: true),
+    );
+    final ps = await PhotoManager.getPermissionState(requestOption: option);
+    if (ps.hasAccess && mounted) await _scan();
+  }
+
+  Future<void> _setMode(UiMode m) async {
+    setState(() => _mode = m);
+    await _store?.setSetting('ui_mode', m.name);
+  }
+
+  Future<void> _setCitySub(bool v) async {
+    setState(() {
+      _citySub = v;
+      _viewCache = null;
+    });
+    await _store?.setSetting('city_subfolder', v ? '1' : '0');
+  }
+
+  Future<void> _setShowRoute(bool v) async {
+    setState(() => _showRoute = v);
+    await _store?.setSetting('show_route', v ? '1' : '0');
+  }
+
+  /// 뷰모드에 넘길 여행들. 방문·표지·폴더 규칙이 바뀔 때만 새로 만든다.
+  List<ViewTrip> get _viewTrips {
+    final cached = _viewCache;
+    if (cached != null) return cached;
+    final all = _summaries();
+    final out = <ViewTrip>[];
+    for (var i = 0; i < _visits.length; i++) {
+      final v = _visits[i];
+      final photos = <ViewPhoto>[];
+      for (final p in v.photos) {
+        final sc = _byId(p.id);
+        final pl = sc.place;
+        if (pl == null || sc.lat == null || sc.lon == null) continue;
+        photos.add(ViewPhoto(
+          asset: sc.asset,
+          takenAt: sc.takenAt,
+          name: sc.name,
+          lat: sc.lat!,
+          lon: sc.lon!,
+          cc: pl.countryCode,
+          country: pl.countryName,
+          city: pl.cityName,
+        ));
+      }
+      if (photos.isEmpty) continue;
+      photos.sort((a, b) => a.takenAt.compareTo(b.takenAt));
+      out.add(ViewTrip(
+        visit: v,
+        country: photos.first.country,
+        photos: photos,
+        folders: [
+          for (final e in all[i].cityCounts.entries)
+            FolderEntry(segmentsFor(_pattern, all[i], e.key, all, citySub: _citySub), e.value,
+                countryCode: v.countryCode),
+        ],
+      ));
+    }
+    return _viewCache = out;
+  }
+
+  Future<void> _setCover(ViewTrip t, String id) async {
+    setState(() {
+      t.visit.coverId = id;
+      _viewCache = null;
+    });
+    await _store?.setCover(Scope.visit, ScopeKey.visit(t.visit), id);
   }
 
   /// 여행 모드: 앱을 열거나 앱으로 돌아올 때 여행 기간에 찍은 새 사진을 모은다.
@@ -268,7 +353,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
   Future<void> _setPattern(FolderPattern f) async {
-    setState(() => _pattern = f);
+    setState(() {
+      _pattern = f;
+      _viewCache = null;
+    });
     await _store?.setSetting('folder_pattern', f.encode());
   }
 
@@ -326,6 +414,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   /// 스캔한 사진으로 방문을 다시 묶는다(국내 포함을 바꿀 때 다시 스캔하지 않도록).
   Future<void> _regroup() async {
+    _index = null;
     // 사진을 직접 골랐으면 국내 사진이라도 정리한다(고른 뜻이 있으니까).
     _visits = groupVisits(_points, homeCountry: _home, includeHome: _includeHome || _pickedPhotos != null);
     final loose = [
@@ -337,17 +426,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     for (final v in _visits) {
       v.coverId = await _store?.cover(Scope.visit, ScopeKey.visit(v));
     }
+    _viewCache = null;
     if (mounted) setState(() {});
-  }
-
-  void _openMap() {
-    final photos = [
-      for (final s in _items)
-        if (s.lat != null && s.place != null)
-          MapPhoto(s.lat!, s.lon!, s.place!.countryCode, s.place!.countryName,
-              city: s.place!.cityName, id: s.asset.id, takenAt: s.takenAt),
-    ];
-    Navigator.push(context, MaterialPageRoute(builder: (_) => WorldMapPage(photos: photos)));
   }
 
   void _addLog(String s) {
@@ -368,6 +448,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     setState(() {
       _busy = true;
       _items.clear();
+      _index = null;
+      _visits = [];
+      _suggestions = {};
+      _viewCache = null;
       _done = 0;
     });
     final sw = Stopwatch()..start();
@@ -391,7 +475,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         place = await db.nearest(lat, lon, lang: lang);
       }
       _items.add(Scanned(a, a.createDateTime, place, place == null ? nameDate : null,
-          lat: place == null ? null : lat, lon: place == null ? null : lon));
+          lat: place == null ? null : lat, lon: place == null ? null : lon, name: title));
     }
 
     if (picked != null) {
@@ -522,7 +606,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
 
-  Scanned _byId(String id) => _items.firstWhere((s) => s.asset.id == id);
+  Map<String, Scanned>? _index;
+  Scanned _byId(String id) => (_index ??= {for (final s in _items) s.asset.id: s})[id]!;
 
   /// 화면의 방문을 폴더 계획용 요약으로. 정리와 "샘플 보기"가 같은 이름 규칙을 쓴다.
   List<VisitSummary> _summaries() => [
@@ -538,11 +623,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           ),
       ];
 
-  List<String> _segments(Visit v, String city) {
-    final all = _summaries();
-    return segmentsFor(_pattern, all[_visits.indexOf(v)], city, all);
-  }
-
   /// 정리 전 검토 화면에 넘길 폴더 목록. 같은 폴더로 가는 도시는 한 줄로 합친다.
   List<PlanItem> _planItems() {
     final all = _summaries();
@@ -554,7 +634,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         byCity.putIfAbsent(p.city ?? '', () => []).add(p.id);
       }
       byCity.forEach((city, ids) {
-        final seg = segmentsFor(_pattern, all[i], city, all);
+        final seg = segmentsFor(_pattern, all[i], city, all, citySub: _citySub);
         final key = seg.join('/');
         (map[key] ??= PlanItem(key: key, defaultSegments: seg, start: v.start)).assetIds.addAll(ids);
       });
@@ -610,6 +690,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 child: Text(l.settingsTitle,
                     style: Theme.of(c).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
               ),
+              _section(c, l.settingsFolders),
               // 폴더 이름 언어는 앱 화면 언어와 따로 고를 수 있다(기본: 앱 언어 따라가기).
               ListTile(
                 leading: const Icon(Icons.translate),
@@ -626,6 +707,26 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                           await _setFolderLang(v ?? 'auto');
                           setSheet(() {});
                         },
+                ),
+              ),
+              // 분류 깊이: 기본은 나라까지만
+              ListTile(
+                leading: const Icon(Icons.account_tree_outlined),
+                title: Text(l.settingsDepth),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(value: false, label: Text(l.depthCountry)),
+                      ButtonSegment(value: true, label: Text(l.depthCity)),
+                    ],
+                    selected: {_citySub},
+                    onSelectionChanged: (v) async {
+                      await _setCitySub(v.first);
+                      setSheet(() {});
+                    },
+                  ),
                 ),
               ),
               SwitchListTile(
@@ -656,6 +757,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   trailing: _manageMedia ? const Icon(Icons.check_circle, color: Colors.green) : const Icon(Icons.chevron_right),
                   onTap: _manageMedia ? null : AndroidStorage.openManageMediaSettings,
                 ),
+              _section(c, l.settingsMap),
+              SwitchListTile(
+                secondary: const Icon(Icons.route_outlined),
+                title: Text(l.settingsRoute),
+                value: _showRoute,
+                onChanged: (v) async {
+                  await _setShowRoute(v);
+                  setSheet(() {});
+                },
+              ),
               const Divider(height: 24),
               ExpansionTile(
                 leading: const Icon(Icons.code),
@@ -663,14 +774,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 subtitle: Text(l.devMenuHint),
                 shape: const Border(),
                 children: [
-                  SwitchListTile(
-                    title: Text(l.devCityActions),
-                    value: _devMode,
-                    onChanged: (v) {
-                      both(() => _devMode = v);
-                      _store?.setSetting('dev_mode', v ? '1' : '0');
-                    },
-                  ),
                   ListTile(
                     leading: const Icon(Icons.copy_all),
                     title: Text(l.copyLog),
@@ -692,6 +795,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _section(BuildContext c, String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+        child: Text(text, style: const TextStyle(color: Pin.skyText, fontWeight: FontWeight.w800, fontSize: 13)),
+      );
+
   String _suggestionText(Scanned s, AppLocalizations l) {
     final g = _suggestions[s.asset.id];
     final parts = <String>[
@@ -705,134 +813,201 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     return parts.join(' · ');
   }
 
-  Future<void> _editNote(Visit v, AppLocalizations l) async {
-    final store = _store;
-    if (store == null) return;
-    final key = ScopeKey.visit(v);
-    final old = await store.note(Scope.visit, key);
-    if (!mounted) return;
-    final ctrl = TextEditingController(text: old?.text ?? '');
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(l.tripNote),
-        content: TextField(controller: ctrl, maxLines: 4, decoration: InputDecoration(hintText: l.noteHint)),
-        actions: [TextButton(onPressed: () => Navigator.pop(c, true), child: Text(l.save))],
-      ),
-    );
-    if (saved == true) {
-      await store.setNote(Scope.visit, key, ctrl.text);
-      _addLog('note saved $key');
-    }
-  }
-
-  Future<void> _run(String label, Future<String> Function() job) async {
-    final sw = Stopwatch()..start();
-    try {
-      final r = await job();
-      _addLog('$label → $r (${sw.elapsedMilliseconds}ms)');
-    } catch (e) {
-      _addLog('$label ERROR $e');
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: 4,
+        leading: IconButton(
+          tooltip: l.settingsTitle,
+          icon: const Icon(Icons.settings_outlined),
+          onPressed: () => _openSettings(l),
+        ),
+        title: Row(children: [
+          const Icon(Icons.location_on_rounded, color: Pin.sky, size: 22),
+          const SizedBox(width: 2),
+          Text(l.appTitle, style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: -0.4)),
+        ]),
+        actions: [
+          _ModeSwitch(
+            mode: _mode,
+            labels: {UiMode.view: l.modeView, UiMode.organize: l.modeOrganize, UiMode.trip: l.modeTrip},
+            onChanged: _setMode,
+          ),
+          const SizedBox(width: 10),
+        ],
+      ),
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        child: KeyedSubtree(
+          key: ValueKey(_mode),
+          child: switch (_mode) {
+            UiMode.view => ViewMode(
+                trips: _viewTrips,
+                store: _store,
+                showRoute: _showRoute,
+                busy: _busy,
+                onOrganize: () => _setMode(UiMode.organize),
+                onCoverChanged: _setCover,
+              ),
+            UiMode.organize => _organizeBody(l),
+            UiMode.trip => _tripBody(l),
+          },
+        ),
+      ),
+      // 정리 실행은 정리 모드 화면 아래에 늘 있다: 정리하기 → 검토 화면 → 이대로 정리
+      bottomNavigationBar: _mode != UiMode.organize
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
+                  icon: const Icon(Icons.auto_awesome_mosaic),
+                  label: Text(!_scanned
+                      ? l.organizeNeedScan
+                      : _visits.isEmpty
+                          ? l.organizeNothing
+                          : l.organizeButton(_planItems().length)),
+                  onPressed: _busy || _visits.isEmpty ? null : _openPlan,
+                ),
+              ),
+            ),
+    );
+  }
+
+  /// 정리 모드: 사진 고르기와 폴더 이름만. 지도는 없다.
+  Widget _organizeBody(AppLocalizations l) {
     final withGps = _items.where((s) => s.place != null).length;
     final countries = _items.map((s) => s.place?.countryCode).whereType<String>().toSet();
     final cities = _items.map((s) => s.place?.cityName).whereType<String>().toSet();
     final noGps = _items.where((s) => s.place == null).toList();
-    final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(
-        title: Row(children: [
-          Icon(Icons.location_on, color: scheme.primary),
-          const SizedBox(width: 4),
-          Text(l.appTitle),
-        ]),
-        actions: [
-          IconButton(
-            tooltip: l.tripTitle,
-            icon: Icon(_trip == null ? Icons.luggage_outlined : Icons.luggage),
-            onPressed: _openTrip,
-          ),
-          IconButton(
-            tooltip: l.mapTitle,
-            icon: const Icon(Icons.public),
-            onPressed: _items.isEmpty ? null : _openMap,
-          ),
-          IconButton(
-            tooltip: l.settingsTitle,
-            icon: const Icon(Icons.tune),
-            onPressed: () => _openSettings(l),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-        children: [
-          if (!_scanned && !_busy) _hero(l),
-          _sourceCard(l),
-          if (_trip != null) _tripCard(l),
-          _styleCard(l),
-          if (_busy) _progress(l),
-          if (_limited) _notice(l.limitedNotice(_items.length), l.allowAll, _allowAllPhotos),
-          if (_scanned && !_busy && _visits.isEmpty) _emptyReason(l, withGps),
-          if (_visits.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Padding(
-              padding: const EdgeInsets.only(left: 4),
-              child: Text(l.tripsFound(_visits.length),
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: [
+        if (!_scanned && !_busy) _hero(l),
+        _sourceCard(l),
+        const SizedBox(height: 4),
+        _styleCard(l),
+        if (_busy) _progress(l),
+        if (_limited) _notice(l.limitedNotice(_items.length), l.allowAll, _allowAllPhotos),
+        if (_scanned && !_busy && _visits.isEmpty) _emptyReason(l, withGps),
+        if (_visits.isNotEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 10, 14),
+              child: Row(children: [
+                const Text('🧳', style: TextStyle(fontSize: 30)),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(l.tripsFound(_visits.length), style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(height: 2),
+                    Text(l.tripsFoundSub(countries.length, cities.length, withGps),
+                        style: const TextStyle(color: Pin.sub, fontSize: 13)),
+                  ]),
+                ),
+                TextButton(onPressed: () => _setMode(UiMode.view), child: Text(l.seeInView)),
+              ]),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
-              child: Text(l.tripsFoundSub(countries.length, cities.length, withGps),
-                  style: TextStyle(color: scheme.onSurfaceVariant)),
-            ),
-            for (final v in _visits) _visitTile(v, l),
-          ],
-          if (noGps.isNotEmpty)
-            Card(
-              clipBehavior: Clip.antiAlias,
-              child: ExpansionTile(
-                shape: const Border(),
-                leading: const Text('🧭', style: TextStyle(fontSize: 22)),
-                title: Text(l.noLocationTitle(noGps.length)),
-                subtitle: Text(l.noLocationHint),
-                children: [
-                  for (final s in noGps.take(50))
-                    ListTile(
-                      dense: true,
-                      leading: _Thumb(s.asset, size: 40),
-                      title: Text(s.takenAt.toIso8601String().substring(0, 16).replaceFirst('T', ' ')),
-                      subtitle: Text(_suggestionText(s, l)),
-                    ),
-                ],
-              ),
-            ),
-        ],
-      ),
-      // 정리 실행은 언제나 화면 아래에 있다: 정리하기 → 검토 화면 → 이대로 정리
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-          child: FilledButton.icon(
-            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-            icon: const Icon(Icons.auto_awesome_mosaic),
-            label: Text(!_scanned
-                ? l.organizeNeedScan
-                : _visits.isEmpty
-                    ? l.organizeNothing
-                    : l.organizeButton(_planItems().length)),
-            onPressed: _busy || _visits.isEmpty ? null : _openPlan,
           ),
-        ),
-      ),
+        if (noGps.isNotEmpty)
+          Card(
+            clipBehavior: Clip.antiAlias,
+            child: ExpansionTile(
+              shape: const Border(),
+              leading: const Text('🧭', style: TextStyle(fontSize: 22)),
+              title: Text(l.noLocationTitle(noGps.length)),
+              subtitle: Text(l.noLocationHint),
+              children: [
+                for (final s in noGps.take(50))
+                  ListTile(
+                    dense: true,
+                    leading: _Thumb(s.asset, size: 44),
+                    title: Text(s.takenAt.toIso8601String().substring(0, 16).replaceFirst('T', ' ')),
+                    subtitle: Text(_suggestionText(s, l)),
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
+
+  /// 여행 모드: 다가오는 여행 기간과 모을 폴더.
+  Widget _tripBody(AppLocalizations l) {
+    final t = _trip;
+    String ymd(DateTime d) => '${d.year}.${d.month}.${d.day}';
+    final where = t == null
+        ? ''
+        : t.action == PlanAction.copyToPicked
+            ? l.tripWherePicked(t.folder)
+            : '${_organizer.appFolder}/${t.folder}';
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+          child: Text(l.tripHeadline, style: Theme.of(context).textTheme.headlineSmall),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 18),
+          child: Text(l.tripHint, style: const TextStyle(color: Pin.sub, fontSize: 15, height: 1.55)),
+        ),
+        if (t == null)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(22),
+              child: Column(children: [
+                const Text('🧳', style: TextStyle(fontSize: 48)),
+                const SizedBox(height: 10),
+                Text(l.tripEmpty, textAlign: TextAlign.center, style: const TextStyle(color: Pin.sub, height: 1.5)),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(minimumSize: const Size(220, 52)),
+                  icon: const Icon(Icons.date_range),
+                  label: Text(l.tripSetup),
+                  onPressed: _openTrip,
+                ),
+              ]),
+            ),
+          )
+        else ...[
+          _tripCard(l),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _infoRow(Icons.event_outlined, l.tripDates, '${ymd(t.start)} ~ ${ymd(t.end)}'),
+                const SizedBox(height: 12),
+                _infoRow(Icons.folder_outlined, l.tripFolder, where),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+            icon: const Icon(Icons.edit_outlined),
+            label: Text(l.tripEdit),
+            onPressed: _openTrip,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _infoRow(IconData icon, String title, String value) => Row(children: [
+        Icon(icon, color: Pin.skyText, size: 22),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: const TextStyle(color: Pin.sub, fontSize: 12.5)),
+            const SizedBox(height: 2),
+            Text(value, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+          ]),
+        ),
+      ]);
 
   /// 어떤 사진을 정리할지: 앨범(갤러리처럼 골라요)과 기간(빠른 선택 또는 달력).
   Widget _sourceCard(AppLocalizations l) {
@@ -1004,8 +1179,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               child: Text(l.styleTitle,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
             ),
-            if (_pattern != FolderPattern.standard)
-              TextButton(onPressed: () => _setPattern(FolderPattern.standard), child: Text(l.styleReset)),
+            if (_pattern != _defaultPattern)
+              TextButton(onPressed: () => _setPattern(_defaultPattern), child: Text(l.styleReset)),
           ]),
           Text(l.styleBuildHint, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
           const SizedBox(height: 10),
@@ -1025,15 +1200,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 onSelected: (_) => _togglePart(p),
               ),
           ]),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            title: Text(l.styleCountryParent),
-            value: _pattern.countryParent,
-            onChanged: (v) => _setPattern(_pattern.copyWith(countryParent: v)),
-          ),
+          const SizedBox(height: 12),
           FolderMockup(
-            entries: planFolders(_pattern, _mockVisits()),
+            entries: planFolders(_pattern, _mockVisits(), citySub: _citySub),
             countLabel: l.previewCount,
             columns: 4,
             max: 4,
@@ -1073,129 +1242,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     }
     return _soft(l.emptyNoGps, '🧭');
   }
-
-  Widget _visitTile(Visit v, AppLocalizations l) {
-    final cover = _byId(v.effectiveCoverId).asset;
-    final country = _byId(v.photos.first.id).place!.countryName;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      // 큰 표지 사진 위에 나라와 날짜
-      SizedBox(
-        height: 190,
-        child: Stack(fit: StackFit.expand, children: [
-          _Thumb(cover, size: double.infinity, radius: 0, quality: 900),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.transparent, Color(0x99000000)],
-                stops: [0.45, 1],
-              ),
-            ),
-          ),
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 12,
-            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              Text(flagEmoji(v.countryCode), style: const TextStyle(fontSize: 28)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  Text(country,
-                      style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
-                  Text('${v.folderName()} · ${l.previewCount(v.photos.length)}',
-                      style: const TextStyle(color: Colors.white70, fontSize: 13)),
-                ]),
-              ),
-            ]),
-          ),
-        ]),
-      ),
-      ExpansionTile(
-      shape: const Border(),
-      title: Text(v.cities.take(4).join(' · ') + (v.cities.length > 4 ? ' …' : ''),
-          style: const TextStyle(fontWeight: FontWeight.w600)),
-      subtitle: Text(l.coverHint),
-      children: [
-        // 표지 고르기: 사진을 누르면 이 방문의 표지가 된다(앱 안에만 저장).
-        SizedBox(
-          height: 112,
-          child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            scrollDirection: Axis.horizontal,
-            children: [
-              for (final pnt in v.photos.take(30))
-                GestureDetector(
-                  onTap: () {
-                    setState(() => v.coverId = pnt.id);
-                    _store?.setCover(Scope.visit, ScopeKey.visit(v), pnt.id);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(2),
-                    child: _Thumb(_byId(pnt.id).asset, size: 104, radius: 14, selected: pnt.id == v.effectiveCoverId),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        ListTile(
-          leading: const Text('💭', style: TextStyle(fontSize: 20)),
-          title: Text(l.tripNote),
-          subtitle: Text(l.noteHint),
-          onTap: () => _editNote(v, l),
-        ),
-        if (_devMode) for (final city in v.cities) _cityActions(v, city, l),
-      ],
-    ),
-      ]),
-    );
-  }
-
-  Widget _cityActions(Visit v, String city, AppLocalizations l) {
-    final assets = [
-      for (final pnt in v.photos.where((x) => x.city == city)) _byId(pnt.id).asset,
-    ];
-    final seg = _segments(v, city);
-    return ListTile(
-      title: Text('$city · ${assets.length}'),
-      subtitle: Text(seg.join(' / ')),
-      trailing: PopupMenuButton<String>(
-        onSelected: (k) async {
-          switch (k) {
-            case 'copy':
-              await _run('copy app ${seg.join('/')}', () async {
-                var ok = 0;
-                for (final a in assets) {
-                  await _organizer.copyToAppFolder(a, seg);
-                  ok++;
-                }
-                return 'copied $ok';
-              });
-            case 'move':
-              await _run('move app ${seg.join('/')}', () => _organizer.moveToAppFolder(assets, seg));
-            case 'picked':
-              await _run('copy picked ${seg.join('/')}', () => _organizer.copyToPickedFolder(assets, seg));
-            case 'note':
-              await _run('note to folder ${seg.join('/')}', () async {
-                final notes = await _store?.notesForVisit(v) ?? {};
-                final country = _byId(v.photos.first.id).place!.countryName;
-                final text = visitSidecarText(visit: v, countryName: country, notes: notes);
-                return _organizer.writeNoteToPickedFolder(seg, text);
-              });
-          }
-        },
-        itemBuilder: (_) => [
-          PopupMenuItem(value: 'copy', child: Text(l.copyToAppFolder)),
-          PopupMenuItem(value: 'move', child: Text(l.moveToAppFolder)),
-          PopupMenuItem(value: 'picked', child: Text(l.copyToPickedFolder)),
-          PopupMenuItem(value: 'note', child: Text(l.saveNoteToFolder)),
-        ],
-      ),
-    );
-  }
 }
 
 class _Thumb extends StatelessWidget {
@@ -1224,6 +1270,51 @@ class _Thumb extends StatelessWidget {
             ? ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHighest)
             : Image.memory(s.data!, fit: BoxFit.cover),
       ),
+    );
+  }
+}
+
+/// 위 오른쪽 모드 아이콘 3개: 뷰 · 정리 · 여행.
+class _ModeSwitch extends StatelessWidget {
+  const _ModeSwitch({required this.mode, required this.labels, required this.onChanged});
+  final UiMode mode;
+  final Map<UiMode, String> labels;
+  final ValueChanged<UiMode> onChanged;
+
+  static const _icons = {
+    UiMode.view: Icons.map_outlined,
+    UiMode.organize: Icons.folder_copy_outlined,
+    UiMode.trip: Icons.luggage_outlined,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: Pin.card,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Pin.line),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        for (final m in UiMode.values)
+          Tooltip(
+            message: labels[m] ?? '',
+            child: GestureDetector(
+              onTap: () => onChanged(m),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                width: 40,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: m == mode ? Pin.sky : Colors.transparent,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Icon(_icons[m], size: 20, color: m == mode ? Colors.white : Pin.sub),
+              ),
+            ),
+          ),
+      ]),
     );
   }
 }

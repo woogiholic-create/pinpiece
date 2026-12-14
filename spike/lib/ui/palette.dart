@@ -21,6 +21,13 @@ class Pin {
   static const night = navy;
 }
 
+/// 나라 스탬프 카드: 보라 · 민트 · 하늘을 번갈아.
+const stampGradients = [
+  [Color(0xFFB9A7F5), Color(0xFF8E7BEF)],
+  [Color(0xFF8FE3C8), Color(0xFF45C9A4)],
+  [Color(0xFF9FD8F6), Color(0xFF4DAEE6)],
+];
+
 /// 다녀온 나라마다 돌려 쓰는 색. 남색 위에서도 잘 보이게.
 const pastels = [
   Color(0xFF38A8E0), // 하늘
@@ -77,7 +84,28 @@ ThemeData pinTheme([Brightness _ = Brightness.dark]) {
     shadow: Colors.black,
     scrim: Colors.black,
   );
-  final base = ThemeData(colorScheme: scheme, useMaterial3: true, brightness: Brightness.dark);
+  // 글꼴은 Pretendard(빌드할 때 받아 넣는다). 없으면 기본 글꼴로 보인다.
+  const font = 'Pretendard';
+  const textTheme = TextTheme(
+    headlineMedium: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -0.6, height: 1.3),
+    headlineSmall: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, letterSpacing: -0.5, height: 1.3),
+    titleLarge: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.3, height: 1.35),
+    titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -0.2, height: 1.4),
+    titleSmall: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, letterSpacing: -0.1),
+    bodyLarge: TextStyle(fontSize: 16, fontWeight: FontWeight.w400, height: 1.5),
+    bodyMedium: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, height: 1.5),
+    bodySmall: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w400, height: 1.45, color: Pin.sub),
+    labelLarge: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+    labelMedium: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+    labelSmall: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+  );
+  final base = ThemeData(
+    colorScheme: scheme,
+    useMaterial3: true,
+    brightness: Brightness.dark,
+    fontFamily: font,
+    textTheme: textTheme.apply(fontFamily: font, bodyColor: Pin.text, displayColor: Pin.text),
+  );
   final pill = RoundedRectangleBorder(borderRadius: BorderRadius.circular(28));
   return base.copyWith(
     scaffoldBackgroundColor: Pin.navy,

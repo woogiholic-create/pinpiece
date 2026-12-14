@@ -17,6 +17,8 @@ dependencies:
   sqflite: any
   path: any
   file_picker: ^13.6.3
+  # 지도 앨범: OpenFreeMap(무료·API 키 없음) 지도 조각을 그리는 MapLibre
+  maplibre_gl: any
 
 dev_dependencies:
   flutter_test:

@@ -167,7 +167,7 @@
   "folderLang": "Folder names: {name}",
   "folderLangAuto": "Same as app",
   "depthCountry": "Country only",
-  "depthCity": "Cities inside country",
+  "depthCity": "Country > City",
   "@folderLang": {
     "placeholders": {
       "name": {
@@ -313,5 +313,66 @@
   },
   "coverHint": "Tap a photo to make it the cover",
   "mapHelp": "Pinch or use the + / - buttons to zoom, and drag to move. More country and city names appear as you zoom in. Tap a country below to see the photos you took there.",
-  "mapCredit": "Map data: Natural Earth (public domain)"
+  "mapCredit": "Map data: Natural Earth (public domain)",
+  "modeView": "View",
+  "modeOrganize": "Organize",
+  "modeTrip": "Trip",
+  "tabMap": "Map album",
+  "tabFolders": "Folder preview",
+  "tabStamps": "Country stamps",
+  "tabPhotos": "Photos",
+  "filterAll": "All",
+  "sortDate": "Oldest first",
+  "sortRecent": "Newest first",
+  "sortMost": "Most photos",
+  "sortName": "By name",
+  "mapCityHint": "Tap a city or country to fly there",
+  "mapOffline": "The map appears when you're online",
+  "seeAll": "See all {n} photos",
+  "@seeAll": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "nights": "{n} nights",
+  "@nights": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "dayTrip": "Day trip",
+  "memoAdd": "Write a line about this trip",
+  "folderTreeTitle": "{country} trip {year}",
+  "@folderTreeTitle": {
+    "placeholders": {
+      "year": {
+        "type": "String"
+      },
+      "country": {
+        "type": "String"
+      }
+    }
+  },
+  "galleryFolder": "Folders in your gallery",
+  "stampHint": "Tap a card to see the country on the map. Long-press to change its cover.",
+  "coverPick": "Choose a cover photo",
+  "gpsBadge": "GPS",
+  "viewEmptyTitle": "No trips yet",
+  "viewEmptySub": "Pick albums or a period in Organize,\nand the places you visited gather here.",
+  "viewEmptyButton": "Pick photos",
+  "viewLoading": "Gathering your travel photos",
+  "settingsFolders": "Folders",
+  "settingsMap": "Map",
+  "settingsDepth": "Folder depth",
+  "settingsRoute": "Show my route on the map",
+  "seeInView": "See on map",
+  "tripHeadline": "Plan your next trip ahead",
+  "tripEmpty": "Set the dates and a folder name,\nand photos from those days gather in one folder.",
+  "tripSetup": "Set trip dates",
+  "tripFolder": "Folder",
+  "tripEdit": "Edit trip"
 }

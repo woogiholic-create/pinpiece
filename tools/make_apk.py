@@ -32,7 +32,11 @@ def run(cmd, cwd=SPIKE):
 def patch_manifest():
     path = os.path.join(SPIKE, "android", "app", "src", "main", "AndroidManifest.xml")
     s = open(path, encoding="utf-8").read()
+    if "ACCESS_MEDIA_LOCATION" in s and "android.permission.INTERNET" in s:
+        return
     if "ACCESS_MEDIA_LOCATION" in s:
+        s = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1) + '\n    <uses-permission android:name="android.permission.INTERNET" />', s, count=1)
+        open(path, "w", encoding="utf-8").write(s)
         return
     add = open(os.path.join(SPIKE, "native", "android", "AndroidManifest-additions.xml"), encoding="utf-8").read()
     perms = "\n".join("    " + l.strip() for l in add.splitlines() if l.strip().startswith("<uses-permission"))
@@ -72,6 +76,58 @@ def make_places(out):
     rows.sort(key=lambda r: r["z"])
     with open(out, "w", encoding="utf-8") as fp:
         json.dump(rows, fp, ensure_ascii=False, separators=(",", ":"))
+
+
+FONT_WEIGHTS = {"Regular": 400, "SemiBold": 600, "Bold": 700, "ExtraBold": 800}
+FONT_URLS = [
+    "https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/public/static/Pretendard-{w}.otf",
+    "https://unpkg.com/pretendard@1.3.9/dist/public/static/Pretendard-{w}.otf",
+]
+FONT_ZIP = "https://github.com/orioncactus/pretendard/releases/download/v1.3.9/Pretendard-1.3.9.zip"
+
+
+def get_fonts():
+    """Pretendard(SIL OFL 1.1) 를 받아 spike/fonts 에 두고 pubspec 에 등록한다. 못 받으면 기본 글꼴."""
+    d = os.path.join(SPIKE, "fonts")
+    os.makedirs(d, exist_ok=True)
+    ok = []
+    for w in FONT_WEIGHTS:
+        out = os.path.join(d, f"Pretendard-{w}.otf")
+        if os.path.exists(out) and os.path.getsize(out) > 10000:
+            ok.append(w)
+            continue
+        for u in FONT_URLS:
+            try:
+                urllib.request.urlretrieve(u.format(w=w), out)
+                if os.path.getsize(out) > 10000:
+                    ok.append(w)
+                    break
+            except Exception:  # noqa: BLE001
+                pass
+    if len(ok) < len(FONT_WEIGHTS):
+        try:
+            import io
+            import zipfile
+            with urllib.request.urlopen(FONT_ZIP) as r:
+                z = zipfile.ZipFile(io.BytesIO(r.read()))
+            for w in FONT_WEIGHTS:
+                name = next((n for n in z.namelist() if n.endswith(f"public/static/Pretendard-{w}.otf")), None)
+                if name and w not in ok:
+                    open(os.path.join(d, f"Pretendard-{w}.otf"), "wb").write(z.read(name))
+                    ok.append(w)
+        except Exception as e:  # noqa: BLE001
+            print(f"Pretendard 압축을 받지 못했어요({e}).")
+    pub = os.path.join(SPIKE, "pubspec.yaml")
+    s = open(pub, encoding="utf-8").read()
+    if not ok:
+        print("Pretendard 를 받지 못했어요. 기본 글꼴로 만들어요.")
+        return
+    if "family: Pretendard" not in s:
+        block = "  fonts:\n    - family: Pretendard\n      fonts:\n" + "".join(
+            f"        - asset: fonts/Pretendard-{w}.otf\n          weight: {FONT_WEIGHTS[w]}\n" for w in FONT_WEIGHTS if w in ok)
+        s = s.rstrip() + "\n" + block
+        open(pub, "w", encoding="utf-8").write(s)
+    print(f"Pretendard 글꼴: {', '.join(ok)}")
 
 
 def patch_min_sdk():
@@ -134,6 +190,7 @@ def main():
     patch_manifest()
     patch_min_sdk()
 
+    get_fonts()
     run(["flutter", "pub", "get"])
     run(["flutter", "gen-l10n"])
     run(["flutter", "analyze", "--no-fatal-infos", "--no-fatal-warnings"])

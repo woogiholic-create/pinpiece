@@ -575,7 +575,6 @@ class _MapPainter extends CustomPainter {
   final List<MapPhoto> photos;
   final double scale;
 
-  static final _outline = NaturalEarth.outline();
   static const _land = Color(0xFFC6EAAE);
   static const _landVisited = Color(0xFFADE192);
   static const _sand = Color(0xFFF1EDCF);

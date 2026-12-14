@@ -14,3 +14,5 @@ __pycache__/
 .idea/
 .vscode/
 *.iml
+# Pretendard 글꼴은 빌드 때 받는다
+spike/fonts/

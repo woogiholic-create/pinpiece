@@ -140,6 +140,7 @@ List<String> folderSegments({
   required DateTime visitStart,
   DateTime? visitEnd,
   bool needDay = false,
+  bool citySub = false,
 }) {
   final label = visitLabel(visitStart, visitEnd ?? visitStart, needDay: needDay);
   final bits = <String>[
@@ -154,7 +155,10 @@ List<String> folderSegments({
   // 고른 조각이 모두 비면(도시만 골랐는데 도시를 모를 때 등) 나라 이름이라도 쓴다.
   if (bits.isEmpty || (bits.length == 1 && bits.first == flagEmoji(countryCode))) bits.add(country);
   final leaf = sanitize(bits.join('_'));
-  return pattern.countryParent ? [sanitize(country), leaf] : [leaf];
+  final out = pattern.countryParent ? [sanitize(country), leaf] : [leaf];
+  // 설정 > 분류 깊이 '나라 > 도시': 이름에 도시가 없으면 도시 폴더를 하나 더 둔다.
+  if (citySub && city.isNotEmpty && !pattern.parts.contains(FolderPart.city)) out.add(sanitize(city));
+  return out;
 }
 
 /// 안드로이드·윈도우·NAS 에서 문제 되는 글자를 바꾼다.

@@ -107,4 +107,15 @@ void main() {
     expect(FolderPattern.decode(FolderPattern.standard.encode()), FolderPattern.standard);
     expect(FolderPattern.decode('nonsense'), isNull);
   });
+
+  test('분류 깊이 나라 > 도시: 이름에 도시가 없으면 도시 폴더를 하나 더', () {
+    final all = exampleVisits();
+    final flat = FolderStyle.dateCountry.pattern;
+    final deep = planFolders(flat, all, citySub: true).map((e) => e.segments.join('/')).toList();
+    expect(deep, contains('26.01_그리스/산토리니'));
+    expect(deep.every((k) => k.contains('/')), isTrue);
+    // 이름에 이미 도시가 있으면 더 넣지 않는다
+    final withCity = flat.copyWith(parts: [FolderPart.date, FolderPart.country, FolderPart.city]);
+    expect(planFolders(withCity, all, citySub: true).every((e) => e.segments.length == 1), isTrue);
+  });
 }
