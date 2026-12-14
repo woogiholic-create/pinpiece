@@ -1,0 +1,138 @@
+import '../geo/visits.dart';
+import 'suggest.dart';
+
+/// 화면 캡처로 보이는 사진. 날짜가 여행 중이어도 여행 폴더에 넣자고 하지 않는다.
+bool looksScreenshot({String? relativePath, String? title, bool isIos = false, int iosSubtype = 0}) {
+  final name = (title ?? '').toLowerCase();
+  final rel = (relativePath ?? '').toLowerCase();
+  if (isIos && iosSubtype & 4 != 0) return true; // PHAssetMediaSubtype.photoScreenshot
+  return name.contains('screenshot') ||
+      name.contains('스크린샷') ||
+      name.startsWith('screen_') ||
+      name.startsWith('capture') ||
+      rel.contains('screenshot') ||
+      rel.contains('스크린샷');
+}
+
+/// 메신저로 받거나 내려받은 사진으로 보이는가(안드로이드). 이런 사진은 찍은 날이 아니라 받은 날이 붙는다.
+bool looksReceived({String? relativePath, String? title}) {
+  final name = (title ?? '').toLowerCase();
+  final rel = (relativePath ?? '').toLowerCase();
+  if (name.startsWith('kakaotalk_') || rel.contains('kakaotalk')) return true;
+  if (rel.isEmpty) return false; // 아이폰 등 경로를 모르면 판단하지 않는다
+  return !rel.startsWith('dcim/');
+}
+
+/// 받은 사진과 [suggestForLoosePhotos] 에 쓰는 날짜: 파일 이름 날짜가 하루 넘게 다르면 이름 쪽.
+DateTime effectiveTime(LoosePhoto p) =>
+    p.nameDate != null && p.nameDate!.difference(p.takenAt).abs() > const Duration(days: 1)
+        ? p.nameDate!
+        : p.takenAt;
+
+/// 묶음을 어떻게 맞췄는가.
+enum BatchReason {
+  /// 묶음 사진 절반 넘게가 같은 여행·도시로 맞춰졌다.
+  matched,
+
+  /// 여행이 끝난 뒤 며칠 안에 함께 받은 사진(친구가 여행 사진을 보내 준 경우 등). 처음에는 빼 둔다.
+  receivedAfter,
+
+  /// 어느 여행인지 모른다. 지도에서 장소를 골라야 한다.
+  none,
+}
+
+/// 묶음으로 나눌 위치 없는 사진 하나.
+class LooseItem {
+  const LooseItem({required this.id, required this.when, this.received = false, this.suggestion});
+  final String id;
+  final DateTime when;
+  final bool received;
+  final Suggestion? suggestion;
+}
+
+/// 함께 받거나 연달아 찍은 위치 없는 사진 묶음.
+class LooseBatch {
+  LooseBatch(this.items);
+  final List<LooseItem> items;
+  BatchReason reason = BatchReason.none;
+  Visit? visit;
+  String? city;
+
+  /// matched 일 때 가장 확실한 이유.
+  SuggestReason? detail;
+  bool usedName = false;
+
+  DateTime get start => items.first.when;
+  DateTime get end => items.last.when;
+  List<String> get ids => [for (final x in items) x.id];
+  bool get received => items.any((x) => x.received);
+}
+
+/// 위치 없는 사진을 시간 순으로 [gap] 넘게 벌어지는 곳에서 끊어 묶고, 묶음마다 여행을 하나 고른다.
+///
+/// 1. 묶음 사진 절반 넘게가 같은 여행·도시로 맞춰졌으면 그곳(matched).
+/// 2. 아니면, 받은 사진이 든 묶음이 여행이 끝나고 [after] 안이고 그사이 다른 여행이 없으면 그 여행(receivedAfter).
+/// 3. 그래도 없으면 모름(none).
+List<LooseBatch> groupLooseBatches(
+  List<LooseItem> items,
+  List<Visit> visits, {
+  Duration gap = const Duration(minutes: 10),
+  Duration after = const Duration(days: 14),
+}) {
+  final sorted = [...items]..sort((a, b) => a.when.compareTo(b.when));
+  final out = <LooseBatch>[];
+  for (final x in sorted) {
+    if (out.isEmpty || x.when.difference(out.last.end) > gap) {
+      out.add(LooseBatch([x]));
+    } else {
+      out.last.items.add(x);
+    }
+  }
+  for (final b in out) {
+    // 1. 다수결
+    final count = <String, int>{};
+    final best = <String, Suggestion>{};
+    for (final x in b.items) {
+      final s = x.suggestion;
+      if (s == null) continue;
+      final k = '${visits.indexOf(s.visit)}|${s.city ?? ''}';
+      count[k] = (count[k] ?? 0) + 1;
+      final old = best[k];
+      if (old == null || s.reason.index < old.reason.index) best[k] = s;
+    }
+    String? top;
+    for (final k in count.keys) {
+      if (top == null ||
+          count[k]! > count[top]! ||
+          (count[k] == count[top] && best[k]!.reason.index < best[top]!.reason.index)) {
+        top = k;
+      }
+    }
+    if (top != null && count[top]! * 2 > b.items.length) {
+      final s = best[top]!;
+      b
+        ..reason = BatchReason.matched
+        ..visit = s.visit
+        ..city = s.city
+        ..detail = s.reason
+        ..usedName = b.items.any((x) => x.suggestion?.usedFileNameDate ?? false);
+      continue;
+    }
+    // 2. 여행 뒤에 받은 사진
+    if (!b.received) continue;
+    Visit? last;
+    for (final v in visits) {
+      if (v.end.isAfter(b.start)) continue;
+      if (last == null || v.end.isAfter(last.end)) last = v;
+    }
+    if (last == null || b.start.difference(last.end) > after) continue;
+    // 그 여행과 묶음 사이(또는 묶음 동안)에 시작한 다른 여행이 있으면 어느 쪽인지 모른다.
+    final l = last;
+    final between = visits.any((v) => !identical(v, l) && v.start.isAfter(l.end) && !v.start.isAfter(b.end));
+    if (between) continue;
+    b
+      ..reason = BatchReason.receivedAfter
+      ..visit = l;
+  }
+  return out;
+}

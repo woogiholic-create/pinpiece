@@ -484,7 +484,7 @@
   },
   "settingsLoose": "Photos without location",
   "looseModeBatch": "Review all at once",
-  "looseModeEach": "One by one",
+  "looseModeEach": "One group at a time",
   "looseModeHint": "When organizing, we find the trip folder from the date taken. Only photos you confirm are added.",
   "wideAlbums": "Albums on the map",
   "wideNothingPicked": "No photos picked to sort yet.",
@@ -578,5 +578,60 @@
   },
   "renameReading": "Reading folder names",
   "devTrip": "Turn on travel mode (testing)",
-  "devTripHint": "Adds the travel mode button at the top and gathers camera photos from your trip dates when the app opens."
+  "devTripHint": "Adds the travel mode button at the top and gathers camera photos from your trip dates when the app opens.",
+  "looseAfterTrip": "Received after the trip",
+  "looseUnknown": "Trip unknown",
+  "looseReceived": "received",
+  "loosePinned": "Picked on the map",
+  "loosePickOnMap": "Pick on the map",
+  "loosePickOnMapHint": "Tap where these photos were taken",
+  "loosePickPlace": "Choose a place",
+  "loosePhotosN": "{n} photos",
+  "@loosePhotosN": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "looseHeadBatches": "I matched {n} photos without location to your trips, in {b} groups",
+  "@looseHeadBatches": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      },
+      "b": {
+        "type": "int"
+      }
+    }
+  },
+  "looseHintBatches": "Photos received or taken together count as one group. Untick groups that don't fit, or tap the folder to change it or pick the place on the map.",
+  "looseUnknownHead": "Trip unknown: {n} photos in {b} groups",
+  "@looseUnknownHead": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      },
+      "b": {
+        "type": "int"
+      }
+    }
+  },
+  "looseUnknownHint": "Pick a place on the map to add them",
+  "looseAddRestMatched": "Add the rest that matched",
+  "looseAskWhere": "Where were these taken?",
+  "looseAskBatch": "Add these photos here?",
+  "pinTitle": "Pick the place",
+  "pinHint": "Tap the map where the photos were taken.",
+  "pinLooking": "Finding the city…",
+  "pinNoCity": "No town nearby. Tap closer to a town.",
+  "pinUse": "Use this place",
+  "pinFor": "Place for {n} photos",
+  "@pinFor": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  }
 }

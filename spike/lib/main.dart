@@ -4,15 +4,18 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:maplibre_gl/maplibre_gl.dart' show LatLng;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import 'clues/batches.dart';
 import 'clues/filename_date.dart';
 import 'clues/suggest.dart';
 import 'geo/city_db.dart';
 import 'geo/visits.dart';
 import 'plan/folder_plan.dart';
 import 'plan/loose_review_page.dart';
+import 'plan/pin_place_page.dart';
 import 'storage/rename_page.dart';
 import 'plan/plan_page.dart';
 import 'l10n/gen/app_localizations.dart';
@@ -59,7 +62,8 @@ class SpikeApp extends StatelessWidget {
 }
 
 class Scanned {
-  Scanned(this.asset, this.takenAt, this.place, this.nameDate, {this.lat, this.lon, this.name = ''});
+  Scanned(this.asset, this.takenAt, this.place, this.nameDate,
+      {this.lat, this.lon, this.name = '', this.received = false, this.screenshot = false});
   final AssetEntity asset;
   final String name; // 파일 이름
   final DateTime takenAt;
@@ -67,6 +71,12 @@ class Scanned {
   final DateTime? nameDate;
   final double? lat;
   final double? lon;
+
+  /// 메신저로 받거나 내려받은 사진으로 보이는가(찍은 날 대신 받은 날이 붙는다).
+  final bool received;
+
+  /// 화면 캡처. 위치 없는 사진을 여행에 맞출 때 뺀다.
+  final bool screenshot;
 }
 
 /// 화면 위 오른쪽 아이콘 3개로 바꾸는 모드. 마지막 모드를 기억한다.
@@ -85,6 +95,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   final _items = <Scanned>[];
   List<Visit> _visits = [];
   Map<String, Suggestion> _suggestions = {};
+  List<LooseBatch> _batches = []; // 위치 없는 사진 묶음(함께 받거나 연달아 찍은 것)
   AppStore? _store;
   int _done = 0;
   int _total = 0;
@@ -432,11 +443,21 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _index = null;
     // 사진을 직접 골랐으면 국내 사진이라도 정리한다(고른 뜻이 있으니까).
     _visits = groupVisits(_points, homeCountry: _home, includeHome: _includeHome || _pickedPhotos != null);
+    // 화면 캡처는 날짜가 여행 중이어도 여행 폴더에 넣자고 하지 않는다.
+    final looseScans = _items.where((s) => s.place == null && !s.screenshot).toList();
     final loose = [
-      for (final s in _items.where((s) => s.place == null))
-        LoosePhoto(id: s.asset.id, takenAt: s.takenAt, nameDate: s.nameDate),
+      for (final s in looseScans) LoosePhoto(id: s.asset.id, takenAt: s.takenAt, nameDate: s.nameDate),
     ];
     _suggestions = {for (final g in suggestForLoosePhotos(loose, _visits)) g.photoId: g};
+    _batches = groupLooseBatches([
+      for (var k = 0; k < loose.length; k++)
+        LooseItem(
+          id: loose[k].id,
+          when: effectiveTime(loose[k]),
+          received: looseScans[k].received,
+          suggestion: _suggestions[loose[k].id],
+        ),
+    ], _visits);
     // 앱 안에 저장해 둔 표지를 다시 불러온다.
     for (final v in _visits) {
       v.coverId = await _store?.cover(Scope.visit, ScopeKey.visit(v));
@@ -466,6 +487,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _index = null;
       _visits = [];
       _suggestions = {};
+      _batches = [];
       _viewCache = null;
       _done = 0;
     });
@@ -489,8 +511,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       if (lat != 0 || lon != 0) {
         place = await db.nearest(lat, lon, lang: lang);
       }
+      final rel = Platform.isAndroid ? a.relativePath : null;
       _items.add(Scanned(a, a.createDateTime, place, place == null ? nameDate : null,
-          lat: place == null ? null : lat, lon: place == null ? null : lon, name: title));
+          lat: place == null ? null : lat,
+          lon: place == null ? null : lon,
+          name: title,
+          received: place == null && looksReceived(relativePath: rel, title: title),
+          screenshot: place == null &&
+              looksScreenshot(relativePath: rel, title: title, isIos: Platform.isIOS, iosSubtype: a.subtype)));
     }
 
     if (picked != null) {
@@ -656,42 +684,125 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     }
     // 위치 없는 사진 중 확인한 것: 고른 여행·도시 폴더로.
     for (final x in loose) {
-      final g = x.picked.guess;
-      if (g.visit >= _visits.length) continue;
-      final seg = segmentsFor(_pattern, all[g.visit], g.city, all, citySub: _citySub);
-      final key = seg.join('/');
-      (map[key] ??= PlanItem(key: key, defaultSegments: seg, start: _visits[g.visit].start)).assetIds.add(x.id);
+      final o = x.picked;
+      if (o == null) continue;
+      final key = o.segments.join('/');
+      (map[key] ??= PlanItem(key: key, defaultSegments: o.segments, start: o.start)).assetIds.addAll(x.ids);
     }
     return map.values.toList()..sort((a, b) => a.key.compareTo(b.key));
   }
 
-  /// 위치 없는 사진을 찍은 날짜로 맞춘 결과(확인 화면에 보여 줄 것).
+  /// 위치 없는 사진 묶음마다 맞춘 결과(확인 화면에 보여 줄 것).
   List<LooseEntry> _looseEntries() {
     final all = _summaries();
     final out = <LooseEntry>[];
-    for (final g in _suggestions.values) {
-      final first = _visits.indexOf(g.visit);
-      if (first < 0) continue;
+    for (final b in _batches) {
+      final first = b.visit == null ? null : _visits.indexOf(b.visit!);
       final seen = <String>{};
       final opts = <LooseOption>[];
-      for (final p in placesFor(g.when, _visits, first: first)) {
-        final label = segmentsFor(_pattern, all[p.visit], p.city, all, citySub: _citySub).join('/');
-        if (seen.add(label)) {
-          opts.add(LooseOption(guess: p, label: label, flag: flagEmoji(_visits[p.visit].countryCode)));
+      void add(int visit, String city) {
+        final seg = segmentsFor(_pattern, all[visit], city, all, citySub: _citySub);
+        if (seen.add(seg.join('/'))) {
+          opts.add(LooseOption(segments: seg, flag: flagEmoji(_visits[visit].countryCode), start: _visits[visit].start));
         }
       }
-      if (opts.isEmpty) continue;
+
+      // 맞춘 곳을 맨 앞에, 그다음 가까운 시간의 다른 곳.
+      if (first != null && first >= 0) add(first, b.city ?? '');
+      for (final p in placesFor(b.start, _visits, first: first != null && first >= 0 ? first : null, max: 6)) {
+        add(p.visit, p.city);
+      }
       out.add(LooseEntry(
-        id: g.photoId,
-        asset: _byId(g.photoId).asset,
-        when: g.when,
-        reason: g.reason,
-        usedName: g.usedFileNameDate,
+        ids: b.ids,
+        assets: [for (final id in b.ids) _byId(id).asset],
+        start: b.start,
+        end: b.end,
+        reason: b.reason,
+        detail: b.detail,
+        usedName: b.usedName,
+        received: b.received,
         options: opts,
       ));
     }
-    out.sort((a, b) => a.when.compareTo(b.when));
+    out.sort((a, b) => a.start.compareTo(b.start));
     return out;
+  }
+
+  /// 지도에서 핀을 꽂아 묶음을 넣을 곳을 만든다. 같은 나라 여행이 가까운 때에 있으면 그 여행 폴더로,
+  /// 없으면 묶음 날짜로 새 폴더를 만든다.
+  Future<LooseOption?> _pickOnMap(LooseEntry x) async {
+    final l = AppLocalizations.of(context);
+    final lang = _folderLang;
+    // 짐작한 여행이 있으면 그 여행의 사진 위치 근처에서 시작한다.
+    LatLng? center;
+    final guess = x.picked;
+    if (guess != null && !guess.pinned) {
+      for (final v in _visits) {
+        if (v.start != guess.start) continue;
+        for (final p in v.photos) {
+          final s = _byId(p.id);
+          if (s.lat != null && s.lon != null) {
+            center = LatLng(s.lat!, s.lon!);
+            break;
+          }
+        }
+        if (center != null) break;
+      }
+    }
+    final pinned = await Navigator.push<PinnedPlace>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PinPlacePage(
+          lang: lang,
+          center: center,
+          title: l.pinFor(x.count),
+          lookup: (lat, lon) async => (await CityDb.open()).nearest(lat, lon, lang: lang),
+        ),
+      ),
+    );
+    if (pinned == null) return null;
+    final place = pinned.place;
+    final all = _summaries();
+    // 같은 나라, 묶음 날짜가 여행 앞 3일 ~ 뒤 14일 안이면 그 여행.
+    int? best;
+    var bestGap = const Duration(days: 9999);
+    for (var i = 0; i < _visits.length; i++) {
+      final v = _visits[i];
+      if (v.countryCode != place.countryCode) continue;
+      if (x.start.isBefore(v.start.subtract(const Duration(days: 3)))) continue;
+      if (x.start.isAfter(v.end.add(const Duration(days: 14)))) continue;
+      final gap = x.start.isBefore(v.start)
+          ? v.start.difference(x.start)
+          : x.start.isAfter(v.end)
+              ? x.start.difference(v.end)
+              : Duration.zero;
+      if (gap < bestGap) {
+        best = i;
+        bestGap = gap;
+      }
+    }
+    if (best != null) {
+      return LooseOption(
+        segments: segmentsFor(_pattern, all[best], place.cityName, all, citySub: _citySub),
+        flag: flagEmoji(place.countryCode),
+        start: _visits[best].start,
+        pinned: true,
+      );
+    }
+    return LooseOption(
+      segments: folderSegments(
+        pattern: _pattern,
+        countryCode: place.countryCode,
+        country: place.countryName,
+        city: place.cityName,
+        visitStart: x.start,
+        visitEnd: x.end,
+        citySub: _citySub,
+      ),
+      flag: flagEmoji(place.countryCode),
+      start: x.start,
+      pinned: true,
+    );
   }
 
   Future<void> _setLooseConfirm(LooseConfirm v) async {
@@ -706,11 +817,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     if (entries.isNotEmpty) {
       final picked = await Navigator.push<List<LooseEntry>>(
         context,
-        MaterialPageRoute(builder: (_) => LooseReviewPage(entries: entries, mode: _looseConfirm)),
+        MaterialPageRoute(
+          builder: (_) => LooseReviewPage(entries: entries, mode: _looseConfirm, pickOnMap: _pickOnMap),
+        ),
       );
       if (picked == null || !mounted) return; // 뒤로 가면 정리하지 않는다
       loose = picked;
-      _addLog('loose photos added ${loose.length}/${entries.length}');
+      _addLog('loose batches added ${loose.length}/${entries.length}, '
+          'photos ${loose.fold<int>(0, (n, x) => n + x.count)}');
     }
     final items = _planItems(loose: loose);
     await PlanPage.applySavedNames(_store, items);
