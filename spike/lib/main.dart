@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:maplibre_gl/maplibre_gl.dart' show LatLng;
+import 'package:maplibre_gl/maplibre_gl.dart' as ml show LatLng;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:photo_manager/photo_manager.dart';
 
@@ -734,7 +734,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final l = AppLocalizations.of(context);
     final lang = _folderLang;
     // 짐작한 여행이 있으면 그 여행의 사진 위치 근처에서 시작한다.
-    LatLng? center;
+    ml.LatLng? center;
     final guess = x.picked;
     if (guess != null && !guess.pinned) {
       for (final v in _visits) {
@@ -742,7 +742,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         for (final p in v.photos) {
           final s = _byId(p.id);
           if (s.lat != null && s.lon != null) {
-            center = LatLng(s.lat!, s.lon!);
+            center = ml.LatLng(s.lat!, s.lon!);
             break;
           }
         }
