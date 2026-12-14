@@ -10,7 +10,8 @@ import 'storage_channel.dart';
 class Organizer {
   Organizer({this.appFolder = '여행사진', this.onPicked});
 
-  final String appFolder;
+  /// 맨 위 폴더 이름. 폴더 이름 언어를 바꾸면 따라 바뀐다.
+  String appFolder;
 
   /// 폴더를 새로 고르면 불린다. 앱 DB에 저장해 두었다가 다음 실행 때 [restorePicked]로 되살린다.
   final Future<void> Function(String picked)? onPicked;

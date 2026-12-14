@@ -26,45 +26,34 @@ class FolderEntry {
   final int count;
 }
 
-/// 같은 나라를 같은 달(도시 규칙은 같은 달·같은 도시)에 두 번 갔으면 날짜까지 붙인다.
-bool needDayFor(FolderRule rule, VisitSummary v, String city, List<VisitSummary> all) {
-  switch (rule) {
-    case FolderRule.countryThenDate:
-    case FolderRule.dateThenCountry:
-      final label = visitLabel(v.start, v.end);
-      return all.any((o) =>
-          !identical(o, v) && o.countryCode == v.countryCode && visitLabel(o.start, o.end) == label);
-    case FolderRule.countryVisitCity:
-      return all.any((o) =>
-          !identical(o, v) &&
-          o.countryCode == v.countryCode &&
-          o.start.year == v.start.year &&
-          o.start.month == v.start.month &&
-          o.cityCounts.containsKey(city));
-    case FolderRule.countryCity:
-    case FolderRule.yearCountryCity:
-      return false;
-  }
+/// 같은 나라를 같은 달에 두 번 갔으면 날짜까지 붙인다(폴더가 섞이지 않도록).
+bool needDayFor(VisitSummary v, List<VisitSummary> all) {
+  final label = visitLabel(v.start, v.end);
+  return all.any((o) =>
+      !identical(o, v) && o.countryCode == v.countryCode && visitLabel(o.start, o.end) == label);
 }
 
-List<String> segmentsFor(FolderRule rule, VisitSummary v, String city, List<VisitSummary> all) => folderSegments(
+List<String> segmentsFor(FolderRule rule, VisitSummary v, String city, List<VisitSummary> all,
+        {FolderDepth depth = FolderDepth.country}) =>
+    folderSegments(
       rule: rule,
-      countryCode: v.countryCode,
+      depth: depth,
       country: v.country,
       city: city,
       visitStart: v.start,
       visitEnd: v.end,
-      needDay: needDayFor(rule, v, city, all),
+      needDay: needDayFor(v, all),
     );
 
 /// 방문들을 [rule]로 정리하면 생길 폴더와 사진 수. 같은 폴더로 가는 도시는 합친다.
-List<FolderEntry> planFolders(FolderRule rule, List<VisitSummary> visits) {
+List<FolderEntry> planFolders(FolderRule rule, List<VisitSummary> visits,
+    {FolderDepth depth = FolderDepth.country}) {
   final counts = <String, int>{};
   final segs = <String, List<String>>{};
   for (final v in visits) {
     final cities = v.cityCounts.isEmpty ? {'': 0} : v.cityCounts;
     cities.forEach((city, n) {
-      final s = segmentsFor(rule, v, city, visits);
+      final s = segmentsFor(rule, v, city, visits, depth: depth);
       final key = s.join('/');
       segs[key] = s;
       counts[key] = (counts[key] ?? 0) + n;
@@ -99,24 +88,35 @@ List<String> previewLines(String root, List<FolderEntry> entries,
   return lines;
 }
 
+/// 샘플에 쓰는 나라·도시 이름(폴더 이름 언어별).
+const _exampleNames = {
+  'ko': ['그리스', '아테네', '산토리니', '스위스', '인터라켄', '체르마트'],
+  'en': ['Greece', 'Athens', 'Santorini', 'Switzerland', 'Interlaken', 'Zermatt'],
+  'ja': ['ギリシャ', 'アテネ', 'サントリーニ', 'スイス', 'インターラーケン', 'ツェルマット'],
+  'zh': ['希腊', '雅典', '圣托里尼', '瑞士', '因特拉肯', '采尔马特'],
+};
+
 /// 스캔 전 "샘플 보기"에 쓰는 예시 여행: 그리스(1월, 12월), 2월 말~3월 초 스위스 한 번.
-List<VisitSummary> exampleVisits({String greece = '그리스', String swiss = '스위스'}) => [
-      VisitSummary(
-          countryCode: 'GR',
-          country: greece,
-          start: DateTime(2026, 1, 10),
-          end: DateTime(2026, 1, 15),
-          cityCounts: const {'아테네': 42, '산토리니': 31}),
-      VisitSummary(
-          countryCode: 'CH',
-          country: swiss,
-          start: DateTime(2026, 2, 24),
-          end: DateTime(2026, 3, 3),
-          cityCounts: const {'인터라켄': 58, '체르마트': 27}),
-      VisitSummary(
-          countryCode: 'GR',
-          country: greece,
-          start: DateTime(2026, 12, 20),
-          end: DateTime(2026, 12, 24),
-          cityCounts: const {'아테네': 19}),
-    ];
+List<VisitSummary> exampleVisits({String lang = 'ko'}) {
+  final n = _exampleNames[lang] ?? _exampleNames['ko']!;
+  return [
+    VisitSummary(
+        countryCode: 'GR',
+        country: n[0],
+        start: DateTime(2026, 1, 10),
+        end: DateTime(2026, 1, 15),
+        cityCounts: {n[1]: 42, n[2]: 31}),
+    VisitSummary(
+        countryCode: 'CH',
+        country: n[3],
+        start: DateTime(2026, 2, 24),
+        end: DateTime(2026, 3, 3),
+        cityCounts: {n[4]: 58, n[5]: 27}),
+    VisitSummary(
+        countryCode: 'GR',
+        country: n[0],
+        start: DateTime(2026, 12, 20),
+        end: DateTime(2026, 12, 24),
+        cityCounts: {n[1]: 19}),
+  ];
+}

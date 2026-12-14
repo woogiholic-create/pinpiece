@@ -17,7 +17,7 @@ void main() {
   test('나라 → 날짜, 날짜_나라', () {
     final all = exampleVisits();
     expect(planFolders(FolderRule.countryThenDate, all).map((e) => e.segments.join('/')).toList(),
-        ['그리스/26.01', '그리스/26.12', '스위스/26.02~03']);
+        ['그리스/26.01_그리스', '그리스/26.12_그리스', '스위스/26.02~03_스위스']);
     expect(planFolders(FolderRule.dateThenCountry, all).map((e) => e.segments.join('/')).toList(),
         ['26.01_그리스', '26.02~03_스위스', '26.12_그리스']);
     expect(planFolders(FolderRule.countryThenDate, all).first.count, 73); // 아테네+산토리니
@@ -52,10 +52,43 @@ void main() {
     expect(lines, [
       '여행사진/',
       '   그리스/',
-      '      26.01  (73)',
-      '      26.12  (19)',
+      '      26.01_그리스  (73)',
+      '      26.12_그리스  (19)',
       '   스위스/',
-      '      26.02~03  (85)',
+      '      26.02~03_스위스  (85)',
     ]);
+  });
+
+  test('나라 안에 도시: 맨 끝 폴더 이름만 봐도 날짜·나라·도시를 알 수 있다', () {
+    final all = exampleVisits();
+    expect(
+        planFolders(FolderRule.countryThenDate, all, depth: FolderDepth.city)
+            .map((e) => e.segments.join('/'))
+            .toList(),
+        [
+          '그리스/26.01_그리스_산토리니',
+          '그리스/26.01_그리스_아테네',
+          '그리스/26.12_그리스_아테네',
+          '스위스/26.02~03_스위스_인터라켄',
+          '스위스/26.02~03_스위스_체르마트',
+        ]);
+    expect(
+        planFolders(FolderRule.dateThenCountry, all, depth: FolderDepth.city)
+            .map((e) => e.segments.join('/'))
+            .first,
+        '26.01_그리스/26.01_그리스_산토리니');
+  });
+
+  test('폴더 이름 언어는 앱 언어와 따로', () {
+    expect(resolveFolderLang('auto', 'ko'), 'ko');
+    expect(resolveFolderLang(null, 'ko'), 'ko');
+    expect(resolveFolderLang('en', 'ko'), 'en');
+    expect(resolveFolderLang('auto', 'fr'), 'en');
+    expect(rootFolderName('en'), 'Travel Photos');
+    expect(
+        planFolders(FolderRule.countryThenDate, exampleVisits(lang: 'en'))
+            .map((e) => e.segments.join('/'))
+            .toList(),
+        ['Greece/26.01_Greece', 'Greece/26.12_Greece', 'Switzerland/26.02~03_Switzerland']);
   });
 }

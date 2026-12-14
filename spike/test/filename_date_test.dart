@@ -28,12 +28,12 @@ void main() {
 
   test('folder names read well without the app', () {
     final seg = folderSegments(
-      rule: FolderRule.countryVisitCity,
-      countryCode: 'JP',
+      rule: FolderRule.countryThenDate,
+      depth: FolderDepth.city,
       country: '일본',
       city: '오사카',
       visitStart: DateTime(2025, 5, 12),
     );
-    expect(seg, ['🇯🇵 일본', '2025-05 오사카']);
+    expect(seg, ['일본', '25.05_일본_오사카']);
   });
 }

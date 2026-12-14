@@ -26,9 +26,6 @@
   "periodRange": "{from} ~ {to}",
   "ruleCountryThenDate": "나라 → 날짜",
   "ruleDateThenCountry": "날짜_나라",
-  "ruleCountryVisitCity": "나라 → 날짜 도시",
-  "ruleCountryCity": "나라 → 도시",
-  "ruleYearCountryCity": "연도 → 나라 도시",
   "previewShow": "폴더 샘플 보기",
   "previewHide": "샘플 닫기",
   "previewExample": "예시 여행으로 보여 드려요. 스캔하면 내 사진으로 바뀌어요.",
@@ -65,5 +62,9 @@
   "saveTo": "저장 위치: Pictures/{folder}",
   "pickedKept": "고른 폴더 기억 중",
   "pickedNone": "고른 폴더 없음",
-  "pickedLost": "고른 폴더 권한이 사라져 다시 골라야 해요"
+  "pickedLost": "고른 폴더 권한이 사라져 다시 골라야 해요",
+  "folderLang": "폴더 이름 언어: {name}",
+  "folderLangAuto": "앱 언어 따라가기",
+  "depthCountry": "나라까지만",
+  "depthCity": "나라 안에 도시"
 }

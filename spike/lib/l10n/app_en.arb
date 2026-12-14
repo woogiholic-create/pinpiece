@@ -76,9 +76,6 @@
   },
   "ruleCountryThenDate": "Country → date",
   "ruleDateThenCountry": "Date_country",
-  "ruleCountryVisitCity": "Country → date city",
-  "ruleCountryCity": "Country → city",
-  "ruleYearCountryCity": "Year → country city",
   "previewShow": "Show folder sample",
   "previewHide": "Close sample",
   "previewExample": "Showing example trips. Scan to see your own photos.",
@@ -167,5 +164,16 @@
   },
   "pickedKept": "picked folder remembered",
   "pickedNone": "no picked folder",
-  "pickedLost": "picked folder access lost, pick again"
+  "pickedLost": "picked folder access lost, pick again",
+  "folderLang": "Folder names: {name}",
+  "folderLangAuto": "Same as app",
+  "depthCountry": "Country only",
+  "depthCity": "Cities inside country",
+  "@folderLang": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }

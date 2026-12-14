@@ -49,7 +49,7 @@ class Scanned {
   Scanned(this.asset, this.takenAt, this.place, this.nameDate, {this.lat, this.lon});
   final AssetEntity asset;
   final DateTime takenAt;
-  final Place? place;
+  Place? place; // 폴더 이름 언어를 바꾸면 다시 찾는다
   final DateTime? nameDate;
   final double? lat;
   final double? lon;
@@ -72,8 +72,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   int _done = 0;
   int _total = 0;
   bool _busy = false;
-  String _nameLang = 'ko';
+  String _folderLangSetting = 'auto'; // 'auto' = 앱 언어 따라가기
   FolderRule _rule = FolderRule.countryThenDate;
+  FolderDepth _depth = FolderDepth.country;
   bool _showSample = false;
   bool _manageMedia = false;
   PeriodPreset _preset = PeriodPreset.all;
@@ -112,11 +113,19 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     _pickedSaved = await s.setting('picked_folder');
     final kept = await _organizer.restorePicked(_pickedSaved);
     final rule = await s.setting('folder_rule');
+    final depth = await s.setting('folder_depth');
+    final lang = await s.setting('folder_lang');
     final includeHome = await s.setting('include_home') == '1';
     final manage = Platform.isAndroid && await AndroidStorage.canManageMedia();
     if (!mounted) return;
     setState(() {
       _rule = FolderRule.values.firstWhere((r) => r.name == rule, orElse: () => _rule);
+      // 예전 버전의 도시 규칙을 골랐던 사람은 '나라 안에 도시'로 옮겨 준다.
+      final legacyCity = const ['countryVisitCity', 'countryCity', 'yearCountryCity'].contains(rule);
+      _depth = FolderDepth.values.firstWhere((d) => d.name == depth,
+          orElse: () => legacyCity ? FolderDepth.city : FolderDepth.country);
+      _folderLangSetting = lang ?? 'auto';
+      _organizer.appFolder = rootFolderName(_folderLang);
       _manageMedia = manage;
       _includeHome = includeHome;
     });
@@ -124,6 +133,50 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final picked = _pickedSaved == null ? 'none' : (kept ? 'kept' : 'lost');
     _addLog('picked folder: $picked, manage media: $manage');
   }
+
+  /// 실제로 폴더 이름에 쓸 언어.
+  String get _folderLang =>
+      resolveFolderLang(_folderLangSetting, Localizations.localeOf(context).languageCode);
+
+  String _langName(String code, AppLocalizations l) => switch (code) {
+        'auto' => l.folderLangAuto,
+        'ko' => '한국어',
+        'en' => 'English',
+        'ja' => '日本語',
+        'zh' => '中文',
+        _ => code,
+      };
+
+  /// 폴더 이름 언어를 바꾼다. 이미 스캔했으면 다시 스캔하지 않고 나라·도시 이름만 새 언어로 찾는다.
+  Future<void> _setFolderLang(String v) async {
+    setState(() {
+      _folderLangSetting = v;
+      _organizer.appFolder = rootFolderName(_folderLang);
+    });
+    await _store?.setSetting('folder_lang', v);
+    if (!_scanned || _items.isEmpty) return;
+    setState(() => _busy = true);
+    final db = await CityDb.open();
+    final lang = _folderLang;
+    for (final s in _items) {
+      if (s.lat == null || s.lon == null) continue;
+      s.place = await db.nearest(s.lat!, s.lon!, lang: lang) ?? s.place;
+    }
+    _points = _buildPoints();
+    await _regroup();
+    setState(() => _busy = false);
+    _addLog('folder names: $lang');
+  }
+
+  Future<void> _setDepth(FolderDepth d) async {
+    setState(() => _depth = d);
+    await _store?.setSetting('folder_depth', d.name);
+  }
+
+  List<PhotoPoint> _buildPoints() => [
+        for (final s in _items)
+          PhotoPoint(id: s.asset.id, takenAt: s.takenAt, countryCode: s.place?.countryCode, city: s.place?.cityName),
+      ];
 
   Future<void> _refreshManageMedia() async {
     if (!Platform.isAndroid) return;
@@ -195,6 +248,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     });
     final sw = Stopwatch()..start();
     final db = await CityDb.open();
+    final lang = _folderLang;
     _addLog('city db open ${sw.elapsedMilliseconds}ms');
     final period = ScanPeriod.resolve(_preset, now: DateTime.now(), customStart: _customStart, customEnd: _customEnd);
     _addLog('period ${_preset.name} ${period.from ?? '-'} ~ ${period.to ?? '-'}');
@@ -234,17 +288,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         final lon = ll?.longitude ?? 0;
         Place? place;
         if (lat != 0 || lon != 0) {
-          place = await db.nearest(lat, lon, lang: _nameLang);
+          place = await db.nearest(lat, lon, lang: lang);
         }
         _items.add(Scanned(a, a.createDateTime, place, place == null ? nameDate : null,
             lat: place == null ? null : lat, lon: place == null ? null : lon));
       }
       setState(() => _done = checked);
     }
-    _points = [
-      for (final s in _items)
-        PhotoPoint(id: s.asset.id, takenAt: s.takenAt, countryCode: s.place?.countryCode, city: s.place?.cityName),
-    ];
+    _points = _buildPoints();
     // "집" 나라: 전체 스캔이면 사진이 가장 많은 나라로 정해 저장하고,
     // 기간을 좁힌 스캔이면(여행 중 7일만 고르면 여행지가 1등이 되므로) 저장된 값이나 폰 지역 설정을 쓴다.
     String? home;
@@ -320,7 +371,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
 
   List<String> _segments(Visit v, String city) {
     final all = _summaries();
-    return segmentsFor(_rule, all[_visits.indexOf(v)], city, all);
+    return segmentsFor(_rule, all[_visits.indexOf(v)], city, all, depth: _depth);
   }
 
   /// 정리 전 검토 화면에 넘길 폴더 목록. 같은 폴더로 가는 도시는 한 줄로 합친다.
@@ -334,7 +385,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         byCity.putIfAbsent(p.city ?? '', () => []).add(p.id);
       }
       byCity.forEach((city, ids) {
-        final seg = segmentsFor(_rule, all[i], city, all);
+        final seg = segmentsFor(_rule, all[i], city, all, depth: _depth);
         final key = seg.join('/');
         (map[key] ??= PlanItem(key: key, defaultSegments: seg, start: v.start)).assetIds.addAll(ids);
       });
@@ -365,15 +416,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   String _ruleLabel(FolderRule r, AppLocalizations l) => switch (r) {
         FolderRule.countryThenDate => l.ruleCountryThenDate,
         FolderRule.dateThenCountry => l.ruleDateThenCountry,
-        FolderRule.countryVisitCity => l.ruleCountryVisitCity,
-        FolderRule.countryCity => l.ruleCountryCity,
-        FolderRule.yearCountryCity => l.ruleYearCountryCity,
       };
 
   Widget _samplePanel(AppLocalizations l) {
     final example = _visits.isEmpty;
-    final visits = example ? exampleVisits() : _summaries();
-    final lines = previewLines(_organizer.appFolder, planFolders(_rule, visits),
+    final visits = example ? exampleVisits(lang: _folderLang) : _summaries();
+    final lines = previewLines(_organizer.appFolder, planFolders(_rule, visits, depth: _depth),
         countLabel: l.previewCount, moreLabel: l.previewMore);
     return Card(
       child: Padding(
@@ -467,12 +515,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         children: [
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             FilledButton(onPressed: _busy ? null : _scan, child: Text(l.scanButton)),
+            // 폴더 이름 언어는 앱 화면 언어와 따로 고를 수 있다(기본: 앱 언어 따라가기).
             DropdownButton<String>(
-              value: _nameLang,
-              items: const ['ko', 'en', 'ja', 'zh']
-                  .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+              value: _folderLangSetting,
+              items: ['auto', ...folderLangs]
+                  .map((c) => DropdownMenuItem(value: c, child: Text(l.folderLang(_langName(c, l)))))
                   .toList(),
-              onChanged: (v) => setState(() => _nameLang = v ?? 'ko'),
+              onChanged: _busy ? null : (v) => _setFolderLang(v ?? 'auto'),
             ),
             DropdownButton<PeriodPreset>(
               value: _preset,
@@ -490,6 +539,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 if (v == null) return;
                 setState(() => _rule = v);
                 _store?.setSetting('folder_rule', v.name);
+              },
+            ),
+            DropdownButton<FolderDepth>(
+              value: _depth,
+              items: [
+                DropdownMenuItem(value: FolderDepth.country, child: Text(l.depthCountry)),
+                DropdownMenuItem(value: FolderDepth.city, child: Text(l.depthCity)),
+              ],
+              onChanged: (v) {
+                if (v != null) _setDepth(v);
               },
             ),
             // 다시 누르면 닫힌다.

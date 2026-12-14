@@ -4,22 +4,39 @@
 /// 안드로이드 갤러리는 폴더를 계층 없이 맨 끝 폴더 이름만으로 나열하므로,
 /// 맨 끝 폴더 이름만 보고도 언제·어디인지 알 수 있게 만든다.
 enum FolderRule {
-  /// 기본값: 여행사진/그리스/26.01, 여행사진/스위스/26.02~03 (나라 → 날짜)
+  /// 기본값: 여행사진/그리스/26.01_그리스 (나라 → 날짜)
   countryThenDate,
 
-  /// 여행사진/26.01_그리스, 여행사진/26.02~03_스위스 (날짜_나라, 이름순 = 시간순)
+  /// 여행사진/26.01_그리스 (날짜_나라, 이름순 = 시간순)
   dateThenCountry,
-
-  /// 도시까지: 여행사진/🇯🇵 일본/2025-05 오사카
-  /// 같은 나라를 여러 번 가도 방문마다 따로 묶이고, 나중에 폴더를 옮길 일이 없다.
-  countryVisitCity,
-
-  /// 여행사진/🇯🇵 일본/오사카 (방문을 나누지 않음)
-  countryCity,
-
-  /// 여행사진/2025/일본 오사카
-  yearCountryCity,
 }
+
+/// 폴더를 어디까지 나눌지.
+enum FolderDepth {
+  /// 기본값: 나라까지만. 한 번의 여행이 한 폴더.
+  country,
+
+  /// 나라 안에 도시 폴더를 하나 더 만든다.
+  city,
+}
+
+/// 폴더 이름을 쓸 수 있는 언어. 'auto' 는 앱 화면 언어를 따른다.
+const folderLangs = ['ko', 'en', 'ja', 'zh'];
+
+/// 폴더 이름 언어를 정한다. [setting] 이 'auto' 거나 비어 있으면 [uiLang] 을 쓰고,
+/// 지원하지 않는 언어면 영어로.
+String resolveFolderLang(String? setting, String uiLang) {
+  final v = (setting == null || setting == 'auto') ? uiLang : setting;
+  return folderLangs.contains(v) ? v : 'en';
+}
+
+/// 앱 폴더(맨 위 폴더) 이름. 폴더 이름 언어를 따른다.
+String rootFolderName(String lang) => switch (lang) {
+      'en' => 'Travel Photos',
+      'ja' => '旅行写真',
+      'zh' => '旅行照片',
+      _ => '여행사진',
+    };
 
 /// 방문 기간 표기. 월을 두 자리로 써서 이름순 정렬이 시간순과 같게 한다
 /// (26.1, 26.12, 26.2 처럼 섞이지 않도록).
@@ -44,35 +61,32 @@ String visitLabel(DateTime start, DateTime end, {bool needDay = false}) {
   return '$s~$e';
 }
 
-/// [visitStart] 는 그 나라 방문의 첫날. 같은 달에 같은 도시를 두 번 갔으면
-/// [needDay] 를 true 로 넘겨 날짜까지 붙인다(2025-05-03 오사카).
+/// 폴더 경로 조각을 만든다.
+///
+/// 안드로이드 갤러리는 맨 끝 폴더 이름만 보여 주므로, 맨 끝 이름에 날짜·나라(도시 모드면 도시까지)를
+/// 모두 넣는다. 같은 나라를 같은 달에 두 번 갔으면 [needDay] 로 날짜까지 붙인다.
+/// - 나라 → 날짜, 나라까지만: 그리스/26.01_그리스
+/// - 나라 → 날짜, 도시까지: 그리스/26.01_그리스_아테네
+/// - 날짜_나라, 나라까지만: 26.01_그리스
+/// - 날짜_나라, 도시까지: 26.01_그리스/26.01_그리스_아테네
 List<String> folderSegments({
   required FolderRule rule,
-  required String countryCode,
+  FolderDepth depth = FolderDepth.country,
   required String country,
   required String city,
   required DateTime visitStart,
   DateTime? visitEnd,
-  bool withFlag = true,
   bool needDay = false,
 }) {
-  final flag = withFlag ? flagEmoji(countryCode) : '';
-  final c = flag.isEmpty ? country : '$flag $country';
-  String two(int n) => n.toString().padLeft(2, '0');
-  final ym = '${visitStart.year}-${two(visitStart.month)}';
-  final when = needDay ? '$ym-${two(visitStart.day)}' : ym;
   final label = visitLabel(visitStart, visitEnd ?? visitStart, needDay: needDay);
+  final trip = sanitize('${label}_$country');
+  final withCity = depth == FolderDepth.city && city.trim().isNotEmpty;
+  final leaf = withCity ? sanitize('${label}_${country}_$city') : trip;
   switch (rule) {
     case FolderRule.countryThenDate:
-      return [sanitize(country), sanitize(label)];
+      return [sanitize(country), leaf];
     case FolderRule.dateThenCountry:
-      return [sanitize('${label}_$country')];
-    case FolderRule.countryVisitCity:
-      return [sanitize(c), sanitize('$when $city')];
-    case FolderRule.countryCity:
-      return [sanitize(c), sanitize(city)];
-    case FolderRule.yearCountryCity:
-      return ['${visitStart.year}', sanitize('$country $city')];
+      return withCity ? [trip, leaf] : [trip];
   }
 }
 
