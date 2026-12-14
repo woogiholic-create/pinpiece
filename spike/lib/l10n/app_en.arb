@@ -485,5 +485,18 @@
   "settingsLoose": "Photos without location",
   "looseModeBatch": "Review all at once",
   "looseModeEach": "One by one",
-  "looseModeHint": "When organizing, we find the trip folder from the date taken. Only photos you confirm are added."
+  "looseModeHint": "When organizing, we find the trip folder from the date taken. Only photos you confirm are added.",
+  "wideAlbums": "Albums on the map",
+  "wideNothingPicked": "No photos picked to sort yet.",
+  "tripCardTitle": "{year} {country} trip",
+  "@tripCardTitle": {
+    "placeholders": {
+      "year": {
+        "type": "String"
+      },
+      "country": {
+        "type": "String"
+      }
+    }
+  }
 }

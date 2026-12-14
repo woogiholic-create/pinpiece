@@ -92,6 +92,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   static final _defaultPattern = FolderPattern.standard.copyWith(countryParent: false);
   FolderPattern _pattern = _defaultPattern;
   UiMode _mode = UiMode.view;
+  int _viewTab = 0; // 넓은 화면 위쪽 탭(지도 앨범·폴더 미리보기·나라 스탬프·사진 목록)
   bool _citySub = false; // 설정 > 분류 깊이: 나라 > 도시
   bool _showRoute = false; // 설정 > 지도에 이동 경로(기본 끔)
   LooseConfirm _looseConfirm = LooseConfirm.batch; // 위치 없는 사진 확인 방식
@@ -940,6 +941,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final labels = {UiMode.view: l.modeView, UiMode.organize: l.modeOrganize, UiMode.trip: l.modeTrip};
+    // 태블릿·펼친 폴드(짧은 변이 600dp 이상)는 좌우 두 칸. 폰(접은 폴드 포함)은 아래 그대로.
+    if (MediaQuery.sizeOf(context).shortestSide >= 600) return _wideScaffold(l, labels);
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
@@ -980,40 +983,206 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         child: KeyedSubtree(
           key: ValueKey(_mode),
           child: switch (_mode) {
-            UiMode.view => ViewMode(
-                trips: _viewTrips,
-                store: _store,
-                showRoute: _showRoute,
-                busy: _busy,
-                onOrganize: () => _setMode(UiMode.organize),
-                onCoverChanged: _setCover,
-                onRouteChanged: _setShowRoute,
-              ),
+            UiMode.view => _viewMode(),
             UiMode.organize => _organizeBody(l),
             UiMode.trip => _tripBody(l),
           },
         ),
       ),
       // 아래 탭 바는 두지 않는다(모드는 위쪽 아이콘으로 바꾼다). 정리 모드에서만 아래에 실행 버튼.
-      bottomNavigationBar: _mode == UiMode.organize
-          ? Container(
-              decoration: const BoxDecoration(
-                color: Pin.paper,
-                border: Border(top: BorderSide(color: Pin.line)),
-              ),
-              child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                  child: PinButton(
-                    icon: Icons.auto_awesome,
-                    label: _visits.isEmpty ? l.runOrganize : l.runOrganizeN(_planItems().length),
-                    onPressed: _busy || _visits.isEmpty ? null : _openPlan,
+      bottomNavigationBar: _mode == UiMode.organize ? _runBar(l) : null,
+    );
+  }
+
+  Widget _viewMode({bool wide = false}) => ViewMode(
+        trips: _viewTrips,
+        store: _store,
+        showRoute: _showRoute,
+        busy: _busy,
+        onOrganize: () => _setMode(UiMode.organize),
+        onCoverChanged: _setCover,
+        onRouteChanged: _setShowRoute,
+        wide: wide,
+        tab: _viewTab,
+        onTab: _setViewTab,
+      );
+
+  void _setViewTab(int i) {
+    setState(() => _viewTab = i);
+    if (_mode != UiMode.view) _setMode(UiMode.view);
+  }
+
+  /// 아래 큰 "이대로 정리 실행" 버튼 줄.
+  Widget _runBar(AppLocalizations l, {EdgeInsets padding = const EdgeInsets.fromLTRB(16, 10, 16, 12)}) => Container(
+        decoration: const BoxDecoration(
+          color: Pin.paper,
+          border: Border(top: BorderSide(color: Pin.line)),
+        ),
+        child: SafeArea(
+          child: Padding(
+            padding: padding,
+            child: PinButton(
+              icon: Icons.auto_awesome,
+              label: _visits.isEmpty ? l.runOrganize : l.runOrganizeN(_planItems().length),
+              onPressed: _busy || _visits.isEmpty ? null : _openPlan,
+            ),
+          ),
+        ),
+      );
+
+  // ---------- 넓은 화면(태블릿·펼친 폴드) ----------
+
+  /// 위쪽 한 줄 헤더(로고 · 가운데 탭 · 오른쪽 아이콘 묶음) + 아래 좌우 두 칸.
+  Widget _wideScaffold(AppLocalizations l, Map<UiMode, String> labels) {
+    final tabs = [l.tabMap, l.tabFolders, l.tabStamps, l.tabPhotos];
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: Column(children: [
+          Container(
+            height: 78,
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Pin.line))),
+            child: Row(children: [
+              const _Logo(size: 38),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Center(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      for (var i = 0; i < tabs.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 20, child: VerticalDivider(width: 2, color: Pin.line)),
+                        _TopTab(
+                          label: tabs[i],
+                          selected: _mode == UiMode.view && _viewTab == i,
+                          onTap: () => _setViewTab(i),
+                        ),
+                      ],
+                    ]),
                   ),
                 ),
               ),
-            )
-          : null,
+              const SizedBox(width: 16),
+              Container(
+                padding: const EdgeInsets.all(5),
+                decoration: BoxDecoration(
+                  color: Pin.card,
+                  borderRadius: BorderRadius.circular(32),
+                  border: Border.all(color: Pin.glassLine),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  for (final m in UiMode.values)
+                    _ModeDot(
+                      icon: _modeIcons[m]!,
+                      tooltip: labels[m]!,
+                      selected: m == _mode,
+                      onTap: () => _setMode(m),
+                    ),
+                  _ModeDot(
+                    icon: Icons.settings_outlined,
+                    tooltip: l.settingsTitle,
+                    selected: false,
+                    onTap: () => _openSettings(l),
+                  ),
+                ]),
+              ),
+            ]),
+          ),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: KeyedSubtree(
+                key: ValueKey(_mode),
+                child: switch (_mode) {
+                  UiMode.view => _viewMode(wide: true),
+                  UiMode.organize => _organizeWide(l),
+                  UiMode.trip => Center(
+                      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: _tripBody(l)),
+                    ),
+                },
+              ),
+            ),
+          ),
+        ]),
+      ),
     );
+  }
+
+  /// 넓은 화면 정리 모드: 왼쪽은 시작 우표 카드와 폴더 구성, 오른쪽은 정리 미리보기와 실행 버튼.
+  Widget _organizeWide(AppLocalizations l) {
+    final w = MediaQuery.sizeOf(context).width;
+    final leftW = (w * 0.4).clamp(320.0, 480.0).toDouble();
+    final withGps = _items.where((s) => s.place != null).length;
+    final noGps = _items.where((s) => s.place == null).toList();
+    final total = _visits.fold<int>(0, (n, v) => n + v.photos.length);
+    final entries = planFolders(_pattern, _mockVisits(), citySub: _citySub);
+    final Widget right;
+    if (!_scanned && !_busy) {
+      right = Center(child: SingleChildScrollView(child: _noPhotos(l, big: true)));
+    } else {
+      right = ListView(
+        padding: const EdgeInsets.fromLTRB(24, 22, 24, 24),
+        children: [
+          if (_busy) _progress(l),
+          if (_limited) _notice(l.limitedNotice(_items.length), l.allowAll, _allowAllPhotos),
+          if (_scanned && !_busy && _visits.isEmpty) _emptyReason(l, withGps),
+          if (_visits.isNotEmpty) ...[
+            Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Text(l.resultLooks, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+                  const SizedBox(height: 14),
+                  LayoutBuilder(builder: (c, box) => _resultStrip(l, total, height: 300, single: box.maxWidth)),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _foundCard(l, withGps),
+          ],
+          if (noGps.isNotEmpty) _noGpsTile(l, noGps),
+        ],
+      );
+    }
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(
+        width: leftW,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
+          children: [
+            if (_scanned && !_busy) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+                child: Text(l.rulesTitle,
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, fontSize: 22)),
+              ),
+              _rulesCard(context, l, () => setState(() {})),
+              const SizedBox(height: 14),
+              FolderPathRows(entries: entries, root: _organizer.appFolder),
+              const SizedBox(height: 20),
+              _heroCard(l),
+            ] else ...[
+              _heroCard(l),
+              const SizedBox(height: 20),
+              DashedCard(
+                padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
+                child: Text(_busy ? l.viewLoading : l.wideNothingPicked,
+                    textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              ),
+            ],
+          ],
+        ),
+      ),
+      const VerticalDivider(width: 1, thickness: 1, color: Pin.line),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(child: right),
+          _runBar(l, padding: const EdgeInsets.fromLTRB(24, 14, 24, 18)),
+        ]),
+      ),
+    ]);
   }
 
   static const _modeIcons = {
@@ -1025,8 +1194,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   /// 정리 모드: 사진 고르기와 폴더 이름만. 지도는 없다.
   Widget _organizeBody(AppLocalizations l) {
     final withGps = _items.where((s) => s.place != null).length;
-    final countries = _items.map((s) => s.place?.countryCode).whereType<String>().toSet();
-    final cities = _items.map((s) => s.place?.cityName).whereType<String>().toSet();
     final noGps = _items.where((s) => s.place == null).toList();
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -1038,47 +1205,55 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         if (!_scanned && !_busy) _noPhotos(l),
         if (_limited) _notice(l.limitedNotice(_items.length), l.allowAll, _allowAllPhotos),
         if (_scanned && !_busy && _visits.isEmpty) _emptyReason(l, withGps),
-        if (_visits.isNotEmpty)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 16, 10, 14),
-              child: Row(children: [
-                const Text('🧳', style: TextStyle(fontSize: 30)),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(l.tripsFound(_visits.length), style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 2),
-                    Text(l.tripsFoundSub(countries.length, cities.length, withGps),
-                        style: const TextStyle(color: Pin.sub, fontSize: 13)),
-                  ]),
-                ),
-                TextButton(onPressed: () => _setMode(UiMode.view), child: Text(l.seeInView)),
-              ]),
-            ),
-          ),
-        if (noGps.isNotEmpty)
-          Card(
-            clipBehavior: Clip.antiAlias,
-            child: ExpansionTile(
-              shape: const Border(),
-              leading: const Text('🧭', style: TextStyle(fontSize: 22)),
-              title: Text(l.noLocationTitle(noGps.length)),
-              subtitle: Text(l.noLocationHint),
-              children: [
-                for (final s in noGps.take(50))
-                  ListTile(
-                    dense: true,
-                    leading: _Thumb(s.asset, size: 44),
-                    title: Text(s.takenAt.toIso8601String().substring(0, 16).replaceFirst('T', ' ')),
-                    subtitle: Text(_suggestionText(s, l)),
-                  ),
-              ],
-            ),
-          ),
+        if (_visits.isNotEmpty) _foundCard(l, withGps),
+        if (noGps.isNotEmpty) _noGpsTile(l, noGps),
       ],
     );
   }
+
+  /// 찾은 여행 수 카드.
+  Widget _foundCard(AppLocalizations l, int withGps) {
+    final countries = _items.map((s) => s.place?.countryCode).whereType<String>().toSet();
+    final cities = _items.map((s) => s.place?.cityName).whereType<String>().toSet();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 10, 14),
+        child: Row(children: [
+          const Text('🧳', style: TextStyle(fontSize: 30)),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(l.tripsFound(_visits.length), style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 2),
+              Text(l.tripsFoundSub(countries.length, cities.length, withGps),
+                  style: const TextStyle(color: Pin.sub, fontSize: 13)),
+            ]),
+          ),
+          TextButton(onPressed: () => _setMode(UiMode.view), child: Text(l.seeInView)),
+        ]),
+      ),
+    );
+  }
+
+  /// 위치 없는 사진 목록(접었다 펴기).
+  Widget _noGpsTile(AppLocalizations l, List<Scanned> noGps) => Card(
+        clipBehavior: Clip.antiAlias,
+        child: ExpansionTile(
+          shape: const Border(),
+          leading: const Text('🧭', style: TextStyle(fontSize: 22)),
+          title: Text(l.noLocationTitle(noGps.length)),
+          subtitle: Text(l.noLocationHint),
+          children: [
+            for (final s in noGps.take(50))
+              ListTile(
+                dense: true,
+                leading: _Thumb(s.asset, size: 44),
+                title: Text(s.takenAt.toIso8601String().substring(0, 16).replaceFirst('T', ' ')),
+                subtitle: Text(_suggestionText(s, l)),
+              ),
+          ],
+        ),
+      );
 
   /// 여행 모드: 다가오는 여행 기간과 모을 폴더.
   Widget _tripBody(AppLocalizations l) {
@@ -1233,11 +1408,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   }
 
   /// 아직 사진이 없을 때: 우표·여권·소인으로 만든 작은 여행 그림(그림은 코드로 그린다).
-  Widget _noPhotos(AppLocalizations l) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 24, 8, 12),
-      child: Column(children: [
-        SizedBox(
+  Widget _noPhotos(AppLocalizations l, {bool big = false}) {
+    final art = SizedBox(
           width: 230,
           height: 150,
           child: Stack(clipBehavior: Clip.none, children: [
@@ -1315,11 +1487,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
             const Positioned(left: 200, top: 70, child: Icon(Icons.auto_awesome, size: 16, color: Pin.yellow)),
             const Positioned(left: 58, top: 6, child: Icon(Icons.auto_awesome, size: 13, color: Pin.yellow)),
           ]),
-        ),
-        const SizedBox(height: 14),
-        Text(l.noPhotosTitle, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-        const SizedBox(height: 4),
-        Text(l.noPhotosSub, textAlign: TextAlign.center, style: const TextStyle(color: Pin.sub, fontSize: 13)),
+        );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 24, 8, 12),
+      child: Column(children: [
+        // 넓은 화면에서는 그림과 글씨를 1.6배로.
+        big ? SizedBox(width: 230 * 1.6, height: 150 * 1.6, child: FittedBox(child: art)) : art,
+        SizedBox(height: big ? 22 : 14),
+        Text(l.noPhotosTitle, style: TextStyle(fontWeight: FontWeight.w800, fontSize: big ? 24 : 16)),
+        SizedBox(height: big ? 8 : 4),
+        Text(l.noPhotosSub, textAlign: TextAlign.center, style: TextStyle(color: Pin.sub, fontSize: big ? 16 : 13)),
       ]),
     );
   }
@@ -1376,21 +1553,86 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         ),
       );
 
+
+  /// 폴더 이름 조각 고르기 카드(폴더 구성 화면과 넓은 화면 왼쪽 칸에서 같이 쓴다).
+  Widget _rulesCard(BuildContext c, AppLocalizations l, VoidCallback refresh) {
+    final parts = _pattern.parts;
+    final entries = planFolders(_pattern, _mockVisits(), citySub: _citySub);
+    // 이름 조각마다 다른 파스텔 색(날짜=스킨 색, 국기=민트, 나라=하늘, 도시=베이지).
+    Color partColor(FolderPart p) => switch (p) {
+          FolderPart.date => Pin.accent,
+          FolderPart.flag => Pin.mintChip,
+          FolderPart.country => Pin.blueChip,
+          FolderPart.city => const Color(0xFFD9B98F),
+        };
+    return DashedCard(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(
+              child: Text(l.styleTitle,
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+            ),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                backgroundColor: Pin.cardHi,
+                foregroundColor: Pin.text,
+                side: const BorderSide(color: Pin.edge),
+                visualDensity: VisualDensity.compact,
+              ),
+              icon: const Icon(Icons.refresh_rounded, size: 17),
+              label: Text(l.styleReset),
+              onPressed: _pattern == _defaultPattern
+                  ? null
+                  : () async {
+                      await _setPattern(_defaultPattern);
+                      refresh();
+                    },
+            ),
+          ]),
+          const SizedBox(height: 6),
+          Text(l.styleBuildHint, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
+          const SizedBox(height: 14),
+          Wrap(spacing: 8, runSpacing: 10, children: [
+            for (final p in FolderPart.values)
+              PillChip(
+                label: _partLabel(p, l),
+                selected: parts.contains(p),
+                color: partColor(p),
+                outline: false,
+                leading: parts.contains(p)
+                    ? Container(
+                        width: 24,
+                        height: 24,
+                        alignment: Alignment.center,
+                        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                        child: Text('${parts.indexOf(p) + 1}',
+                            style: TextStyle(color: partColor(p), fontWeight: FontWeight.w800, fontSize: 12.5)),
+                      )
+                    : null,
+                onTap: () {
+                  _togglePart(p);
+                  refresh();
+                },
+              ),
+          ]),
+          const SizedBox(height: 18),
+          GalleryTiles(
+            title: _visits.isEmpty ? l.styleExampleCaption : l.galleryLooks,
+            entries: entries,
+            countLabel: l.previewCount,
+          ),
+        ]),
+      );
+  }
+
   /// 폴더 구성 화면: 이름 조각 고르기, 갤러리에서 보일 모습, 실제 폴더 경로, 정리될 사진.
   Future<void> _openRules(AppLocalizations l) => Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => StatefulBuilder(builder: (c, setPage) {
-            final parts = _pattern.parts;
             final entries = planFolders(_pattern, _mockVisits(), citySub: _citySub);
             final total = _visits.fold<int>(0, (n, v) => n + v.photos.length);
-            // 이름 조각마다 다른 파스텔 색(날짜=스킨 색, 국기=민트, 나라=하늘, 도시=베이지).
-            Color partColor(FolderPart p) => switch (p) {
-                  FolderPart.date => Pin.accent,
-                  FolderPart.flag => Pin.mintChip,
-                  FolderPart.country => Pin.blueChip,
-                  FolderPart.city => const Color(0xFFD9B98F),
-                };
             return Scaffold(
               appBar: AppBar(
                 titleSpacing: 0,
@@ -1405,65 +1647,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                     child: Text(l.rulesTitle,
                         style: Theme.of(c).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, fontSize: 24)),
                   ),
-                  DashedCard(
-                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Row(children: [
-                        Expanded(
-                          child: Text(l.styleTitle,
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
-                        ),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor: Pin.cardHi,
-                            foregroundColor: Pin.text,
-                            side: const BorderSide(color: Pin.edge),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          icon: const Icon(Icons.refresh_rounded, size: 17),
-                          label: Text(l.styleReset),
-                          onPressed: _pattern == _defaultPattern
-                              ? null
-                              : () async {
-                                  await _setPattern(_defaultPattern);
-                                  setPage(() {});
-                                },
-                        ),
-                      ]),
-                      const SizedBox(height: 6),
-                      Text(l.styleBuildHint, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
-                      const SizedBox(height: 14),
-                      Wrap(spacing: 8, runSpacing: 10, children: [
-                        for (final p in FolderPart.values)
-                          PillChip(
-                            label: _partLabel(p, l),
-                            selected: parts.contains(p),
-                            color: partColor(p),
-                            outline: false,
-                            leading: parts.contains(p)
-                                ? Container(
-                                    width: 24,
-                                    height: 24,
-                                    alignment: Alignment.center,
-                                    decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                                    child: Text('${parts.indexOf(p) + 1}',
-                                        style: TextStyle(color: partColor(p), fontWeight: FontWeight.w800, fontSize: 12.5)),
-                                  )
-                                : null,
-                            onTap: () {
-                              _togglePart(p);
-                              setPage(() {});
-                            },
-                          ),
-                      ]),
-                      const SizedBox(height: 18),
-                      GalleryTiles(
-                        title: _visits.isEmpty ? l.styleExampleCaption : l.galleryLooks,
-                        entries: entries,
-                        countLabel: l.previewCount,
-                      ),
-                    ]),
-                  ),
+                  _rulesCard(c, l, () => setPage(() {})),
                   const SizedBox(height: 14),
                   FolderPathRows(entries: entries, root: _organizer.appFolder),
                   if (_visits.isNotEmpty) ...[
@@ -1493,10 +1677,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       );
 
   /// 정리될 사진 몇 장을 가로로.
-  Widget _resultStrip(AppLocalizations l, int total) {
+  Widget _resultStrip(AppLocalizations l, int total, {double height = 150, double? single}) {
     final ids = [for (final v in _visits) ...v.photos.map((p) => p.id)].take(8).toList();
     return SizedBox(
-      height: 150,
+      height: height,
       child: Stack(children: [
         ListView.separated(
           scrollDirection: Axis.horizontal,
@@ -1505,7 +1689,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           itemBuilder: (c, i) => ClipRRect(
             borderRadius: BorderRadius.circular(16),
             child: SizedBox(
-              width: ids.length == 1 ? MediaQuery.of(c).size.width - 32 : 150,
+              width: ids.length == 1 ? (single ?? MediaQuery.of(c).size.width - 32) : height,
               child: AssetThumb(_byId(ids[i]).asset, quality: 500),
             ),
           ),
@@ -1661,6 +1845,44 @@ class _Logo extends StatelessWidget {
   }
 }
 
+
+/// 넓은 화면 헤더 가운데 탭 한 개: 고르면 굵은 글씨와 아래 스킨 색 밑줄.
+class _TopTab extends StatelessWidget {
+  const _TopTab({required this.label, required this.selected, required this.onTap});
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: IntrinsicWidth(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Center(
+                  child: Text(label,
+                      style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                          color: selected ? Pin.text : Pin.sub)),
+                ),
+              ),
+            ),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              height: 3,
+              margin: const EdgeInsets.symmetric(horizontal: 6),
+              decoration: BoxDecoration(
+                color: selected ? Pin.accent : Colors.transparent,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ]),
+        ),
+      );
+}
 
 /// 위쪽 모드 아이콘 한 개. 고른 모드는 베이지 동그라미 위에 스킨 색으로 보인다.
 class _ModeDot extends StatelessWidget {

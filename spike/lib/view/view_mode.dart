@@ -95,6 +95,9 @@ class ViewMode extends StatefulWidget {
     required this.onOrganize,
     required this.onCoverChanged,
     required this.onRouteChanged,
+    this.wide = false,
+    this.tab = 0,
+    this.onTab,
   });
 
   final List<ViewTrip> trips;
@@ -104,6 +107,11 @@ class ViewMode extends StatefulWidget {
   final VoidCallback onOrganize;
   final void Function(ViewTrip trip, String photoId) onCoverChanged;
   final ValueChanged<bool> onRouteChanged;
+
+  /// 태블릿·펼친 폴드: 탭은 위쪽 헤더가 고르고, 화면은 좌우 두 칸으로.
+  final bool wide;
+  final int tab;
+  final ValueChanged<int>? onTab;
 
   @override
   State<ViewMode> createState() => _ViewModeState();
@@ -271,6 +279,18 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
   }
 
   void _openStamp(_Stamp s) {
+    if (widget.wide) {
+      widget.onTab?.call(0);
+      setState(() {
+        _focusCountry = s.cc;
+        _focusCity = null;
+      });
+      // 지도가 새로 그려진 다음 그 나라로 맞춘다.
+      Future.delayed(const Duration(milliseconds: 600), () {
+        if (mounted) _mapKey.currentState?.fit(_pinsOf(_cities.where((c) => c.cc == s.cc)));
+      });
+      return;
+    }
     _tabs.animateTo(0);
     _goCountry(s.cc);
   }
@@ -361,6 +381,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     for (final t in [...widget.trips]..sort((a, b) => a.start.compareTo(b.start))) {
       countries.putIfAbsent(t.cc, () => t.country);
     }
+    if (widget.wide) return _wideBody(l, countries);
     return Column(children: [
       // 나라 칩
       SizedBox(
@@ -380,32 +401,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
         alignment: Alignment.centerRight,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
-          child: Container(
-            padding: const EdgeInsets.only(left: 16, right: 8),
-            decoration: BoxDecoration(
-              color: Pin.card,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: Pin.glassLine),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<ViewSort>(
-                value: _sort,
-                isDense: true,
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                borderRadius: BorderRadius.circular(16),
-                dropdownColor: Pin.card,
-                icon: const Icon(Icons.arrow_drop_down, color: Pin.text, size: 22),
-                style: const TextStyle(color: Pin.text, fontWeight: FontWeight.w700, fontSize: 13.5, fontFamily: 'Pretendard'),
-                items: [
-                  DropdownMenuItem(value: ViewSort.date, child: Text(l.sortDate)),
-                  DropdownMenuItem(value: ViewSort.recent, child: Text(l.sortRecent)),
-                  DropdownMenuItem(value: ViewSort.most, child: Text(l.sortMost)),
-                  DropdownMenuItem(value: ViewSort.name, child: Text(l.sortName)),
-                ],
-                onChanged: _setSort,
-              ),
-            ),
-          ),
+          child: _sortPill(l),
         ),
       ),
       Padding(
@@ -433,6 +429,195 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
         ]),
       ),
     ]);
+  }
+
+
+  /// 정렬 고르기(오른쪽 알약).
+  Widget _sortPill(AppLocalizations l) => Container(
+        padding: const EdgeInsets.only(left: 16, right: 8),
+        decoration: BoxDecoration(
+          color: Pin.card,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: Pin.glassLine),
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<ViewSort>(
+            value: _sort,
+            isDense: true,
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            borderRadius: BorderRadius.circular(16),
+            dropdownColor: Pin.card,
+            icon: const Icon(Icons.arrow_drop_down, color: Pin.text, size: 22),
+            style: const TextStyle(color: Pin.text, fontWeight: FontWeight.w700, fontSize: 13.5, fontFamily: 'Pretendard'),
+            items: [
+              DropdownMenuItem(value: ViewSort.date, child: Text(l.sortDate)),
+              DropdownMenuItem(value: ViewSort.recent, child: Text(l.sortRecent)),
+              DropdownMenuItem(value: ViewSort.most, child: Text(l.sortMost)),
+              DropdownMenuItem(value: ViewSort.name, child: Text(l.sortName)),
+            ],
+            onChanged: _setSort,
+          ),
+        ),
+      );
+
+  // ---------- 넓은 화면(태블릿·펼친 폴드) ----------
+
+  /// 좌우 두 칸. 지도·폴더·사진 탭은 왼쪽에 여행 목록, 나라 스탬프 탭은 왼쪽에 스탬프와 오른쪽에 폴더 나무.
+  Widget _wideBody(AppLocalizations l, Map<String, String> countries) {
+    final w = MediaQuery.sizeOf(context).width;
+    final tab = widget.tab.clamp(0, 3);
+    final leftW = (w * (tab == 2 ? 0.46 : 0.37)).clamp(300.0, tab == 2 ? 520.0 : 440.0).toDouble();
+    final Widget left;
+    final Widget right;
+    switch (tab) {
+      case 0:
+        left = _wideLeft(l, countries, withCities: true);
+        right = LayoutBuilder(builder: (c, box) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: _map(l, (box.maxHeight - 80).clamp(240.0, 2000.0).toDouble()),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 10, 22, 14),
+              child: Text(l.mapZoomHint, maxLines: 3, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.5)),
+            ),
+          ]);
+        });
+      case 1:
+        left = _wideLeft(l, countries);
+        right = _foldersTab(l);
+      case 2:
+        left = _stampsTab(l, cols: 1, route: false);
+        right = _foldersTab(l);
+      default:
+        left = _wideLeft(l, countries);
+        right = _photosTab(l, cols: w - leftW > 760 ? 4 : 3);
+    }
+    return Column(children: [
+      if (widget.busy) const LinearProgressIndicator(minHeight: 2),
+      Expanded(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SizedBox(width: leftW, child: left),
+          const VerticalDivider(width: 1, thickness: 1, color: Pin.line),
+          Expanded(child: right),
+        ]),
+      ),
+    ]);
+  }
+
+  /// 왼쪽 칸: 나라 칩 + 정렬, 지도에 기록된 앨범(여행), 지도 탭이면 도시 목록.
+  Widget _wideLeft(AppLocalizations l, Map<String, String> countries, {bool withCities = false}) {
+    final trips = _trips;
+    final cities = _cities;
+    final raw = _focusCity?.photos ??
+        (_focusCountry == null ? null : [for (final c in cities.where((c) => c.cc == _focusCountry)) ...c.photos]);
+    final shown = (!withCities || raw == null || raw.isEmpty) ? null : raw;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 16, 10),
+        child: Row(children: [
+          Expanded(
+            child: SizedBox(
+              height: 42,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  _chip(l.filterAll, _country == null, () => _pickCountry(null)),
+                  for (final e in countries.entries)
+                    _chip('${flagEmoji(e.key)} ${e.value}', _country == e.key, () => _pickCountry(e.key)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _sortPill(l),
+        ]),
+      ),
+      const Divider(height: 1, indent: 20, endIndent: 20, color: Pin.line),
+      Expanded(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(2, 0, 2, 12),
+              child: Text(l.wideAlbums, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+            ),
+            for (final t in trips) ...[
+              _tripTile(t, l),
+              const SizedBox(height: 12),
+            ],
+            if (withCities) ...[
+              if (shown != null) ...[
+                const SizedBox(height: 4),
+                _focusHeader(l, shown),
+                _grid(shown.take(12).toList(), all: shown, cols: 3),
+                if (shown.length > 12)
+                  Align(
+                    alignment: Alignment.center,
+                    child: TextButton(onPressed: () => _view(shown, 12), child: Text(l.seeAll(shown.length))),
+                  ),
+                const SizedBox(height: 8),
+              ],
+              Card(
+                margin: EdgeInsets.zero,
+                child: Column(children: [
+                  for (var i = 0; i < cities.length; i++) ...[
+                    if (i > 0) const Divider(height: 1, indent: 60, color: Pin.line),
+                    _cityRow(cities[i], l),
+                  ],
+                ]),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ]);
+  }
+
+  /// 왼쪽 칸의 여행 한 줄: 표지 사진, 이름, 기간, 장수.
+  Widget _tripTile(ViewTrip t, AppLocalizations l) {
+    final cover = t.photos.firstWhere((p) => p.id == t.coverId, orElse: () => t.photos.first);
+    final dates = '${_ymd(t.start)} ~ ${_ymd(t.end)}';
+    final on = _focusCountry == t.cc && _focusCity == null;
+    return Material(
+      color: on ? Pin.cardHi : Pin.card,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () {
+          if (widget.tab == 0) {
+            _goCountry(t.cc);
+          } else {
+            _pickCountry(t.cc);
+          }
+        },
+        child: DashedCard(
+          padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+          color: Colors.transparent,
+          child: Row(children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: SizedBox(width: 76, height: 76, child: AssetThumb(cover.asset, quality: 300)),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(l.tripCardTitle('${t.start.year}', t.country),
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5)),
+                const SizedBox(height: 4),
+                Text(dates, style: const TextStyle(color: Pin.sub, fontSize: 13)),
+                Text(l.previewCount(t.photos.length), style: const TextStyle(color: Pin.sub, fontSize: 13)),
+              ]),
+            ),
+            const Icon(Icons.chevron_right, color: Pin.sub),
+          ]),
+        ),
+      ),
+    );
   }
 
   Widget _chip(String label, bool on, VoidCallback onTap) => Padding(
@@ -470,16 +655,28 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
         ],
       );
 
+  List<MapPinData> get _route => widget.showRoute
+      ? [
+          for (final p in [for (final t in widget.trips.where((t) => _country == null || t.cc == _country)) ...t.photos]
+            ..sort((a, b) => a.takenAt.compareTo(b.takenAt)))
+            MapPinData(p.lat, p.lon, ''),
+        ]
+      : const <MapPinData>[];
+
+  Widget _map(AppLocalizations l, double height, {List<_City>? cities, List<MapPinData>? route}) => PinMap(
+        key: _mapKey,
+        pins: _pinsOf(cities ?? _cities),
+        route: route ?? _route,
+        lang: Localizations.localeOf(context).languageCode,
+        offlineText: l.mapOffline,
+        height: height,
+        thumb: _thumb,
+      );
+
   // 지도 앨범
   Widget _mapTab(AppLocalizations l) {
     final cities = _cities;
-    final route = widget.showRoute
-        ? [
-            for (final p in [for (final t in widget.trips.where((t) => _country == null || t.cc == _country)) ...t.photos]
-              ..sort((a, b) => a.takenAt.compareTo(b.takenAt)))
-              MapPinData(p.lat, p.lon, ''),
-          ]
-        : const <MapPinData>[];
+    final route = _route;
     final raw = _focusCity?.photos ??
         (_focusCountry == null ? null : [for (final c in cities.where((c) => c.cc == _focusCountry)) ...c.photos]);
     final shown = (raw == null || raw.isEmpty) ? null : raw;
@@ -488,15 +685,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
       children: [
-        PinMap(
-          key: _mapKey,
-          pins: _pinsOf(cities),
-          route: route,
-          lang: Localizations.localeOf(context).languageCode,
-          offlineText: l.mapOffline,
-          height: MediaQuery.of(context).size.height * 0.42,
-          thumb: _thumb,
-        ),
+        _map(l, MediaQuery.of(context).size.height * 0.42, cities: cities, route: route),
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 10, 4, 12),
           child: Text(l.mapZoomHint, style: const TextStyle(color: Pin.sub, fontSize: 12.5, height: 1.5)),
@@ -600,12 +789,12 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     );
   }
 
-  Widget _grid(List<ViewPhoto> photos, {required List<ViewPhoto> all}) => GridView.builder(
+  Widget _grid(List<ViewPhoto> photos, {required List<ViewPhoto> all, int? cols}) => GridView.builder(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
         padding: EdgeInsets.zero,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: MediaQuery.of(context).size.width > 700 ? 4 : 2,
+          crossAxisCount: cols ?? (MediaQuery.of(context).size.width > 700 ? 4 : 2),
           mainAxisSpacing: 8,
           crossAxisSpacing: 8,
         ),
@@ -769,7 +958,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
   }
 
   // 나라 스탬프: 톱니 우표 카드 + 큰 사진 + TRAVEL MEMORIES 소인.
-  Widget _stampsTab(AppLocalizations l) {
+  Widget _stampsTab(AppLocalizations l, {int? cols, bool route = true}) {
     final stamps = _stamps;
     final wide = MediaQuery.of(context).size.width > 700;
     return ListView(
@@ -783,7 +972,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: wide ? 2 : 1,
+            crossAxisCount: cols ?? (wide ? 2 : 1),
             mainAxisSpacing: 16,
             crossAxisSpacing: 16,
             mainAxisExtent: 360,
@@ -791,8 +980,10 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
           itemCount: stamps.length,
           itemBuilder: (c, i) => _stampCard(stamps[i], l),
         ),
-        const SizedBox(height: 14),
-        _routeRow(l),
+        if (route) ...[
+          const SizedBox(height: 14),
+          _routeRow(l),
+        ],
       ],
     );
   }
@@ -891,13 +1082,13 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
   }
 
   // 사진 목록
-  Widget _photosTab(AppLocalizations l) {
+  Widget _photosTab(AppLocalizations l, {int? cols}) {
     final photos = _photos;
     final wide = MediaQuery.of(context).size.width > 700;
     return GridView.builder(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: wide ? 4 : 2,
+        crossAxisCount: cols ?? (wide ? 4 : 2),
         mainAxisSpacing: 12,
         crossAxisSpacing: 12,
         childAspectRatio: 0.7,

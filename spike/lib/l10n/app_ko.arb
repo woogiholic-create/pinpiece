@@ -221,5 +221,8 @@
   "settingsLoose": "위치 없는 사진",
   "looseModeBatch": "한 번에 확인",
   "looseModeEach": "사진마다 확인",
-  "looseModeHint": "정리할 때 찍은 날짜로 여행 폴더를 찾아 드려요. 확인한 사진만 넣어요."
+  "looseModeHint": "정리할 때 찍은 날짜로 여행 폴더를 찾아 드려요. 확인한 사진만 넣어요.",
+  "wideAlbums": "지도에 기록된 앨범",
+  "wideNothingPicked": "아직 분류할 사진이 선택되지 않았어요.",
+  "tripCardTitle": "{year} {country} 여행"
 }
