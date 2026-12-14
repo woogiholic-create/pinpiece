@@ -260,5 +260,7 @@
   "renameQuickAll": "바꿀 수 있는 폴더 {n}개 모두 보기",
   "renameQuickLess": "접기",
   "renameQuickSkipped": "PinPiece 폴더 {n}개는 이름에서 날짜·나라를 읽지 못해 그대로 둬요.",
-  "renameReading": "폴더 이름을 읽는 중이에요"
+  "renameReading": "폴더 이름을 읽는 중이에요",
+  "devTrip": "여행자 모드 켜기 (시험 중)",
+  "devTripHint": "켜면 위쪽에 여행자 모드 버튼이 생기고, 앱을 열 때 여행 기간에 카메라로 찍은 사진을 모아요."
 }

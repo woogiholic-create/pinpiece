@@ -134,6 +134,10 @@ Future<TripResult> collectTrip(TripPlan t, TripStore ts, Organizer organizer,
       if (done.contains(a.id)) continue;
       // 이미 여행 폴더 안에 있는 사진(우리가 복사해 둔 것)은 다시 모으지 않는다.
       if (Platform.isAndroid && (a.relativePath ?? '').contains('/${t.folder}/')) continue;
+      // 카메라로 찍은 사진만. 캡처, 메신저로 받은 사진, 내려받거나 복사한 사진은 뺀다.
+      if (!isCameraPhoto(relativePath: a.relativePath, title: await a.titleAsync, isIos: Platform.isIOS, iosSubtype: a.subtype)) {
+        continue;
+      }
       picked.add(a);
     }
   }
@@ -161,4 +165,20 @@ Future<TripResult> collectTrip(TripPlan t, TripStore ts, Organizer organizer,
   }
   await ts.addDone(picked.map((a) => a.id));
   return TripResult(picked.length, detail: detail);
+}
+
+/// 이 기기 카메라로 찍은 사진인지.
+/// - 안드로이드: DCIM 아래(카메라 폴더)만. DCIM/Screenshots 같은 캡처 폴더와 Pictures/KakaoTalk, Download 등은 뺀다.
+/// - 파일 이름이 캡처(Screenshot, 스크린샷)면 뺀다.
+/// - 아이폰: 앨범 경로가 없어 캡처(사진 종류 표시)만 뺀다.
+bool isCameraPhoto({String? relativePath, String? title, bool isIos = false, int iosSubtype = 0}) {
+  final name = (title ?? '').toLowerCase();
+  if (name.contains('screenshot') || name.contains('스크린샷') || name.contains('screen_') || name.startsWith('capture')) {
+    return false;
+  }
+  if (isIos) return iosSubtype & 4 == 0; // PHAssetMediaSubtype.photoScreenshot
+  final rel = (relativePath ?? '').toLowerCase();
+  if (!rel.startsWith('dcim/')) return false;
+  const notCamera = ['screenshot', 'screen record', 'screenrecord', 'capture', 'kakaotalk', 'download', 'edited'];
+  return !notCamera.any(rel.contains);
 }

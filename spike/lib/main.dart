@@ -106,6 +106,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   TripStore? _trips;
   TripPlan? _trip;
   bool _collecting = false;
+  bool _devTrip = false; // 개발자 메뉴: 여행자 모드(시험 중) 켜기. 끄면 모드 버튼도 숨고 저절로 모으지도 않는다.
+
+  List<UiMode> get _modes => [UiMode.view, UiMode.organize, if (_devTrip) UiMode.trip];
   DateTime? _customStart;
   DateTime? _customEnd;
   bool _scanned = false;
@@ -149,6 +152,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final rule = await s.setting('folder_rule');
     final depth = await s.setting('folder_depth');
     final mode = await s.setting('ui_mode');
+    final devTrip = await s.setting('dev_trip') == '1';
     final citySub = await s.setting('city_subfolder') == '1';
     final route = await s.setting('show_route') == '1';
     final looseConfirm = await s.setting('loose_confirm');
@@ -168,7 +172,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _pattern = (FolderPattern.decode(pattern) ??
               FolderStyle.values.firstWhere((f) => f.name == style, orElse: () => legacyStyle(rule, depth)).pattern)
           .copyWith(countryParent: false);
-      _mode = UiMode.values.firstWhere((m) => m.name == mode, orElse: () => UiMode.view);
+      _devTrip = devTrip;
+      _mode = _modes.firstWhere((m) => m.name == mode, orElse: () => UiMode.view);
       _citySub = citySub;
       _showRoute = route;
       _looseConfirm = looseConfirm == 'each' ? LooseConfirm.each : LooseConfirm.batch;
@@ -266,7 +271,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   /// 여행 모드: 앱을 열거나 앱으로 돌아올 때 여행 기간에 찍은 새 사진을 모은다.
   Future<void> _collectTrip() async {
     final t = _trip, ts = _trips;
-    if (t == null || ts == null || _collecting || !t.enabled) return;
+    if (!_devTrip || t == null || ts == null || _collecting || !t.enabled) return;
     _collecting = true;
     try {
       final r = await collectTrip(t, ts, _organizer);
@@ -898,6 +903,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 subtitle: Text(l.devMenuHint),
                 shape: const Border(),
                 children: [
+                  SwitchListTile(
+                    secondary: const Icon(Icons.luggage_outlined),
+                    title: Text(l.devTrip),
+                    subtitle: Text(l.devTripHint),
+                    value: _devTrip,
+                    onChanged: (v) async {
+                      both(() {
+                        _devTrip = v;
+                        if (!v && _mode == UiMode.trip) _mode = UiMode.view;
+                      });
+                      await _store?.setSetting('dev_trip', v ? '1' : '0');
+                      await _store?.setSetting('ui_mode', _mode.name);
+                    },
+                  ),
                   ListTile(
                     leading: const Icon(Icons.copy_all),
                     title: Text(l.copyLog),
@@ -972,7 +991,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               border: Border.all(color: Pin.glassLine),
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              for (final m in UiMode.values)
+              for (final m in _modes)
                 _ModeDot(
                   icon: _modeIcons[m]!,
                   tooltip: labels[m]!,
@@ -1092,7 +1111,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   border: Border.all(color: Pin.glassLine),
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  for (final m in UiMode.values)
+                  for (final m in _modes)
                     _ModeDot(
                       icon: _modeIcons[m]!,
                       tooltip: labels[m]!,

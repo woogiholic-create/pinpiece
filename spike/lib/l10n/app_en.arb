@@ -576,5 +576,7 @@
       }
     }
   },
-  "renameReading": "Reading folder names"
+  "renameReading": "Reading folder names",
+  "devTrip": "Turn on travel mode (testing)",
+  "devTripHint": "Adds the travel mode button at the top and gathers camera photos from your trip dates when the app opens."
 }
