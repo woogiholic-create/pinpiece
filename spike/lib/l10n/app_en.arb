@@ -311,5 +311,7 @@
       }
     }
   },
-  "coverHint": "Tap a photo to make it the cover"
+  "coverHint": "Tap a photo to make it the cover",
+  "mapHelp": "Pinch or use the + / - buttons to zoom, and drag to move. More country and city names appear as you zoom in. Tap a country below to see the photos you took there.",
+  "mapCredit": "Map data: Natural Earth (public domain)"
 }

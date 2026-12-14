@@ -77,10 +77,11 @@ class _Tile extends StatelessWidget {
         child: Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(compact ? 12 : 16),
+            border: Border.all(color: color.withValues(alpha: 0.45)),
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [color.withValues(alpha: 0.55), color],
+              colors: [color.withValues(alpha: 0.35), Pin.cardHi],
             ),
           ),
           alignment: Alignment.center,

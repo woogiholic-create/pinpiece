@@ -46,8 +46,9 @@ class SpikeApp extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
       supportedLocales: AppLocalizations.supportedLocales,
-      theme: pinTheme(Brightness.light),
-      darkTheme: pinTheme(Brightness.dark),
+      theme: pinTheme(),
+      darkTheme: pinTheme(),
+      themeMode: ThemeMode.dark,
       home: const ScanPage(),
     );
   }
@@ -879,7 +880,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerRight,
-            child: FilledButton.tonalIcon(
+            child: OutlinedButton.icon(
               icon: const Icon(Icons.refresh),
               label: Text(_scanned ? l.reloadPhotos : l.loadPhotos),
               onPressed: _busy ? null : _scan,
@@ -956,8 +957,27 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
           ]),
         ),
         const SizedBox(height: 8),
-        Text(l.helloTitle,
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.5)),
+        // 앞의 두 단어는 하늘색에 노란 밑줄로 강조
+        Builder(builder: (context) {
+          final words = l.helloTitle.split(' ');
+          final head = words.take(2).join(' ');
+          final tail = words.length > 2 ? ' ${words.skip(2).join(' ')}' : '';
+          return Text.rich(
+            TextSpan(children: [
+              TextSpan(
+                text: head,
+                style: TextStyle(
+                  color: Pin.skyText,
+                  decoration: TextDecoration.underline,
+                  decorationColor: Pin.yellow.withValues(alpha: 0.55),
+                  decorationThickness: 3,
+                ),
+              ),
+              TextSpan(text: tail),
+            ]),
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900, letterSpacing: -0.5, height: 1.3),
+          );
+        }),
         const SizedBox(height: 6),
         Text(l.helloSub, style: TextStyle(color: scheme.onSurfaceVariant, height: 1.45)),
       ]),
