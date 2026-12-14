@@ -188,3 +188,9 @@ flutter run           # 폰을 연결한 상태
 - 지도 앨범: 사진 말풍선 핀, 하얀 +/− 알약과 나침반, 확대 안내. 나라 스탬프: 큰 표지 카드 + "n장 수집" + 여행 폴더 줄 + 이동 경로 스위치.
 - 아래 모드 탭 바(지도·정리·여행·설정).
 - 로고·런처 아이콘: `python3 tools/make_icons.py`(Pillow)로 그려 `spike/assets/logo.png`, `spike/native/android/res/`에 둔다. 빌드 때 `make_apk.py`가 복사하고 앱 이름을 PinPiece로 바꾼다.
+
+## 업데이트 설치(서명)
+
+- 테스트 빌드는 늘 `spike/native/android/pinpiece-test.keystore`(테스트 전용 키, 비밀번호 android)로 서명한다. 그래서 새 APK를 기존 앱 위에 업데이트로 설치할 수 있다.
+- versionCode 는 GitHub 빌드 번호 + 100 으로 매번 올라간다(직접 빌드할 때는 `--build-number`).
+- 스토어 출시용 키는 따로 만들어 저장소 밖(비밀 저장소)에 둔다.

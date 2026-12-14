@@ -146,6 +146,50 @@ def copy_icons():
         open(path, "w", encoding="utf-8").write(s2)
 
 
+def patch_signing():
+    """매 빌드 같은 테스트 키로 서명한다(키가 바뀌면 폰에서 '업데이트'로 설치가 안 된다).
+    키: spike/native/android/pinpiece-test.keystore (테스트 전용. 스토어 출시 키는 따로 만들어 저장소 밖에 둔다)."""
+    ks = os.path.join(SPIKE, "native", "android", "pinpiece-test.keystore")
+    if not os.path.exists(ks):
+        return
+    ks_path = ks.replace("\\", "/")
+    for name in ("build.gradle.kts", "build.gradle"):
+        path = os.path.join(SPIKE, "android", "app", name)
+        if not os.path.exists(path):
+            continue
+        s = open(path, encoding="utf-8").read()
+        if "pinpiece-test.keystore" in s:
+            return
+        if name.endswith("kts"):
+            block = (
+                '    signingConfigs {\n'
+                '        getByName("debug") {\n'
+                f'            storeFile = file("{ks_path}")\n'
+                '            storePassword = "android"\n'
+                '            keyAlias = "androiddebugkey"\n'
+                '            keyPassword = "android"\n'
+                '        }\n'
+                '    }\n'
+            )
+        else:
+            block = (
+                '    signingConfigs {\n'
+                '        debug {\n'
+                f"            storeFile file('{ks_path}')\n"
+                "            storePassword 'android'\n"
+                "            keyAlias 'androiddebugkey'\n"
+                "            keyPassword 'android'\n"
+                '        }\n'
+                '    }\n'
+            )
+        s2 = re.sub(r"(\nandroid\s*\{\n)", lambda m: m.group(1) + block, s, count=1)
+        if s2 == s:
+            sys.exit("android/app/build.gradle 에 서명 설정을 넣지 못했어요.")
+        open(path, "w", encoding="utf-8").write(s2)
+        print(f"서명: 고정 테스트 키 ({name})")
+        return
+
+
 def patch_min_sdk():
     for name in ("build.gradle.kts", "build.gradle"):
         path = os.path.join(SPIKE, "android", "app", name)
@@ -166,6 +210,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--geonames", help="cities1000.txt 등이 있는 폴더")
     ap.add_argument("--release", action="store_true", help="debug 대신 release APK (디버그 서명)")
+    ap.add_argument("--build-number", help="안드로이드 versionCode(올릴수록 새 버전)")
     a = ap.parse_args()
 
     if shutil.which("flutter") is None:
@@ -206,12 +251,19 @@ def main():
     patch_manifest()
     copy_icons()
     patch_min_sdk()
+    patch_signing()
 
     get_fonts()
     run(["flutter", "pub", "get"])
     run(["flutter", "gen-l10n"])
     run(["flutter", "analyze", "--no-fatal-infos", "--no-fatal-warnings"])
-    run(["flutter", "build", "apk", "--release" if a.release else "--debug"])
+    build = ["flutter", "build", "apk", "--release" if a.release else "--debug"]
+    # 버전 번호(versionCode)는 GitHub 빌드 번호로 매번 올린다. 직접 빌드할 때는 --build-number 로.
+    num = a.build_number or os.environ.get("GITHUB_RUN_NUMBER")
+    if num:
+        build.append(f"--build-number={int(num) + 100}")
+        print(f"버전 번호(versionCode): {int(num) + 100}")
+    run(build)
     kind = "release" if a.release else "debug"
     apk = os.path.join(SPIKE, "build", "app", "outputs", "flutter-apk", f"app-{kind}.apk")
     print(f"\n완료: {apk}\n이 파일을 폰으로 옮겨 설치하세요.")
