@@ -1,0 +1,355 @@
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+import '../geo/city_db.dart';
+import '../l10n/gen/app_localizations.dart';
+import '../ui/palette.dart';
+import '../view/asset_thumb.dart';
+import 'folder_rename.dart';
+import 'folder_rules.dart';
+import 'storage_channel.dart';
+
+/// 갤러리에 이미 있는 폴더 하나.
+class _Folder {
+  _Folder(this.path, this.rel, this.count, this.cover);
+  final AssetPathEntity path;
+  final String rel; // 'Pictures/여행사진/26.12_스위스/'
+  final int count;
+  final AssetEntity cover;
+  String get name => folderLeaf(rel);
+  bool get app => isAppFolder(rel);
+
+  String? suggested; // 지금 폴더 구성으로 만든 이름(위치 있는 사진이 없으면 null)
+  String? custom; // 사용자가 직접 고친 이름
+  bool loading = false;
+  bool loaded = false;
+  bool on = false;
+  String? get target {
+    final t = custom ?? suggested;
+    if (t == null) return null;
+    final s = sanitize(t);
+    return s.isEmpty ? null : s;
+  }
+
+  bool get changes => target != null && target != name;
+}
+
+/// 이미 정리한 폴더의 이름만 바꾸는 화면. 사진은 그대로 두고 맨 끝 폴더 이름만 바뀐다.
+/// 새 이름은 지금 폴더 구성(조각 순서·이름 언어)으로 만들고, 눌러서 직접 고칠 수도 있다.
+/// 안드로이드만: 사진 경로(RELATIVE_PATH)를 새 폴더로 바꾼다. 시스템 확인 창은 한 번.
+class RenameFoldersPage extends StatefulWidget {
+  const RenameFoldersPage({super.key, required this.pattern, required this.lang});
+  final FolderPattern pattern;
+  final String lang;
+
+  @override
+  State<RenameFoldersPage> createState() => _RenameFoldersPageState();
+}
+
+class _RenameFoldersPageState extends State<RenameFoldersPage> {
+  List<_Folder>? _folders;
+  bool _showOther = false;
+  bool _busy = false;
+  CityDb? _db;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (!Platform.isAndroid) {
+      setState(() => _folders = const []);
+      return;
+    }
+    final perm = await PhotoManager.requestPermissionExtend();
+    if (!perm.hasAccess) {
+      if (mounted) setState(() => _folders = const []);
+      return;
+    }
+    final paths = await PhotoManager.getAssetPathList(type: RequestType.image, hasAll: false);
+    final list = <_Folder>[];
+    for (final p in paths) {
+      final n = await p.assetCountAsync;
+      if (n == 0) continue;
+      final first = await p.getAssetListRange(start: 0, end: 1);
+      if (first.isEmpty) continue;
+      final rel = first.first.relativePath;
+      if (rel == null || rel.isEmpty) continue;
+      list.add(_Folder(p, rel.endsWith('/') ? rel : '$rel/', n, first.first));
+    }
+    list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    if (!mounted) return;
+    setState(() => _folders = list);
+    // PinPiece 폴더는 처음부터 골라 두고 새 이름을 만든다.
+    for (final f in list.where((f) => f.app)) {
+      f.on = true;
+      await _suggest(f);
+    }
+  }
+
+  Future<void> _suggest(_Folder f) async {
+    if (f.loaded || f.loading) return;
+    setState(() => f.loading = true);
+    final db = _db ??= await CityDb.open();
+    final assets = await f.path.getAssetListRange(start: 0, end: math.min(f.count, 300));
+    final shots = <FolderShot>[];
+    for (final a in assets) {
+      final ll = await a.latlngAsync();
+      final lat = ll?.latitude ?? 0;
+      final lon = ll?.longitude ?? 0;
+      final pl = (lat != 0 || lon != 0) ? await db.nearest(lat, lon, lang: widget.lang) : null;
+      shots.add(pl == null
+          ? FolderShot(a.createDateTime)
+          : FolderShot(a.createDateTime, cc: pl.countryCode, country: pl.countryName, city: pl.cityName));
+    }
+    f.suggested = suggestFolderName(widget.pattern, shots);
+    f.loading = false;
+    f.loaded = true;
+    if (mounted) setState(() {});
+  }
+
+  List<_Folder> get _selected => [for (final f in _folders ?? const <_Folder>[]) if (f.on && f.changes) f];
+
+  bool _merges(_Folder f) {
+    final to = renamedPath(f.rel, f.target!);
+    return (_folders ?? const <_Folder>[]).any((o) => !identical(o, f) && o.rel == to);
+  }
+
+  Future<void> _edit(_Folder f, AppLocalizations l) async {
+    final ctrl = TextEditingController(text: f.target ?? f.name);
+    final v = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(l.renameEditTitle),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(f.name, style: const TextStyle(color: Pin.sub, fontSize: 13)),
+          const SizedBox(height: 10),
+          TextField(controller: ctrl, autofocus: true),
+        ]),
+        actions: [
+          if (f.suggested != null)
+            TextButton(onPressed: () => Navigator.pop(c, '\u0000'), child: Text(l.renameUseSuggest)),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(l.renameCancel)),
+          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: Text(l.renameSave)),
+        ],
+      ),
+    );
+    if (v == null) return;
+    setState(() {
+      f.custom = v == '\u0000' ? null : v;
+      f.on = true;
+    });
+  }
+
+  Future<void> _apply(AppLocalizations l) async {
+    final sel = _selected;
+    if (sel.isEmpty) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(l.renameConfirmTitle),
+        content: SizedBox(
+          width: 440,
+          child: ListView(shrinkWrap: true, children: [
+            Text(l.renameConfirmHint, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
+            const SizedBox(height: 12),
+            for (final f in sel)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(f.name, style: const TextStyle(color: Pin.sub, decoration: TextDecoration.lineThrough)),
+                  Text('→ ${f.target}', style: TextStyle(color: Pin.accentDeep, fontWeight: FontWeight.w800)),
+                  if (_merges(f)) Text(l.renameMerge, style: const TextStyle(color: Pin.sub, fontSize: 12)),
+                ]),
+              ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(l.renameCancel)),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(l.renameConfirmOk)),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    String msg;
+    try {
+      final groups = <String, List<String>>{};
+      for (final f in sel) {
+        final all = await f.path.getAssetListRange(start: 0, end: f.count);
+        (groups[renamedPath(f.rel, f.target!)] ??= []).addAll(all.map((a) => a.id));
+      }
+      final n = await AndroidStorage.moveGroups(groups);
+      msg = n == null ? l.renameDeclined : l.renameDone(sel.length);
+      if (n != null) {
+        setState(() => _folders = null);
+        await _load();
+      }
+    } on PlatformException {
+      msg = l.renameFailed;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final folders = _folders;
+    final app = folders?.where((f) => f.app).toList() ?? const <_Folder>[];
+    final other = folders?.where((f) => !f.app).toList() ?? const <_Folder>[];
+    final sel = _selected;
+    Widget body;
+    if (folders == null) {
+      body = Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const CircularProgressIndicator(),
+          const SizedBox(height: 14),
+          Text(l.renameLoading, style: const TextStyle(color: Pin.sub)),
+        ]),
+      );
+    } else if (!Platform.isAndroid) {
+      body = Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Text(l.renameIosOnly, textAlign: TextAlign.center, style: const TextStyle(color: Pin.sub, fontSize: 15)),
+        ),
+      );
+    } else {
+      body = ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          DashedCard(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(l.renameHead, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5)),
+              const SizedBox(height: 6),
+              Text(l.renameHint, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.5)),
+            ]),
+          ),
+          const SizedBox(height: 16),
+          _head(l.renameAppFolders),
+          if (app.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+              child: Text(l.renameEmpty, style: const TextStyle(color: Pin.sub)),
+            ),
+          for (final f in app) _row(f, l),
+          const SizedBox(height: 10),
+          if (other.isNotEmpty) ...[
+            SwitchListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+              title: Text(l.renameShowOther(other.length), style: const TextStyle(fontWeight: FontWeight.w700)),
+              value: _showOther,
+              onChanged: (v) => setState(() => _showOther = v),
+            ),
+            if (_showOther) for (final f in other) _row(f, l),
+          ],
+        ],
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(title: Text(l.renameTitle)),
+      body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: body)),
+      bottomNavigationBar: Platform.isAndroid
+          ? Container(
+              decoration: const BoxDecoration(color: Pin.paper, border: Border(top: BorderSide(color: Pin.line))),
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 728),
+                      child: PinButton(
+                        icon: Icons.drive_file_rename_outline,
+                        label: l.renameApplyN(sel.length),
+                        onPressed: _busy || sel.isEmpty ? null : () => _apply(l),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
+    );
+  }
+
+  Widget _head(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+        child: Text(text, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+      );
+
+  Widget _row(_Folder f, AppLocalizations l) {
+    final String status;
+    if (f.loading) {
+      status = l.renameFinding;
+    } else if (f.target == null) {
+      status = f.loaded ? l.renameNoGps : '';
+    } else if (!f.changes) {
+      status = l.renameSame;
+    } else if (_merges(f)) {
+      status = l.renameMerge;
+    } else {
+      status = '';
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Pin.card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: Pin.glassLine)),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: _busy ? null : () => _edit(f, l),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 10, 8, 10),
+            child: Row(children: [
+              Checkbox(
+                value: f.on,
+                onChanged: _busy
+                    ? null
+                    : (v) {
+                        setState(() => f.on = v ?? false);
+                        if (f.on) _suggest(f);
+                      },
+              ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(width: 52, height: 52, child: AssetThumb(f.cover, quality: 200)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(f.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: f.on && f.changes ? Pin.sub : Pin.text,
+                          fontWeight: f.on && f.changes ? FontWeight.w500 : FontWeight.w800,
+                          decoration: f.on && f.changes ? TextDecoration.lineThrough : null)),
+                  if (f.changes)
+                    Text('→ ${f.target}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: Pin.accentDeep, fontWeight: FontWeight.w800, fontSize: 15)),
+                  Text(
+                    [l.previewCount(f.count), folderParent(f.rel), if (status.isNotEmpty) status].join(' · '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Pin.sub, fontSize: 12),
+                  ),
+                ]),
+              ),
+              const Icon(Icons.edit_outlined, size: 20, color: Pin.sub),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -84,6 +84,13 @@ class MainActivity : FlutterActivity() {
                     val rel = call.argument<String>("relativePath")!!
                     withConsent(ids, result, trash = false) { moveAll(ids, rel) }
                 }
+                "moveGroups" -> {
+                    // 폴더 이름 바꾸기: 여러 폴더의 사진을 각자 새 경로로. 확인 창은 한 번만.
+                    val groups = call.argument<Map<String, List<String>>>("groups")!!
+                        .mapValues { e -> e.value.map { it.toLong() } }
+                    val all = groups.values.flatten()
+                    withConsent(all, result, trash = false) { groups.entries.sumOf { moveAll(it.value, it.key) } }
+                }
                 "trash" -> {
                     val ids = call.argument<List<String>>("ids")!!.map { it.toLong() }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canManageMedia()) {

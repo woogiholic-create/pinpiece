@@ -35,6 +35,10 @@ class AndroidStorage {
       _ch.invokeMethod<String>('writeTextToTree', {'treeUri': treeUri, 'segments': segments, 'name': name, 'text': text});
 
   /// 원본을 휴지통으로(복사 후 '이동' 처리용). 시스템 확인 창이 뜬다.
+  /// 여러 묶음을 각자 새 경로로 옮긴다(키: 새 RELATIVE_PATH). 시스템 확인 창은 한 번. 거절하면 null.
+  static Future<int?> moveGroups(Map<String, List<String>> groups) =>
+      _ch.invokeMethod<int>('moveGroups', {'groups': groups});
+
   static Future<int?> trash(List<String> ids) =>
       _ch.invokeMethod<int>('trash', {'ids': ids});
 }

@@ -13,6 +13,7 @@ import 'geo/city_db.dart';
 import 'geo/visits.dart';
 import 'plan/folder_plan.dart';
 import 'plan/loose_review_page.dart';
+import 'storage/rename_page.dart';
 import 'plan/plan_page.dart';
 import 'l10n/gen/app_localizations.dart';
 import 'scan/album_picker_page.dart';
@@ -816,6 +817,19 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   ),
                 ),
               ),
+              // 이미 정리한 폴더: 사진은 그대로, 지금 폴더 구성으로 이름만 바꾸기
+              ListTile(
+                leading: const Icon(Icons.drive_file_rename_outline),
+                title: Text(l.renameEntry),
+                subtitle: Text(l.renameEntryHint),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _busy
+                    ? null
+                    : () {
+                        Navigator.pop(c);
+                        _openRename();
+                      },
+              ),
               SwitchListTile(
                 secondary: const Icon(Icons.home_outlined),
                 title: Text(l.includeHome),
@@ -1007,6 +1021,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         onTab: _setViewTab,
       );
 
+  /// 이미 정리한 폴더 이름 바꾸기(지금 폴더 구성과 폴더 이름 언어를 넘긴다).
+  Future<void> _openRename() => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => RenameFoldersPage(pattern: _pattern, lang: _folderLang)),
+      );
+
   void _setViewTab(int i) {
     setState(() => _viewTab = i);
     if (_mode != UiMode.view) _setMode(UiMode.view);
@@ -1161,6 +1181,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
               _rulesCard(context, l, () => setState(() {})),
               const SizedBox(height: 14),
               FolderPathRows(entries: entries, root: _organizer.appFolder),
+              const SizedBox(height: 12),
+              DashedButton(icon: Icons.drive_file_rename_outline, label: l.renameEntry, onPressed: _openRename),
               const SizedBox(height: 20),
               _heroCard(l),
             ] else ...[
@@ -1171,6 +1193,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                 child: Text(_busy ? l.viewLoading : l.wideNothingPicked,
                     textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
               ),
+              const SizedBox(height: 12),
+              DashedButton(icon: Icons.drive_file_rename_outline, label: l.renameEntry, onPressed: _openRename),
             ],
           ],
         ),
@@ -1650,6 +1674,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                   _rulesCard(c, l, () => setPage(() {})),
                   const SizedBox(height: 14),
                   FolderPathRows(entries: entries, root: _organizer.appFolder),
+                  const SizedBox(height: 12),
+                  DashedButton(icon: Icons.drive_file_rename_outline, label: l.renameEntry, onPressed: _openRename),
                   if (_visits.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     Text(l.resultLooks, style: Theme.of(c).textTheme.titleMedium),
