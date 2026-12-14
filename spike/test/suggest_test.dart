@@ -54,4 +54,12 @@ void main() {
     });
     expect(text, '일본 · 2025-05-12~05-16\n오사카, 교토\n\n😊 첫 가족 여행\n\n[2025-05-14] 비 오는 교토\n');
   });
+
+  test('places for a loose photo: its trip cities first, nearest city first', () {
+    final jp = visits.indexWhere((v) => v.countryCode == 'JP');
+    final p = placesFor(DateTime(2025, 5, 15, 9), visits, first: jp);
+    expect(p.first.visit, jp);
+    expect(p.first.city, '교토');
+    expect(p.map((g) => g.city).take(2), ['교토', '오사카']);
+  });
 }

@@ -12,6 +12,7 @@ import 'clues/suggest.dart';
 import 'geo/city_db.dart';
 import 'geo/visits.dart';
 import 'plan/folder_plan.dart';
+import 'plan/loose_review_page.dart';
 import 'plan/plan_page.dart';
 import 'l10n/gen/app_localizations.dart';
 import 'scan/album_picker_page.dart';
@@ -93,6 +94,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   UiMode _mode = UiMode.view;
   bool _citySub = false; // 설정 > 분류 깊이: 나라 > 도시
   bool _showRoute = false; // 설정 > 지도에 이동 경로(기본 끔)
+  LooseConfirm _looseConfirm = LooseConfirm.batch; // 위치 없는 사진 확인 방식
   List<ViewTrip>? _viewCache;
   List<String>? _pickedPhotos; // '사진 고르기'로 고른 사진만 정리할 때
   bool _manageMedia = false;
@@ -147,6 +149,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
     final mode = await s.setting('ui_mode');
     final citySub = await s.setting('city_subfolder') == '1';
     final route = await s.setting('show_route') == '1';
+    final looseConfirm = await s.setting('loose_confirm');
     final lang = await s.setting('folder_lang');
     final albums = await s.setting('scan_albums');
     final period = await s.setting('period');
@@ -166,6 +169,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       _mode = UiMode.values.firstWhere((m) => m.name == mode, orElse: () => UiMode.view);
       _citySub = citySub;
       _showRoute = route;
+      _looseConfirm = looseConfirm == 'each' ? LooseConfirm.each : LooseConfirm.batch;
       _folderLangSetting = lang ?? 'auto';
       _organizer.appFolder = rootFolderName(_folderLang);
       if (albums != null && albums.isNotEmpty) {
@@ -628,7 +632,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
       ];
 
   /// 정리 전 검토 화면에 넘길 폴더 목록. 같은 폴더로 가는 도시는 한 줄로 합친다.
-  List<PlanItem> _planItems() {
+  List<PlanItem> _planItems({List<LooseEntry> loose = const []}) {
     final all = _summaries();
     final map = <String, PlanItem>{};
     for (var i = 0; i < _visits.length; i++) {
@@ -643,11 +647,65 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
         (map[key] ??= PlanItem(key: key, defaultSegments: seg, start: v.start)).assetIds.addAll(ids);
       });
     }
+    // 위치 없는 사진 중 확인한 것: 고른 여행·도시 폴더로.
+    for (final x in loose) {
+      final g = x.picked.guess;
+      if (g.visit >= _visits.length) continue;
+      final seg = segmentsFor(_pattern, all[g.visit], g.city, all, citySub: _citySub);
+      final key = seg.join('/');
+      (map[key] ??= PlanItem(key: key, defaultSegments: seg, start: _visits[g.visit].start)).assetIds.add(x.id);
+    }
     return map.values.toList()..sort((a, b) => a.key.compareTo(b.key));
   }
 
+  /// 위치 없는 사진을 찍은 날짜로 맞춘 결과(확인 화면에 보여 줄 것).
+  List<LooseEntry> _looseEntries() {
+    final all = _summaries();
+    final out = <LooseEntry>[];
+    for (final g in _suggestions.values) {
+      final first = _visits.indexOf(g.visit);
+      if (first < 0) continue;
+      final seen = <String>{};
+      final opts = <LooseOption>[];
+      for (final p in placesFor(g.when, _visits, first: first)) {
+        final label = segmentsFor(_pattern, all[p.visit], p.city, all, citySub: _citySub).join('/');
+        if (seen.add(label)) {
+          opts.add(LooseOption(guess: p, label: label, flag: flagEmoji(_visits[p.visit].countryCode)));
+        }
+      }
+      if (opts.isEmpty) continue;
+      out.add(LooseEntry(
+        id: g.photoId,
+        asset: _byId(g.photoId).asset,
+        when: g.when,
+        reason: g.reason,
+        usedName: g.usedFileNameDate,
+        options: opts,
+      ));
+    }
+    out.sort((a, b) => a.when.compareTo(b.when));
+    return out;
+  }
+
+  Future<void> _setLooseConfirm(LooseConfirm v) async {
+    setState(() => _looseConfirm = v);
+    await _store?.setSetting('loose_confirm', v.name);
+  }
+
   Future<void> _openPlan() async {
-    final items = _planItems();
+    // 먼저 위치 없는 사진을 날짜로 맞춘 결과를 확인받는다(설정에 따라 한 번에 / 사진마다).
+    var loose = const <LooseEntry>[];
+    final entries = _looseEntries();
+    if (entries.isNotEmpty) {
+      final picked = await Navigator.push<List<LooseEntry>>(
+        context,
+        MaterialPageRoute(builder: (_) => LooseReviewPage(entries: entries, mode: _looseConfirm)),
+      );
+      if (picked == null || !mounted) return; // 뒤로 가면 정리하지 않는다
+      loose = picked;
+      _addLog('loose photos added ${loose.length}/${entries.length}');
+    }
+    final items = _planItems(loose: loose);
     await PlanPage.applySavedNames(_store, items);
     if (!mounted) return;
     final log = await Navigator.push<List<String>>(
@@ -767,6 +825,29 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
                         await _setIncludeHome(v);
                         setSheet(() {});
                       },
+              ),
+              // 위치 없는 사진(카톡·다른 폰에서 받은 사진 등)을 날짜로 맞춘 뒤 확인하는 방식
+              ListTile(
+                leading: const Icon(Icons.event_note_outlined),
+                title: Text(l.settingsLoose),
+                subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, bottom: 8),
+                    child: Text(l.looseModeHint, style: const TextStyle(fontSize: 12.5)),
+                  ),
+                  SegmentedButton<LooseConfirm>(
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(value: LooseConfirm.batch, label: Text(l.looseModeBatch)),
+                      ButtonSegment(value: LooseConfirm.each, label: Text(l.looseModeEach)),
+                    ],
+                    selected: {_looseConfirm},
+                    onSelectionChanged: (v) async {
+                      await _setLooseConfirm(v.first);
+                      setSheet(() {});
+                    },
+                  ),
+                ]),
               ),
               ListTile(
                 leading: const Icon(Icons.folder_outlined),

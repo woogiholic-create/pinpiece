@@ -19,9 +19,13 @@ class Suggestion {
     required this.city,
     required this.reason,
     required this.usedFileNameDate,
+    required this.when,
   });
 
   final String photoId;
+
+  /// 추천에 쓴 날짜(사진 정보의 찍은 시간, 또는 파일 이름 속 날짜).
+  final DateTime when;
   final Visit visit;
 
   /// 시간상 가장 가까운 위치 사진의 도시. 없으면 null(방문만 추천).
@@ -100,8 +104,44 @@ List<Suggestion> suggestForLoosePhotos(
         city: bestReason == SuggestReason.edgeOfVisit ? null : bestCity,
         reason: bestReason!,
         usedFileNameDate: useName,
+        when: t,
       ));
     }
   }
   return out;
+}
+
+/// 위치 없는 사진이 갈 수 있는 곳 하나: 여행(방문 번호)과 그 안의 도시('' = 도시 모름).
+class PlaceGuess {
+  const PlaceGuess(this.visit, this.city, this.gap);
+  final int visit;
+  final String city;
+
+  /// 그 도시에서 찍은 위치 있는 사진과 시간 차이(가장 가까운 것).
+  final Duration gap;
+}
+
+/// [t] 에 찍은 사진을 넣을 만한 곳을 그럴듯한 순서로. [first] 여행의 도시들을 먼저(시간이 가까운 순),
+/// 그다음 다른 여행을 시간이 가까운 순으로. 사용자가 "다른 폴더"를 고를 때 보여 준다.
+List<PlaceGuess> placesFor(DateTime t, List<Visit> visits, {int? first, int max = 8}) {
+  final mine = <PlaceGuess>[];
+  final others = <PlaceGuess>[];
+  for (var i = 0; i < visits.length; i++) {
+    final byCity = <String, Duration>{};
+    for (final q in visits[i].photos) {
+      final c = q.city ?? '';
+      final g = q.takenAt.difference(t).abs();
+      final old = byCity[c];
+      if (old == null || g < old) byCity[c] = g;
+    }
+    final list = [for (final e in byCity.entries) PlaceGuess(i, e.key, e.value)]
+      ..sort((a, b) => a.gap.compareTo(b.gap));
+    if (i == first) {
+      mine.addAll(list);
+    } else if (list.isNotEmpty) {
+      others.add(list.first); // 다른 여행은 가장 가까운 도시 하나만
+    }
+  }
+  others.sort((a, b) => a.gap.compareTo(b.gap));
+  return [...mine, ...others].take(max).toList();
 }

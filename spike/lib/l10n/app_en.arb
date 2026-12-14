@@ -281,7 +281,7 @@
       }
     }
   },
-  "noLocationHint": "We suggest a trip from the date taken",
+  "noLocationHint": "When organizing, they can go into trip folders by date taken",
   "helloTitle": "Shall we gather your travel pieces?",
   "helloSub": "Pick an album and a period, and we will sort your photos into country folders by where they were taken.",
   "scanningFriendly": "Finding the places in your photos",
@@ -431,5 +431,59 @@
   "skinGreen": "Green",
   "skinBlue": "Blue",
   "skinLavender": "Lavender",
-  "skinPeach": "Peach"
+  "skinPeach": "Peach",
+  "looseTitle": "Photos matched by date",
+  "looseHead": "Matched {n} photos without location to your trips by date",
+  "@looseHead": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "looseHint": "These have no location, like photos received in chat apps or from another phone. Untick the wrong ones or change their folder.",
+  "looseNear": "Taken near other trip photos",
+  "looseInside": "During the trip",
+  "looseEdge": "Day before or after the trip",
+  "looseByName": "Date from file name",
+  "looseApplyN": "Add {n} and continue",
+  "@looseApplyN": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "looseSkipAll": "Continue without them",
+  "looseSelectAll": "Select all",
+  "looseSelectNone": "Select none",
+  "looseChangeTitle": "Which folder?",
+  "looseDontAdd": "Don't add",
+  "looseAsk": "Add this photo here?",
+  "looseAdd": "Add",
+  "looseSkip": "Skip",
+  "looseOther": "Other folder",
+  "looseAddRest": "Add the remaining {n}",
+  "@looseAddRest": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "loosePos": "{i} / {n}",
+  "@loosePos": {
+    "placeholders": {
+      "i": {
+        "type": "int"
+      },
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsLoose": "Photos without location",
+  "looseModeBatch": "Review all at once",
+  "looseModeEach": "One by one",
+  "looseModeHint": "When organizing, we find the trip folder from the date taken. Only photos you confirm are added."
 }
