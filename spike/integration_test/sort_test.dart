@@ -124,8 +124,9 @@ void main() {
     await _wait(t, () => ScanPage.testApi != null, timeout: const Duration(seconds: 30), what: '첫 화면');
     final api = ScanPage.testApi!;
     final started = DateTime.now();
-    await _wait(t, () => (api.scanned && !api.busy) || DateTime.now().difference(started).inSeconds > 20,
-        timeout: const Duration(seconds: 40), what: '자동 스캔');
+    // 자동 스캔이 끝나길 기다린다. 20초가 지나도 시작조차 안 했을 때만 직접 스캔한다(돌고 있는 스캔과 겹치지 않게).
+    await _wait(t, () => (api.scanned && !api.busy) || (!api.busy && DateTime.now().difference(started).inSeconds > 20),
+        timeout: const Duration(minutes: 3), what: '자동 스캔');
     if (!api.scanned) {
       unawaited(api.scan());
       await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 2), what: '스캔');
@@ -141,6 +142,7 @@ void main() {
     _report('locale ${l.localeName}');
     final names = api.idsByName;
     _report('scanned ${names.length} photos, visits ${api.visitCount}, root ${api.appFolder}');
+    expect(names, isNotEmpty, reason: '스캔에서 사진을 하나도 못 찾았어요');
     for (final line in api.log.take(12).toList().reversed) {
       _report('log $line');
     }

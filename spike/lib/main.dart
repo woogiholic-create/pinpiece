@@ -550,7 +550,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     setState(() => _log.insert(0, '$t $s'));
   }
 
+  bool _scanRunning = false;
+
+  /// 스캔이 이미 돌고 있으면 또 시작하지 않는다(두 스캔이 겹치면 목록이 비어 버림).
   Future<void> _scan() async {
+    if (_scanRunning) return;
+    _scanRunning = true;
+    try {
+      await _scanOnce();
+    } finally {
+      _scanRunning = false;
+    }
+  }
+
+  Future<void> _scanOnce() async {
     final l = AppLocalizations.of(context);
     if (!await _ensurePhotoPermission()) {
       _addLog(l.permissionDenied);
