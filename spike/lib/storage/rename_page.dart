@@ -9,6 +9,7 @@ import '../geo/city_db.dart';
 import '../l10n/gen/app_localizations.dart';
 import '../ui/palette.dart';
 import '../view/asset_thumb.dart';
+import 'consent_moves.dart';
 import 'folder_name_reader.dart';
 import 'folder_rename.dart';
 import 'folder_rules.dart';
