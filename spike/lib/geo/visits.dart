@@ -50,6 +50,15 @@ class Visit {
     airportPhotos.add(q);
   }
 
+  /// 다른 여행의 사진을 이 여행에 넣는다(같은 앨범의 같은 나라). 날짜(폴더 이름)는 늘리지 않는다.
+  void absorb(Visit o) {
+    for (final p in o.photos) {
+      photos.add(p);
+      if (p.city != null) cities.add(p.city!);
+    }
+    airportPhotos.addAll(o.airportPhotos);
+  }
+
   String get effectiveCoverId => coverId ?? photos.first.id;
 
   /// 폴더 이름: 2025-05-12~05-16 (해가 바뀌면 2024-12-30~2025-01-03)
@@ -242,4 +251,47 @@ String? mostFrequentCountry(List<PhotoPoint> located) {
     }
   });
   return best;
+}
+
+/// 직접 고른 앨범 안에서 같은 나라 여행은 날짜가 떨어져 있어도 한 여행으로 합친다
+/// (예: 나트랑 앨범에 2019년 12월 사진과 2024년 4월 사진이 같이 있으면 한 폴더로).
+/// [albumOf]: 사진 id → 고른 앨범 id. 고른 앨범이 없으면(모든 사진) 비워서 부른다.
+/// 여행의 앨범은 사진 절반 넘게가 들어 있는 앨범. 집 나라 여행은 합치지 않는다.
+/// 가장 사진이 많은 여행 쪽으로 합치고, 그 여행의 날짜(폴더 이름)는 그대로 둔다.
+/// [into]를 주면 합쳐져 없어진 여행 → 합친 여행을 적어 준다(위치 없는 사진 추천을 옮길 때 쓴다).
+List<Visit> mergeByAlbum(List<Visit> visits, Map<String, String> albumOf,
+    {String? homeCountry, Map<Visit, Visit>? into}) {
+  if (albumOf.isEmpty || visits.length < 2) return visits;
+  String? albumFor(Visit v) {
+    final counts = <String, int>{};
+    for (final p in v.photos) {
+      final a = albumOf[p.id];
+      if (a != null) counts[a] = (counts[a] ?? 0) + 1;
+    }
+    for (final e in counts.entries) {
+      if (e.value * 2 > v.photos.length) return e.key;
+    }
+    return null;
+  }
+
+  final groups = <String, List<Visit>>{};
+  for (final v in visits) {
+    if (v.countryCode == homeCountry) continue;
+    final a = albumFor(v);
+    if (a == null) continue;
+    (groups['${v.countryCode}|$a'] ??= []).add(v);
+  }
+  final gone = <Visit>{};
+  for (final g in groups.values) {
+    if (g.length < 2) continue;
+    final target = g.reduce((a, b) => b.photos.length > a.photos.length ? b : a);
+    for (final v in g) {
+      if (identical(v, target)) continue;
+      target.absorb(v);
+      gone.add(v);
+      into?[v] = target;
+    }
+  }
+  if (gone.isEmpty) return visits;
+  return [for (final v in visits) if (!gone.contains(v)) v];
 }

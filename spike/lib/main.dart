@@ -198,6 +198,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       };
   String? _home;
   List<PhotoPoint> _points = [];
+
+  /// 앨범을 골라 읽었을 때 사진 id → 앨범 id(같은 앨범의 같은 나라 여행을 합치는 데 쓴다).
+  final Map<String, String> _albumOf = {};
   String? _pickedSaved; // 저장해 둔 고른 폴더(권한이 사라졌는지 보려고)
 
   @override
@@ -572,6 +575,33 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           suggestion: _suggestions[loose[k].id],
         ),
     ], _visits);
+    // 직접 고른 앨범 안의 같은 나라 사진은 날짜가 떨어져도 한 여행 폴더로.
+    // 위치 없는 사진 추천은 합치기 전 날짜로 맞춘 뒤, 합친 여행으로 옮긴다.
+    if (_albumOf.isNotEmpty && _pickedPhotos == null) {
+      final before = _visits.length;
+      final into = <Visit, Visit>{};
+      _visits = mergeByAlbum(_visits, _albumOf, homeCountry: _home, into: into);
+      if (into.isNotEmpty) {
+        _addLog('album merge: trips $before -> ${_visits.length}');
+        _suggestions = {
+          for (final e in _suggestions.entries)
+            e.key: into[e.value.visit] == null
+                ? e.value
+                : Suggestion(
+                    photoId: e.value.photoId,
+                    visit: into[e.value.visit]!,
+                    city: e.value.city,
+                    reason: e.value.reason,
+                    usedFileNameDate: e.value.usedFileNameDate,
+                    when: e.value.when,
+                  ),
+        };
+        for (final b in _batches) {
+          final t = into[b.visit];
+          if (t != null) b.visit = t;
+        }
+      }
+    }
     // 앱 안에 저장해 둔 표지를 다시 불러온다.
     for (final v in _visits) {
       v.coverId = await _store?.cover(Scope.visit, ScopeKey.visit(v));
@@ -627,6 +657,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     setState(() {
       _busy = true;
       _items.clear();
+      _albumOf.clear();
       _index = null;
       _visits = [];
       _suggestions = {};
@@ -740,6 +771,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       for (final a in batch) {
         checked++;
         if (!seen.add(a.id)) continue;
+        if (!_albums.isAll) _albumOf[a.id] = pth.id;
         await add(a);
       }
       setState(() => _done = checked);
