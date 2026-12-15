@@ -29,7 +29,11 @@ class FolderNameReader {
 
   String countryName(String cc) => _names[cc] ?? cc;
 
-  NameRead? read(FolderPattern pattern, String leaf, {String? photoDate}) => readFolderName(
+  /// 휴대폰·앱이 만드는 폴더(카메라, 스크린샷, Quick Share…)는 여행 폴더가 아니므로 읽지 않는다.
+  NameRead? read(FolderPattern pattern, String leaf, {String? photoDate}) =>
+      isSystemFolderName(leaf) ? null : _read(pattern, leaf, photoDate: photoDate);
+
+  NameRead? _read(FolderPattern pattern, String leaf, {String? photoDate}) => readFolderName(
         pattern,
         leaf,
         countryCodeOf: _codes,
@@ -41,3 +45,14 @@ class FolderNameReader {
         photoDate: photoDate,
       );
 }
+
+/// 휴대폰·앱이 만드는 폴더 이름(소문자). 여행 폴더로 보지 않는다.
+const systemFolderNames = {
+  'camera', 'dcim', 'pictures', 'screenshots', 'screenshot', 'screen recordings', 'screenrecorder',
+  'download', 'downloads', 'quick share', 'nearby share', 'bluetooth', 'kakaotalk', '카카오톡',
+  'instagram', 'whatsapp images', 'whatsapp', 'telegram', 'snapchat', 'facebook', 'messenger', 'line',
+  'twitter', 'x', 'tiktok', 'edited', 'restored', 'wallpapers', 'recordings', 'movies', 'videos',
+  '스크린샷', '카메라', '다운로드', '편집됨',
+};
+
+bool isSystemFolderName(String leaf) => systemFolderNames.contains(leaf.trim().toLowerCase());

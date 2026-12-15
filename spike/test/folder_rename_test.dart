@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:spike/storage/folder_rename.dart';
 import 'package:spike/storage/folder_rules.dart';
+import 'package:spike/storage/folder_name_reader.dart';
 import 'package:spike/storage/move_chunks.dart';
 
 void main() {
@@ -107,6 +108,20 @@ void main() {
       expect(runP(dcf, '가족사진', '23.05'), isNull, reason: '나라·도시를 모르면 그대로 둔다');
     });
 
+    test('a small town name alone is not sure (Quick Share → Share, Nigeria)', () {
+      final c2 = {...cities, 'share': [const CityHit(cc: 'NG', name: 'Share', population: 20000)]};
+      final r = readFolderName(dcf, 'Quick Share',
+          countryCodeOf: codes, countryName: (c) => en[c] ?? c, citiesOf: (w) => c2[w] ?? const [], photoDate: '26.12');
+      expect(r?.cc, 'NG');
+      expect(r?.sure, isFalse, reason: '나라 이름 없이 작은 도시 이름만 맞으면 믿지 않는다');
+      final osaka = readFolderName(dcc, '2023 오사카',
+          countryCodeOf: codes, countryName: (c) => en[c] ?? c, citiesOf: (w) => cities[w] ?? const [], photoDate: '23.05');
+      expect(osaka?.sure, isTrue, reason: '큰 도시');
+      final swiss = readFolderName(dcf, '스위스 인터라켄',
+          countryCodeOf: codes, countryName: (c) => en[c] ?? c, citiesOf: (w) => cities[w] ?? const [], photoDate: '23.05');
+      expect(swiss?.sure, isTrue, reason: '나라 이름이 있으면 작은 도시여도');
+    });
+
     test('read result tells whether a place was found', () {
       final r = readFolderName(dcf, '일본여행',
           countryCodeOf: codes, countryName: (c) => en[c] ?? c, citiesOf: (w) => cities[w] ?? const [], photoDate: '23.05');
@@ -122,5 +137,12 @@ void main() {
     expect(chunks.map((c) => c.values.fold<int>(0, (n, l) => n + l.length)), [400, 400, 105]);
     expect(chunks[1].keys, ['A/', 'B/']);
     expect(chunks.expand((c) => c.values.expand((l) => l)).length, 905);
+  });
+
+  test('phone and app folders are not travel folders', () {
+    expect(isSystemFolderName('Quick Share'), isTrue);
+    expect(isSystemFolderName('Camera'), isTrue);
+    expect(isSystemFolderName('카카오톡'), isTrue);
+    expect(isSystemFolderName('나트랑'), isFalse);
   });
 }

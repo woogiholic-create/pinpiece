@@ -46,7 +46,7 @@ Future<List<FolderStamp>> loadFolderStamps({
   final out = <FolderStamp>[];
   for (final p in paths) {
     final r = reader.read(FolderPattern.standard, p.name);
-    if (r == null || r.cc.isEmpty) continue;
+    if (r == null || r.cc.isEmpty || !r.sure) continue;
     if (!includeHome && home != null && r.cc == home) continue;
     final n = await p.assetCountAsync;
     if (n == 0) continue;

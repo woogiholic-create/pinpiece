@@ -146,7 +146,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       f.quick = r?.name;
       // PinPiece 폴더는 바뀌면 고른다. 다른 폴더는 나라나 도시를 알아봤을 때 고른다
       // (날짜는 이름에 없으면 사진 찍은 날로 채운다).
-      f.quickOn = f.quickChanges && (f.app || (r?.place ?? false));
+      f.quickOn = f.quickChanges && (f.app || (r?.sure ?? false));
     }
     if (mounted) setState(() => _quickReady = true);
   }

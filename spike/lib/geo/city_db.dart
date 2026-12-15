@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import 'airports.dart';
+import 'ko_names.dart';
 
 /// 한 지점에 대한 판정 결과.
 class Place {
@@ -31,7 +32,7 @@ class CityDb {
   final Database _db;
 
   /// assets 안의 DB 를 앱 DB 폴더로 한 번 복사한 뒤 읽기 전용으로 연다.
-  static Future<CityDb> open({String bundledVersion = '2'}) async {
+  static Future<CityDb> open({String bundledVersion = '3'}) async {
     final dir = await getDatabasesPath();
     final path = p.join(dir, 'cities.sqlite');
     final versionFile = File('$path.version');
@@ -89,32 +90,60 @@ class CityDb {
     final col = _nameColumn(lang);
     final want = names.map((n) => n.toLowerCase()).toSet().toList();
     final out = <String, List<({String cc, String name, int population})>>{};
+    String shown(Map<String, Object?> r) {
+      final cc = r['country_code'] as String;
+      final en = r['name_en'] as String;
+      if (lang == 'ko') return koCityShown(cc, en, r['name_ko'] as String?);
+      return (r[col] as String?) ?? en;
+    }
+
     for (var i = 0; i < want.length; i += 200) {
       final part = want.sublist(i, math.min(i + 200, want.length));
+      // GeoNames 한국어 이름은 "오사카 시"처럼 " 시"가 붙은 게 많아서, 붙인 꼴로도 찾는다.
+      final koPart = [...part, for (final n in part) '$n 시'];
       final q = List.filled(part.length, '?').join(',');
+      final qk = List.filled(koPart.length, '?').join(',');
       final rows = await _db.rawQuery(
-        'SELECT country_code, population, name_en, name_ko, name_ja, name_zh, '
-        'COALESCE($col, name_en) AS shown FROM city '
-        'WHERE lower(name_en) IN ($q) OR name_ko IN ($q) OR name_ja IN ($q) OR name_zh IN ($q)',
-        [...part, ...part, ...part, ...part],
+        'SELECT country_code, population, name_en, name_ko, name_ja, name_zh FROM city '
+        'WHERE lower(name_en) IN ($q) OR name_ko IN ($qk) OR name_ja IN ($q) OR name_zh IN ($q)',
+        [...part, ...koPart, ...part, ...part],
       );
       final set = part.toSet();
       for (final r in rows) {
         final hit = (
           cc: r['country_code'] as String,
-          name: r['shown'] as String,
+          name: shown(r),
           population: (r['population'] as num?)?.toInt() ?? 0,
         );
+        final keys = <String>{};
         for (final c in const ['name_en', 'name_ko', 'name_ja', 'name_zh']) {
-          final v = (r[c] as String?)?.toLowerCase();
-          if (v != null && set.contains(v)) (out[v] ??= []).add(hit);
+          var v = (r[c] as String?)?.toLowerCase();
+          if (v == null) continue;
+          if (c == 'name_ko') v = tidyKoCity(v);
+          if (set.contains(v)) keys.add(v);
+        }
+        for (final k in keys) {
+          (out[k] ??= []).add(hit);
         }
       }
+    }
+
+    // 여행자가 흔히 쓰는 이름(나트랑, 씨엠립, 발리…)은 별명 표로 찾는다. 보여 주는 이름은 사용자가 쓴 그대로.
+    final aliasWant = {for (final n in want) if (!out.containsKey(n) && koAliases.containsKey(n)) n: koAliases[n]!};
+    for (final e in aliasWant.entries) {
+      final (cc, en) = e.value;
+      final rows = await _db.rawQuery(
+        'SELECT population FROM city WHERE country_code = ? AND name_en = ? ORDER BY population DESC LIMIT 1',
+        [cc, en],
+      );
+      final pop = rows.isEmpty ? 0 : ((rows.first['population'] as num?)?.toInt() ?? 0);
+      final name = lang == 'ko' ? e.key : en;
+      // 별명 표에 있는 이름은 여행지로 알려진 곳이라, 작은 도시라도 믿을 만한 이름으로 친다.
+      out[e.key] = [(cc: cc, name: name, population: math.max(pop, 100000))];
     }
     return out;
   }
 
-  /// 공항 표. 예전 DB(공항 표가 없음)면 빈 목록.
   Future<List<Airport>> airports() async {
     try {
       final rows = await _db.rawQuery('SELECT iata, lat, lon, size FROM airport');
@@ -134,7 +163,7 @@ class CityDb {
     final col = _nameColumn(lang);
     for (final d in const [0.25, 1.0, 3.0]) {
       final rows = await _db.rawQuery(
-        'SELECT c.lat, c.lon, c.country_code, c.timezone, '
+        'SELECT c.lat, c.lon, c.country_code, c.timezone, c.name_en, c.name_ko, '
         'COALESCE(c.$col, c.name_en) AS city, '
         'COALESCE(k.$col, k.name_en) AS country '
         'FROM city c JOIN country k ON k.code = c.country_code '
@@ -149,7 +178,9 @@ class CityDb {
           best = Place(
             countryCode: r['country_code'] as String,
             countryName: r['country'] as String,
-            cityName: r['city'] as String,
+            cityName: lang == 'ko'
+                ? koCityShown(r['country_code'] as String, r['name_en'] as String, r['name_ko'] as String?)
+                : r['city'] as String,
             distanceKm: km,
             timezone: (r['timezone'] as String?) ?? '',
           );

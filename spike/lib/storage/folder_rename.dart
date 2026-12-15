@@ -200,8 +200,26 @@ String? nameOnlyTarget(
 
 /// 이름만 바꾸기로 읽은 결과.
 class NameRead {
-  const NameRead(this.name, {required this.place, required this.dateFromName, this.cc = '', this.city = ''});
+  const NameRead(
+    this.name, {
+    required this.place,
+    required this.dateFromName,
+    this.cc = '',
+    this.city = '',
+    this.countryFromName = false,
+    this.cityPopulation = 0,
+  });
   final String name;
+
+  /// 나라를 나라 이름·국기로 알아봤는가(도시 이름만으로 짐작한 게 아니라).
+  final bool countryFromName;
+
+  /// 알아본 도시의 인구(도시를 못 찾았으면 0).
+  final int cityPopulation;
+
+  /// 믿을 만한가: 나라 이름이 들어 있거나, 꽤 큰 도시(인구 10만 이상) 이름이다.
+  /// 'Quick Share'의 Share(나이지리아의 작은 도시)처럼 우연히 같은 말을 나라로 착각하지 않으려고.
+  bool get sure => countryFromName || cityPopulation >= 100000;
 
   /// 알아본 나라 코드(없으면 '')와 도시 이름(없으면 '').
   final String cc;
@@ -246,8 +264,11 @@ NameRead? readFolderName(
     }
   }
 
+  final countryFromName = cc.isNotEmpty;
+
   // 2) 도시: 같은 나라 도시를 먼저, 없으면 인구가 많은 곳.
   var city = '';
+  var cityPopulation = 0;
   for (var i = 0; i < words.length && city.isEmpty; i++) {
     if (used[i]) continue;
     for (var w = 3; w >= 1; w--) {
@@ -259,6 +280,7 @@ NameRead? readFolderName(
       final pool = same.isNotEmpty ? same : hits;
       final best = pool.reduce((a, b) => b.population > a.population ? b : a);
       city = best.name;
+      cityPopulation = best.population;
       if (cc.isEmpty) cc = best.cc;
       for (var j = i; j < i + w; j++) used[j] = true;
       break;
@@ -295,5 +317,13 @@ NameRead? readFolderName(
   }
   if (out.isEmpty) return null;
   final name = sanitize(out.join('_'));
-  return name.isEmpty ? null : NameRead(name, place: place, dateFromName: bits.date != null, cc: cc, city: city);
+  return name.isEmpty
+      ? null
+      : NameRead(name,
+          place: place,
+          dateFromName: bits.date != null,
+          cc: cc,
+          city: city,
+          countryFromName: countryFromName,
+          cityPopulation: cityPopulation);
 }

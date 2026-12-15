@@ -76,7 +76,12 @@ def load_alt_names(path, wanted_ids, langs):
         key = (gid, lang)
         if key not in best or score > best[key][0]:
             best[key] = (score, r[3])
-    return {k: v[1] for k, v in best.items()}
+    out = {k: v[1] for k, v in best.items()}
+    # 한국어 이름 끝의 " 시"(오사카 시, 뉴욕 시)는 떼어 둔다. 붙여 쓴 "서울특별시"는 그대로.
+    for k, v in out.items():
+        if k[1] == "ko" and len(v) > 3 and v.endswith(" 시"):
+            out[k] = v[:-2]
+    return out
 
 
 def load_airports(path):
