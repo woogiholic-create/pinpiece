@@ -132,6 +132,15 @@ String visitLabel(DateTime start, DateTime end, {bool needDay = false}) {
 ///
 /// 안드로이드 갤러리는 맨 끝 폴더 이름만 보여 주므로, 맨 끝 이름만 봐도 언제·어디인지 알 수 있게 만든다.
 /// 같은 나라를 같은 달에 두 번 갔으면 [needDay] 로 날짜까지 붙인다.
+/// 사용자가 고른 짧은 이름(원래 이름 → 폴더에 쓸 이름). 예: 'United States of America' → 'USA'.
+/// 앱을 켤 때 저장된 값을 채우고, 긴 이름을 처음 만나면 고르게 한다(short_names.dart).
+final Map<String, String> folderShortNames = {};
+
+String _short(String name) {
+  final t = name.trim();
+  return folderShortNames[t] ?? t;
+}
+
 List<String> folderSegments({
   required FolderPattern pattern,
   String countryCode = '',
@@ -142,22 +151,24 @@ List<String> folderSegments({
   bool needDay = false,
   bool citySub = false,
 }) {
+  final name = _short(country);
+  final town = _short(city);
   final label = visitLabel(visitStart, visitEnd ?? visitStart, needDay: needDay);
   final bits = <String>[
     for (final p in pattern.parts)
       switch (p) {
         FolderPart.date => label,
         FolderPart.flag => flagEmoji(countryCode),
-        FolderPart.country => country,
-        FolderPart.city => city.trim(),
+        FolderPart.country => name,
+        FolderPart.city => town.trim(),
       },
   ].where((b) => b.isNotEmpty).toList();
   // 고른 조각이 모두 비면(도시만 골랐는데 도시를 모를 때 등) 나라 이름이라도 쓴다.
-  if (bits.isEmpty || (bits.length == 1 && bits.first == flagEmoji(countryCode))) bits.add(country);
+  if (bits.isEmpty || (bits.length == 1 && bits.first == flagEmoji(countryCode))) bits.add(name);
   final leaf = sanitize(bits.join('_'));
-  final out = pattern.countryParent ? [sanitize(country), leaf] : [leaf];
+  final out = pattern.countryParent ? [sanitize(name), leaf] : [leaf];
   // 설정 > 분류 깊이 '나라 > 도시': 이름에 도시가 없으면 도시 폴더를 하나 더 둔다.
-  if (citySub && city.isNotEmpty && !pattern.parts.contains(FolderPart.city)) out.add(sanitize(city));
+  if (citySub && town.isNotEmpty && !pattern.parts.contains(FolderPart.city)) out.add(sanitize(town));
   return out;
 }
 

@@ -21,8 +21,12 @@ class AlbumChoice {
 /// 갤러리 앱처럼 앨범(폴더)을 표지 사진·사진 수와 함께 보여 주고 고르게 한다.
 /// 사진 하나하나를 다 보여 주지 않고 앨범 단위로만 고른다. 여러 개 고를 수 있다.
 class AlbumPickerPage extends StatefulWidget {
-  const AlbumPickerPage({super.key, required this.initial, this.store, this.forRename = false});
+  const AlbumPickerPage({super.key, required this.initial, this.store, this.forRename = false, this.title});
   final AlbumChoice initial;
+
+  /// 화면 제목(없으면 '앨범'). "모든 사진"은 고를 수 없고 하나 이상 골라야 끝낼 수 있다
+  /// (앱은 갤러리 전체를 읽지 않고 고른 폴더만 읽는다).
+  final String? title;
 
   /// 이름 바꿀 폴더 고르기(정리 3단계): "모든 사진"은 빼고, 하나 이상 골라야 끝낼 수 있다.
   final bool forRename;
@@ -100,14 +104,11 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
     for (final p in paths) {
       final n = await p.assetCountAsync;
       if (n == 0) continue;
-      if (widget.forRename && p.isAll) continue;
+      if (p.isAll) continue;
       out.add(_Album(p, n, p.isAll));
     }
-    // "모든 사진"을 맨 앞에, 나머지는 사진이 많은 순.
-    out.sort((a, b) {
-      if (a.isAll != b.isAll) return a.isAll ? -1 : 1;
-      return b.count.compareTo(a.count);
-    });
+    // 사진이 많은 순.
+    out.sort((a, b) => b.count.compareTo(a.count));
     if (!mounted) return;
     setState(() {
       _albums = out;
@@ -141,11 +142,11 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
     final cols = _cols ?? (wide ? 5 : 3);
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.forRename ? l.renamePickTitle : l.albumsTitle),
+        title: Text(widget.title ?? (widget.forRename ? l.renamePickTitle : l.albumsTitle)),
         actions: [
           TextButton(
-            onPressed: widget.forRename && _picked.isEmpty ? null : () => Navigator.pop(context, AlbumChoice(Map.of(_picked))),
-            child: Text(_picked.isEmpty ? (widget.forRename ? l.renamePickNone : l.albumsDoneAll) : l.albumsDone(_picked.length)),
+            onPressed: _picked.isEmpty ? null : () => Navigator.pop(context, AlbumChoice(Map.of(_picked))),
+            child: Text(_picked.isEmpty ? l.renamePickNone : l.albumsDone(_picked.length)),
           ),
         ],
         bottom: PreferredSize(

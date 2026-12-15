@@ -377,5 +377,19 @@
   "stampResetBody": "사진은 그대로 두고 지금까지 모은 스탬프 {n}개를 목록에서 빼요. 다음 여행부터 다시 모아요.",
   "stampRestore": "지운 스탬프 되돌리기",
   "stampMore": "더 보기",
-  "stampCancel": "취소"
+  "stampCancel": "취소",
+  "refreshPhotos": "사진 새로고침",
+  "refreshPhotosDone": "정리한 폴더를 다시 읽었어요",
+  "mapFoldersTitle": "지도에 보일 폴더",
+  "mapFoldersHint": "정리한 폴더 가운데 지도와 스탬프에 보일 폴더를 골라요",
+  "mapFoldersSub": "핀피스는 정리를 요청했거나 정리한 폴더만 읽어요. 여기서 켠 폴더만 지도와 스탬프에 보여요. 이 화면에서는 사진을 옮기거나 지우지 않아요.",
+  "mapFoldersEmpty": "아직 폴더가 없어요. 정리할 폴더를 고르거나 아래에서 추가해 보세요.",
+  "mapFoldersAdd": "폴더 추가",
+  "mapFoldersRemove": "목록에서 빼기",
+  "shortNameTitle": "이름이 길어요",
+  "shortNameBody": "‘{name}’은(는) 폴더 이름으로 길어요. 어떻게 쓸까요?",
+  "shortNameUse": "{name}(으)로 줄이기",
+  "shortNameKeep": "그대로 쓰기",
+  "shortNameType": "직접 입력",
+  "shortNameReset": "줄인 이름 고른 것 지우기"
 }

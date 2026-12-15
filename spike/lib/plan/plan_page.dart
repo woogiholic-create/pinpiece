@@ -22,12 +22,16 @@ class PlanPage extends StatefulWidget {
     required this.organizer,
     required this.store,
     required this.assetById,
+    this.onFolderDone,
   });
 
   final List<PlanItem> items;
   final Organizer organizer;
   final AppStore? store;
   final AssetEntity Function(String id) assetById;
+
+  /// 사진이 들어간 폴더마다 불린다(갤러리 경로, 폴더 이름). 앱이 읽을 "내 폴더"에 넣는 데 쓴다.
+  final void Function(String rel, String name)? onFolderDone;
 
   /// 사용자가 고친 이름을 저장해 둔 값으로 되살린다(원래 경로 → 고친 경로).
   static Future<void> applySavedNames(AppStore? store, List<PlanItem> items) async {
@@ -121,6 +125,13 @@ class _PlanPageState extends State<PlanPage> {
             r = await widget.organizer.copyToPickedFolder(assets, [folderLeaf(rel)]);
         }
         final label = _label(_items[k], seg);
+        if (_ok(r)) {
+          final picked = widget.organizer.pickedRel;
+          final dest = _action == PlanAction.copyToPicked
+              ? (picked == null ? null : '$picked${folderLeaf(rel)}/')
+              : rel;
+          if (dest != null) widget.onFolderDone?.call(dest, folderLeaf(rel));
+        }
         log.add('$label: $r');
         results.add((label, r, assets.length));
         if (!mounted) return;
@@ -140,6 +151,13 @@ class _PlanPageState extends State<PlanPage> {
         case PlanAction.copyToPicked:
           r = await widget.organizer.copyToPickedFolder(assets, seg);
       }
+      if (_ok(r) && seg.isNotEmpty) {
+        final picked = widget.organizer.pickedRel;
+        final dest = _action == PlanAction.copyToPicked
+            ? (picked == null ? null : '$picked${seg.join('/')}/')
+            : 'Pictures/${widget.organizer.appFolder}/${seg.join('/')}/';
+        if (dest != null) widget.onFolderDone?.call(dest, seg.last);
+      }
       log.add('${seg.join('/')}: $r');
       results.add((_label(_items[k], seg), r, assets.length));
       if (!mounted) return;
@@ -156,6 +174,12 @@ class _PlanPageState extends State<PlanPage> {
     await _showResult(l, results);
     if (!mounted) return;
     Navigator.pop(context, log);
+  }
+
+  /// 한 장이라도 들어갔는지('moved 3', 'copied 2/5', 'album 4').
+  static bool _ok(String r) {
+    final m = RegExp(r'^(moved|copied|album) (\d+)').firstMatch(r);
+    return m != null && int.parse(m.group(2)!) > 0;
   }
 
   String _label(PlanItem item, List<String> seg) =>

@@ -827,5 +827,21 @@
   },
   "stampRestore": "Bring back deleted stamps",
   "stampMore": "More",
-  "stampCancel": "Cancel"
+  "stampCancel": "Cancel",
+  "refreshPhotos": "Refresh photos",
+  "refreshPhotosDone": "Re-read the folders you sorted",
+  "mapFoldersTitle": "Folders on the map",
+  "mapFoldersHint": "Pick which of your sorted folders show on the map and stamps",
+  "mapFoldersSub": "PinPiece only reads folders you asked to sort or that it sorted. Folders switched on here show on the map and stamps. Photos are never moved or deleted from this screen.",
+  "mapFoldersEmpty": "No folders yet. Pick folders to sort, or add one below.",
+  "mapFoldersAdd": "Add folder",
+  "mapFoldersRemove": "Remove from list",
+  "shortNameTitle": "This name is long",
+  "shortNameBody": "“{name}” is long for a folder name. How should it be written?",
+  "@shortNameBody": {"placeholders": {"name": {"type": "String"}}},
+  "shortNameUse": "Shorten to {name}",
+  "@shortNameUse": {"placeholders": {"name": {"type": "String"}}},
+  "shortNameKeep": "Keep it as is",
+  "shortNameType": "Type my own",
+  "shortNameReset": "Forget shortened names"
 }

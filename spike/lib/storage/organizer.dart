@@ -42,6 +42,9 @@ class Organizer {
 
   bool get hasPicked => _pickedTree != null || _pickedDir != null;
 
+  /// 고른 폴더(안드로이드 SAF 트리)의 갤러리 경로(예: 'Pictures/내여행/'). 내장 저장소가 아니면 null.
+  String? get pickedRel => treeRel(_pickedTree);
+
   Future<String?> _tree() async {
     if (_pickedTree != null) return _pickedTree;
     final t = await AndroidStorage.pickTree();
@@ -173,4 +176,18 @@ class Organizer {
     _iosPaths[key] = album;
     return album;
   }
+}
+
+/// SAF 트리 주소(…/tree/primary%3APictures%2F내여행)를 갤러리 경로('Pictures/내여행/')로 바꾼다.
+String? treeRel(String? tree) {
+  if (tree == null) return null;
+  final i = tree.indexOf('/tree/');
+  if (i < 0) return null;
+  var id = tree.substring(i + 6);
+  final j = id.indexOf('/');
+  if (j >= 0) id = id.substring(0, j);
+  id = Uri.decodeComponent(id);
+  if (!id.startsWith('primary:')) return null;
+  final rest = id.substring(8).replaceAll(RegExp(r'^/+|/+$'), '');
+  return rest.isEmpty ? null : '$rest/';
 }

@@ -7,6 +7,7 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../geo/city_db.dart';
 import '../l10n/gen/app_localizations.dart';
+import '../store/app_store.dart';
 import '../ui/palette.dart';
 import '../view/asset_thumb.dart';
 import 'consent_moves.dart';
@@ -15,6 +16,7 @@ import 'folder_rename.dart';
 import 'folder_rules.dart';
 import 'media_access.dart';
 import 'move_chunks.dart';
+import 'short_names.dart';
 import 'storage_channel.dart';
 import 'media_filter.dart';
 
@@ -37,6 +39,7 @@ class _Folder {
 
   /// 폴더 사진의 GPS 로 만든 이름(위치 있는 사진이 없으면 null). 사진 위치로 "확정"한 것.
   String? gpsName;
+  List<FolderShot> shots = const []; // GPS 이름을 만든 사진들(줄인 이름을 고르면 다시 만든다)
   bool checking = false;
   bool edited = false; // 사용자가 직접 고쳤다
 
@@ -53,7 +56,7 @@ class _Folder {
 /// 사용자가 고른 폴더만 다룬다.
 /// 안드로이드만: 사진 경로(RELATIVE_PATH)를 새 폴더로 바꾼다. 시스템 확인 창은 한 번.
 class RenameFoldersPage extends StatefulWidget {
-  const RenameFoldersPage({super.key, required this.pattern, required this.lang, required this.folders, this.onLog});
+  const RenameFoldersPage({super.key, required this.pattern, required this.lang, required this.folders, this.onLog, this.onRenamed, this.store});
   final FolderPattern pattern;
   final String lang;
 
@@ -62,6 +65,12 @@ class RenameFoldersPage extends StatefulWidget {
 
   /// 앱 기록(설정 > 개발자 메뉴)에 남길 줄. 실제 폰에서 안 될 때 원인을 보려고. 사진 위치는 넣지 않는다.
   final void Function(String line)? onLog;
+
+  /// 폴더 이름을 바꾼 뒤 불린다(예전 경로, 새 경로). 앱이 읽는 "내 폴더" 목록을 새 경로로 맞추는 데 쓴다.
+  final void Function(String oldRel, String newRel)? onRenamed;
+
+  /// 줄인 이름 고른 것을 저장하는 데 쓴다.
+  final AppStore? store;
 
   @override
   State<RenameFoldersPage> createState() => _RenameFoldersPageState();
@@ -195,6 +204,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
             ? FolderShot(a.createDateTime)
             : FolderShot(a.createDateTime, cc: pl.countryCode, country: pl.countryName, city: pl.cityName));
       }
+      f.shots = shots;
       f.gpsName = suggestFolderName(widget.pattern, shots);
       if (f.gpsName != null) gps++;
       if (!f.edited && f.gpsName != null) f.quick = f.gpsName;
@@ -386,6 +396,21 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
 
   Future<void> _apply(AppLocalizations l) async {
     if (_selected.isEmpty) return;
+    // 나라·도시 이름이 너무 길면 줄인 이름을 쓸지 먼저 고르게 하고, 고른 대로 새 이름을 다시 만든다.
+    final names = <String>{
+      for (final f in _selected)
+        for (final s in f.shots) ...[s.country, s.city],
+    };
+    if (await askShortNames(context, widget.store, names)) {
+      for (final f in _folders ?? const <_Folder>[]) {
+        if (f.shots.isEmpty) continue;
+        final was = f.gpsName;
+        f.gpsName = suggestFolderName(widget.pattern, f.shots);
+        if (!f.edited && f.gpsName != null && (f.quick == was || f.quick == null)) f.quick = f.gpsName;
+      }
+      if (mounted) setState(() {});
+    }
+    if (!mounted) return;
     // 바뀔 이름을 보여 주고 확인을 받는다(여기서 이름을 직접 고칠 수도 있다).
     if (!await _confirm(l)) return;
     final sel = _selected;
@@ -403,6 +428,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
         final (done, reason, retry) = await _renameBySaf(f, l, refused);
         if (done) {
           ok++;
+          widget.onRenamed?.call(f.rel, renamedPath(f.rel, _to(f)));
         } else if (retry) {
           byStore.add(f);
           why[f] = reason ?? l.renameWhyOther;
@@ -415,6 +441,11 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
         final (n, lines, note) = await _moveByStore(byStore, l);
         if (n == null) return; // 확인 창이 안 떠서 도움말을 보여 줬다
         ok += n;
+        if (n > 0) {
+          for (final f in byStore) {
+            widget.onRenamed?.call(f.rel, renamedPath(f.rel, _to(f)));
+          }
+        }
         fails.addAll(lines);
         if (note != null) notes.add(note);
       }

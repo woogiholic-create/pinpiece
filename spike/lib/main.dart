@@ -41,6 +41,9 @@ import 'view/folder_stamps.dart';
 import 'view/view_mode.dart';
 import 'storage/media_access.dart';
 import 'storage/media_filter.dart';
+import 'storage/my_folders.dart';
+import 'storage/short_names.dart';
+import 'view/map_folders_page.dart';
 
 /// 빌드 번호(versionCode). GitHub 빌드에서 --dart-define=APP_BUILD 로 넣는다. 기록에 남겨 어느 버전인지 안다.
 const appBuild = String.fromEnvironment('APP_BUILD', defaultValue: 'dev');
@@ -162,8 +165,21 @@ abstract class ScanPageTestApi {
   void goTab(NavTab t);
   Future<void> setTakeReceived(ReceivedSource src, bool v);
 
-  /// 갤러리가 바뀌었다는 알림을 받아 두었는지(앱으로 돌아오면 다시 읽음).
-  bool get galleryDirty;
+  /// 정리를 요청할 폴더를 경로(예: 'DCIM/Camera/')로 고른다(앨범 고르기 화면 대신).
+  Future<void> useFolders(Set<String> rels);
+
+  /// 앱이 읽는 "내 폴더" 목록(경로)과 지도에 보이기.
+  Map<String, bool> get myFolders;
+
+  /// 지금 스탬프로 보이는 폴더 이름.
+  List<String> get folderStampNames;
+
+  /// 사진 새로고침 버튼과 같은 동작.
+  Future<void> refreshPhotos();
+
+  /// 내 폴더에 경로를 바로 넣거나(없는 폴더가 빠지는지 보려고) 지도에 보이기를 바꾼다.
+  Future<void> rememberFolder(String key);
+  Future<void> setFolderShown(String key, bool shown);
 }
 
 class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver implements ScanPageTestApi {
@@ -192,7 +208,34 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   @override
   Future<void> setTakeReceived(ReceivedSource src, bool v) => _setTakeReceived(src, v);
   @override
-  bool get galleryDirty => _galleryDirty;
+  Future<void> useFolders(Set<String> rels) async {
+    final live = await MyFolders.liveFolders();
+    final want = {for (final r in rels) normRel(r)};
+    await _useAlbums(AlbumChoice({
+      for (final e in live.entries)
+        if (want.contains(e.key)) e.value.id: e.value.name,
+    }));
+  }
+
+  @override
+  Map<String, bool> get myFolders => {for (final f in _myFolders?.all ?? <MyFolder>[]) f.key: f.shown};
+  @override
+  List<String> get folderStampNames => [for (final f in _folderStamps) f.name];
+  @override
+  Future<void> refreshPhotos() => _refreshPhotos();
+  @override
+  Future<void> rememberFolder(String key) async {
+    final mf = await _folders();
+    mf.add(normRel(key), folderLeaf(key));
+    await mf.save();
+  }
+
+  @override
+  Future<void> setFolderShown(String key, bool shown) async {
+    final mf = await _folders();
+    mf.setShown(normRel(key), shown);
+    await mf.save();
+  }
 
   final _log = <String>[];
   late final _organizer = Organizer(onPicked: (v) async => _store?.setSetting('picked_folder', v))..log = _addLog;
@@ -256,50 +299,71 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     super.initState();
     ScanPage.testApi = this;
     WidgetsBinding.instance.addObserver(this);
-    _watchGallery();
     _init();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    if (_watching) {
-      PhotoManager.removeChangeCallback(_onGalleryChange);
-      unawaited(PhotoManager.stopChangeNotify().catchError((_) => false));
-    }
     super.dispose();
   }
 
-  // 갤러리 바뀜 알림: 사용자가 갤러리 앱에서 사진을 넣거나 빼거나 옮기면 표시만 해 두고,
-  // 앱으로 돌아왔을 때 한 번 다시 읽어 지도·폴더·스탬프를 맞춘다(앱이 꺼져 있었으면 켤 때 어차피 읽는다).
-  bool _watching = false;
-  bool _galleryDirty = false;
-  DateTime _ignoreChangesUntil = DateTime(0);
+  // 앱이 읽는 폴더 목록("내 폴더"). 정리를 요청한 폴더와 정리가 끝난 폴더만 들어간다(갤러리 전체는 읽지 않음).
+  MyFolders? _myFolders;
+  bool _seedMyFolders = false; // 처음 실행: 예전에 앱이 만든 폴더와 고른 앨범으로 채운다
+  Set<String> _hiddenAlbumIds = {}; // "지도에 보이기"를 끈 폴더의 앨범 id
 
-  void _watchGallery() {
-    if (!Platform.isAndroid && !Platform.isIOS) return;
-    try {
-      PhotoManager.addChangeCallback(_onGalleryChange);
-      _watching = true;
-      unawaited(PhotoManager.startChangeNotify().catchError((_) => false));
-    } catch (_) {
-      _watching = false;
+  Set<String> _viewOnly = {}; // 지도에만 쓰는 내 폴더의 앨범 id(정리 대상이 아님)
+
+  Future<MyFolders> _folders() async => _myFolders ??= await MyFolders.load(_store);
+
+  /// 내 폴더를 지금 갤러리에서 찾는다. 지웠거나 옮긴 폴더는 찾아다니지 않고 목록에서 뺀다.
+  /// 처음 한 번은 예전 버전에서 앱이 만든 폴더(맨 위 앱 폴더 아래)와 고른 앨범으로 채운다.
+  Future<(MyFolders, Map<String, AssetPathEntity>)> _resolveMyFolders() async {
+    final mf = await _folders();
+    final live = await MyFolders.liveFolders();
+    if (_seedMyFolders) {
+      _seedMyFolders = false;
+      final roots = {for (final lang in const ['ko', 'en', 'ja', 'zh']) '/${rootFolderName(lang)}/'};
+      for (final e in live.entries) {
+        final mine = roots.any((r) => '/${e.key}'.contains(r)) || _albums.names.containsKey(e.value.id);
+        if (mine) mf.add(e.key, e.value.name);
+      }
+      await mf.save();
+      _addLog('my folders seeded ${mf.all.length}');
     }
+    final r = await mf.resolve(live);
+    if (r.gone.isNotEmpty) _addLog('my folders gone ${r.gone.length}');
+    return (mf, r.found);
   }
 
-  void _onGalleryChange(MethodCall _) {
-    // 앱이 스스로 읽는 중이거나 방금 다 읽은 뒤에 오는 알림은 이미 반영된 것이라 넘긴다.
-    if (_scanRunning || _busy || DateTime.now().isBefore(_ignoreChangesUntil)) return;
-    _galleryDirty = true;
+  /// 지도에 보이기가 켜진 내 폴더 가운데 정리를 요청한 폴더가 아닌 것.
+  Future<List<AssetPathEntity>> _mapOnlyPaths() async {
+    if (!Platform.isAndroid && !Platform.isIOS) return const [];
+    final (mf, found) = await _resolveMyFolders();
+    final shown = mf.shownKeys;
+    return [
+      for (final e in found.entries)
+        if (shown.contains(e.key) && !_albums.names.containsKey(e.value.id)) e.value,
+    ];
   }
 
-  /// 앱으로 돌아왔을 때 그사이 갤러리가 바뀌었으면 다시 읽는다. 다른 화면(정리·이름 바꾸기 등)이나
-  /// 창이 위에 떠 있으면 그 작업을 방해하지 않게 다음에 돌아올 때 읽는다.
-  void _rescanIfGalleryChanged() {
-    if (!_galleryDirty || !_scanned || _busy || _scanRunning || !mounted) return;
-    if (ModalRoute.of(context)?.isCurrent == false) return;
-    _addLog('gallery changed, rescanning');
-    unawaited(_scan());
+  /// 갤러리 앨범을 "내 폴더"에 넣는다(다시 지정하면 지도에 보이기도 다시 켠다).
+  Future<void> _rememberAlbums(Map<String, String> ids) async {
+    if (ids.isEmpty || !(Platform.isAndroid || Platform.isIOS)) return;
+    final mf = await _folders();
+    final live = await MyFolders.liveFolders();
+    for (final e in live.entries) {
+      if (ids.containsKey(e.value.id)) mf.add(e.key, e.value.name);
+    }
+    await mf.save();
+  }
+
+  /// 사진 새로고침: 사용자가 누를 때만, 정리를 요청했거나 정리한 폴더만 다시 읽는다.
+  Future<void> _refreshPhotos() async {
+    if (_busy || _scanRunning) return;
+    _addLog('refresh photos');
+    await _scan();
   }
 
   // "미디어 관리" 설정 화면에서 돌아오면 다시 확인한다.
@@ -308,7 +372,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     if (state == AppLifecycleState.resumed) {
       _refreshManageMedia();
       _collectTrip();
-      _rescanIfGalleryChanged();
     }
   }
 
@@ -341,6 +404,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final takeKakao = await s.setting('take_kakao') != '0';
     final takeQuickShare = await s.setting('take_quickshare') != '0';
     final manage = Platform.isAndroid && await AndroidStorage.canManageMedia();
+    _seedMyFolders = !await MyFolders.saved(s);
+    await loadShortNames(s);
+    _myFolders = await MyFolders.load(s);
     if (!mounted) return;
     setState(() {
       // 예전 버전의 '규칙 + 깊이' 설정은 같은 모양의 새 형식으로 옮겨 준다.
@@ -379,7 +445,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       androidPermission: AndroidPermission(type: RequestType.image, mediaLocation: true),
     );
     final ps = await PhotoManager.getPermissionState(requestOption: option);
-    if (ps.hasAccess && mounted) await _scan();
+    if (!ps.hasAccess || !mounted) return;
+    // 정리를 요청한 폴더와 내 폴더(정리한 폴더)만 읽는다. 둘 다 없으면 갤러리를 읽지 않는다.
+    await _scan();
   }
 
   Future<void> _setMode(UiMode m) async {
@@ -413,6 +481,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       final airportIds = {for (final p in v.airportPhotos) p.id};
       final photos = <ViewPhoto>[];
       for (final p in v.photos) {
+        // "지도에 보이기"를 끈 폴더의 사진은 지도·스탬프에 넣지 않는다.
+        if (_hiddenAlbumIds.contains(_albumOf[p.id])) continue;
         final sc = _byId(p.id);
         final pl = sc.place;
         if (pl == null || sc.lat == null || sc.lon == null) continue;
@@ -509,7 +579,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       context,
       MaterialPageRoute(builder: (_) => AlbumPickerPage(initial: _albums, store: _store)),
     );
-    if (r == null) return;
+    if (r == null || r.isAll) return;
     await _useAlbums(r);
   }
 
@@ -519,6 +589,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       _pickedPhotos = null;
     });
     await _store?.setSetting('scan_albums', jsonEncode(r.names));
+    await _rememberAlbums(r.names);
     await _scan();
   }
 
@@ -535,6 +606,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       MaterialPageRoute(builder: (_) => AlbumPickerPage(initial: const AlbumChoice({}), store: _store, forRename: true)),
     );
     if (r == null || r.isAll || !mounted) return;
+    await _rememberAlbums(r.names);
+    if (!mounted) return;
     final regroup = await _askRegroup(r.names.values.toList());
     if (regroup == null || !mounted) return;
     _addLog('organize: picked ${r.names.length} sorted folder(s), regroup $regroup');
@@ -779,12 +852,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   Future<void> _scan() async {
     if (_scanRunning) return;
     _scanRunning = true;
-    _galleryDirty = false;
     try {
       await _scanOnce();
     } finally {
       _scanRunning = false;
-      _ignoreChangesUntil = DateTime.now().add(const Duration(seconds: 3));
     }
   }
 
@@ -797,6 +868,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     if (Platform.isAndroid && !await Permission.accessMediaLocation.isGranted) {
       final st = await Permission.accessMediaLocation.request();
       _addLog('ACCESS_MEDIA_LOCATION: $st');
+    }
+    if (_pickedPhotos == null && _albums.isAll && (await _folders()).shownKeys.isEmpty) {
+      // 갤러리 전체는 읽지 않는다. 정리를 요청할 폴더를 고르면 그때 읽는다.
+      _addLog('no folders picked');
+      setState(() {
+        _items.clear();
+        _albumOf.clear();
+        _visits = [];
+        _viewCache = null;
+        _scanned = false;
+        _busy = false;
+      });
+      await _loadFolderStamps();
+      return;
     }
     setState(() {
       _busy = true;
@@ -819,10 +904,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final period = picked != null
         ? ScanPeriod.resolve(PeriodPreset.all, now: DateTime.now())
         : ScanPeriod.resolve(_preset, now: DateTime.now(), customStart: _customStart, customEnd: _customEnd);
-    Future<void> add(AssetEntity a) async {
+    // viewOnly: 지도에만 쓰는 내 폴더 사진(기간을 보지 않고, 위치 없는 사진은 넣지 않는다).
+    Future<void> add(AssetEntity a, {bool viewOnly = false}) async {
       final title = await a.titleAsync;
       final nameDate = dateFromFileName(title);
-      if (!period.contains(a.createDateTime, nameDate: nameDate)) return;
+      if (!viewOnly && !period.contains(a.createDateTime, nameDate: nameDate)) return;
       final ll = await a.latlngAsync();
       final lat = ll?.latitude ?? 0;
       final lon = ll?.longitude ?? 0;
@@ -830,6 +916,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       if (lat != 0 || lon != 0) {
         place = await db.nearest(lat, lon, lang: lang);
       }
+      if (viewOnly && place == null) return;
       final rel = Platform.isAndroid ? a.relativePath : null;
       _items.add(Scanned(a, a.createDateTime, place, place == null ? nameDate : null,
           lat: place == null ? null : lat,
@@ -867,12 +954,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         ),
       );
     }
-    // 고른 앨범만. 고른 게 없으면 모든 사진.
-    // 동영상도 함께 읽는다(동영상 권한을 거절하면 사진만).
+    // 정리를 요청한 폴더만 읽는다(갤러리 전체는 읽지 않음). 동영상도 함께(동영상 권한을 거절하면 사진만).
     final type = await mediaTypeAllowed(ask: true);
-    var paths = await PhotoManager.getAssetPathList(type: type, onlyAll: _albums.isAll, filterOption: filter);
+    var paths = _albums.isAll
+        ? <AssetPathEntity>[]
+        : await PhotoManager.getAssetPathList(type: type, hasAll: false, filterOption: filter);
     if (!_albums.isAll) {
-      // 이름이 바뀌어 없어진 앨범은 고른 목록에서 뺀다(안드로이드는 폴더 이름이 바뀌면 앨범 id 도 바뀐다).
+      // 지웠거나 옮긴 폴더는 찾아다니지 않고 고른 목록에서 뺀다(안드로이드는 폴더 이름이 바뀌면 앨범 id 도 바뀐다).
       final live = {for (final p in paths) p.id};
       final gone = _albums.names.keys.where((k) => !live.contains(k)).toList();
       if (gone.isNotEmpty) {
@@ -880,43 +968,38 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         final kept = Map.of(_albums.names)..removeWhere((k, _) => gone.contains(k));
         _albums = AlbumChoice(kept);
         await _store?.setSetting('scan_albums', jsonEncode(kept));
-        if (_albums.isAll) {
-          // 고른 앨범이 모두 사라졌으면 엉뚱하게 모든 사진을 읽지 않고 멈춘다.
-          setState(() {
-            _busy = false;
-            _scanned = true;
-            _visits = [];
-          });
-          return;
-        }
       }
       paths = paths.where((p) => _albums.names.containsKey(p.id)).toList();
     }
-    _addLog('albums ${_albums.isAll ? 'all' : _albums.names.values.join(', ')}');
-    if (paths.isEmpty) {
+    // 정리가 끝난 내 폴더 가운데 지도에 보이기가 켜진 폴더: 지도·스탬프에만 쓴다(기간과 상관없이, 정리 대상은 아님).
+    final mapOnly = await _mapOnlyPaths();
+    _viewOnly = {for (final p in mapOnly) p.id};
+    _addLog('albums ${_albums.names.values.join(', ')}, my folders ${mapOnly.length}');
+    if (paths.isEmpty && mapOnly.isEmpty) {
       setState(() {
         _busy = false;
-        _scanned = true;
+        _scanned = !_albums.isAll;
         _visits = [];
       });
+      await _loadFolderStamps();
       return;
     }
     _total = 0;
-    for (final pth in paths) {
+    for (final pth in [...paths, ...mapOnly]) {
       _total += await pth.assetCountAsync;
     }
     const size = 200;
     var checked = 0;
     final seen = <String>{}; // iOS 는 한 사진이 여러 앨범에 있을 수 있다
-    for (final pth in paths) {
+    for (final (pth, viewOnly) in [for (final p in paths) (p, false), for (final p in mapOnly) (p, true)]) {
       final count = await pth.assetCountAsync;
       for (var page = 0; page * size < count; page++) {
       final batch = await pth.getAssetListPaged(page: page, size: size);
       for (final a in batch) {
         checked++;
         if (!seen.add(a.id)) continue;
-        if (!_albums.isAll) _albumOf[a.id] = pth.id;
-        await add(a);
+        _albumOf[a.id] = pth.id;
+        await add(a, viewOnly: viewOnly);
       }
       setState(() => _done = checked);
       }
@@ -926,18 +1009,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   Future<void> _finishScan(Stopwatch sw, {required bool all}) async {
     _points = _buildPoints();
-    // "집" 나라: 전체 스캔이면 사진이 가장 많은 나라로 정해 저장하고,
-    // 기간을 좁힌 스캔이면(여행 중 7일만 고르면 여행지가 1등이 되므로) 저장된 값이나 폰 지역 설정을 쓴다.
-    // 앨범을 골랐거나 사진을 직접 고른 스캔은 여행 사진만 있을 수 있어 집 나라를 정하지 않는다
+    // "집" 나라: 고른 폴더나 고른 사진은 여행 사진만 있을 수 있어 사진으로 정하지 않는다
     // (뉴질랜드 앨범만 고르면 뉴질랜드가 집이 되고, 대한민국 공항 사진이 '대한민국 여행'으로 묶였다).
     // 예전 버전이 그렇게 잘못 저장했을 수 있어 새 키(home_country2)를 쓴다.
-    String? home;
-    if (all && _albums.isAll && _pickedPhotos == null) {
-      home = mostFrequentCountry(_points);
-      if (home != null) await _store?.setSetting('home_country2', home);
-    } else {
-      home = await _store?.setting('home_country2') ?? _localeCountry() ?? mostFrequentCountry(_points);
-    }
+    // 갤러리 전체를 읽지 않으므로(고른 폴더는 여행 사진만 있을 수 있음) 저장된 값이나 폰 지역 설정을 쓴다.
+    final home = await _store?.setting('home_country2') ?? _localeCountry() ?? mostFrequentCountry(_points);
     _addLog('home country $home');
     _home = home;
     _scanned = true;
@@ -948,15 +1024,27 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     setState(() => _busy = false);
   }
 
-  /// 갤러리 폴더 이름으로 스탬프를 찾는다(폴더 이름만 읽음). 스캔 기간·앨범과 상관없이 모은다.
+  /// "내 폴더"에서 지도에 보이기가 켜진 폴더의 이름으로 스탬프를 찾는다(폴더 이름만 읽음).
+  /// 지웠거나 옮긴 폴더는 찾아다니지 않고 목록에서 뺀다. 갤러리의 다른 폴더는 보지 않는다.
   Future<void> _loadFolderStamps() async {
     if (!Platform.isAndroid && !Platform.isIOS) return;
     try {
+      final (mf, found) = await _resolveMyFolders();
+      final shown = mf.shownKeys;
+      final hidden = {for (final e in found.entries) if (!shown.contains(e.key)) e.value.id};
+      final paths = [for (final e in found.entries) if (shown.contains(e.key)) e.value];
       final db = await CityDb.open();
-      final list = await loadFolderStamps(db: db, lang: _folderLang, home: _home, includeHome: _includeHome);
+      final home = _home ?? await _store?.setting('home_country2') ?? _localeCountry();
+      final list = paths.isEmpty
+          ? <FolderStamp>[]
+          : await loadFolderStamps(db: db, lang: _folderLang, home: home, includeHome: _includeHome, only: paths);
       if (!mounted) return;
-      setState(() => _folderStamps = list);
-      _addLog('folder stamps ${list.length}');
+      setState(() {
+        _folderStamps = list;
+        _hiddenAlbumIds = hidden;
+        _viewCache = null;
+      });
+      _addLog('my folders ${mf.all.length} (shown ${shown.length}), folder stamps ${list.length}');
     } catch (e) {
       _addLog('folder stamps failed: $e');
     }
@@ -1042,6 +1130,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       final v = _visits[i];
       final byCity = <String, List<String>>{};
       for (final p in v.photos) {
+        if (_viewOnly.contains(_albumOf[p.id])) continue; // 지도에만 쓰는 내 폴더 사진은 정리하지 않는다
         byCity.putIfAbsent(p.city ?? '', () => []).add(p.id);
       }
       byCity.forEach((city, ids) {
@@ -1249,9 +1338,19 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       _addLog('loose batches added ${loose.length}/${entries.length} (my folders $mine), '
           'photos ${loose.fold<int>(0, (n, x) => n + x.count)}');
     }
+    // 나라·도시 이름이 너무 길면(예: United States of America) 줄인 이름을 쓸지 먼저 고르게 한다.
+    final names = <String>{
+      for (final v in _summaries()) ...[v.country, ...v.cityCounts.keys],
+    };
+    if (await askShortNames(context, _store, names)) {
+      _viewCache = null;
+      _addLog('short names ${folderShortNames.length}');
+    }
+    if (!mounted) return;
     final items = _planItems(loose: loose);
     await PlanPage.applySavedNames(_store, items);
     if (!mounted) return;
+    final done = <String, String>{}; // 정리가 끝난 폴더(경로 → 이름)
     final log = await Navigator.push<List<String>>(
       context,
       MaterialPageRoute(
@@ -1260,12 +1359,42 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           organizer: _organizer,
           store: _store,
           assetById: (id) => _byId(id).asset,
+          onFolderDone: (rel, name) => done[normRel(rel)] = name,
         ),
       ),
     );
     for (final line in log ?? const <String>[]) {
       _addLog(line);
     }
+    if (done.isNotEmpty) {
+      // 정리가 끝난 폴더를 앱이 읽는 내 폴더에 넣는다(iOS 는 앨범 이름으로 찾는다).
+      final mf = await _folders();
+      if (Platform.isAndroid) {
+        done.forEach(mf.add);
+      } else {
+        final live = await MyFolders.liveFolders();
+        final names = done.values.toSet();
+        for (final e in live.entries) {
+          if (names.contains(e.value.name)) mf.add(e.key, e.value.name);
+        }
+      }
+      await mf.save();
+      _addLog('my folders +${done.length}');
+      unawaited(_loadFolderStamps());
+    }
+  }
+
+  /// 지도에 보일 폴더 고르기. 바뀐 게 있으면 그 폴더들을 다시 읽는다(사용자가 바꾼 것이라).
+  Future<void> _openMapFolders() async {
+    final mf = await _folders();
+    if (!mounted) return;
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => MapFoldersPage(folders: mf, store: _store)),
+    );
+    if (changed != true || !mounted) return;
+    _addLog('map folders changed: ${mf.all.length} (shown ${mf.shownKeys.length})');
+    await _refreshPhotos();
   }
 
   /// 폴더 모양 미리보기에 쓸 여행: 불러온 사진이 있으면 내 여행, 없으면 예시 여행.
@@ -1398,6 +1527,35 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                 ),
               ),
               // 이름 바꿀 폴더 고르기는 정리 3단계와 폴더 탭에 있어 설정에는 두지 않는다(중복).
+              // 줄인 이름 고른 것 지우기(다음 정리 때 다시 묻는다)
+              if (folderShortNames.isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.short_text_rounded),
+                  title: Text(l.shortNameReset),
+                  subtitle: Text(folderShortNames.entries
+                      .where((e) => e.key != e.value)
+                      .map((e) => '${e.key} → ${e.value}')
+                      .take(3)
+                      .join(', ')),
+                  onTap: () async {
+                    await resetShortNames(_store);
+                    both(() => _viewCache = null);
+                  },
+                ),
+              // 앱이 읽는 폴더(정리를 요청했거나 정리한 폴더) 가운데 지도·스탬프에 보일 폴더
+              ListTile(
+                key: const ValueKey('settings-map-folders'),
+                leading: const Icon(Icons.map_outlined),
+                title: Text(l.mapFoldersTitle),
+                subtitle: Text(l.mapFoldersHint),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _busy
+                    ? null
+                    : () {
+                        Navigator.pop(c);
+                        _openMapFolders();
+                      },
+              ),
               SwitchListTile(
                 secondary: const Icon(Icons.home_outlined),
                 title: Text(l.includeHome),
@@ -1657,6 +1815,29 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         onTap: () => _openSettings(l),
       );
 
+  /// 사진 새로고침: 누를 때만 정리를 요청했거나 정리한 폴더를 다시 읽는다(앱이 저절로 다시 읽지 않음).
+  Widget _refreshDot(AppLocalizations l) => _busy || _scanRunning
+      ? const SizedBox(
+          key: ValueKey('photo-refresh-busy'),
+          width: 40,
+          height: 40,
+          child: Padding(padding: EdgeInsets.all(10), child: CircularProgressIndicator(strokeWidth: 2.4)),
+        )
+      : _ModeDot(
+          key: const ValueKey('photo-refresh'),
+          icon: Icons.refresh_rounded,
+          tooltip: l.refreshPhotos,
+          selected: false,
+          framed: true,
+          onTap: () async {
+            await _refreshPhotos();
+            if (!mounted) return;
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(SnackBar(content: Text(l.refreshPhotosDone)));
+          },
+        );
+
   Widget _phoneScaffold(AppLocalizations l) {
     // 정리·여행: 뒤로 가기 단추가 있는 따로 화면(아래 탭 바 없이).
     if (_mode != UiMode.view) {
@@ -1682,7 +1863,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
             ? const _Logo()
             : Text(_tabTitle(l),
                 style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -0.5, color: Pin.text)),
-        actions: [_settingsDot(l), const SizedBox(width: 12)],
+        actions: [_refreshDot(l), const SizedBox(width: 8), _settingsDot(l), const SizedBox(width: 12)],
       ),
       body: _tabBody(l),
       bottomNavigationBar: _navBar(l),
@@ -1996,6 +2177,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   /// 이미 정리한 폴더 이름 바꾸기(지금 폴더 구성과 폴더 이름 언어를 넘긴다).
   Future<void> _openRename(Set<String> folders) async {
+    final renamed = <String, String>{};
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -2003,12 +2185,24 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
               pattern: _pattern,
               lang: _folderLang,
               folders: folders,
+              store: _store,
+              onRenamed: (oldRel, newRel) => renamed[normRel(oldRel)] = normRel(newRel),
               onLog: (s) {
                 if (mounted) _addLog(s);
               })),
     );
+    if (renamed.isNotEmpty) {
+      // 이름을 바꾼 폴더는 새 경로로 내 폴더에 둔다(지도에 보이기 설정은 그대로). 예전 경로는 없어지면 저절로 빠진다.
+      final mf = await _folders();
+      renamed.forEach((o, n) {
+        final shown = mf[o]?.shown ?? true;
+        mf.add(n, folderLeaf(n));
+        mf.setShown(n, shown);
+      });
+      await mf.save();
+    }
     // 이름이 바뀐 폴더도 스탬프에 바로 보이게.
-    if (_scanned) unawaited(_loadFolderStamps());
+    unawaited(_loadFolderStamps());
   }
 
   /// 뷰 안의 화면을 고른다(0 지도 앨범·1 폴더 미리보기·2 나라 스탬프·3 사진 목록). 아래 탭도 같이 맞춘다.
@@ -2021,7 +2215,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   }
 
   /// 아래 큰 "이대로 정리 실행" 버튼 줄.
-  Widget _runBar(AppLocalizations l, {EdgeInsets padding = const EdgeInsets.fromLTRB(16, 10, 16, 12)}) => Container(
+  Widget _runBar(AppLocalizations l, {EdgeInsets padding = const EdgeInsets.fromLTRB(16, 10, 16, 12)}) {
+    // 지도에만 쓰는 내 폴더 사진은 정리하지 않으므로, 정리할 폴더 수로 버튼을 켠다.
+    final n = _visits.isEmpty ? 0 : _planItems().length;
+    return Container(
         decoration: BoxDecoration(
           color: Pin.paper,
           border: Border(top: BorderSide(color: Pin.line)),
@@ -2031,12 +2228,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
             padding: padding,
             child: PinButton(
               icon: Icons.auto_awesome,
-              label: _visits.isEmpty ? l.runOrganize : l.runOrganizeN(_planItems().length),
-              onPressed: _busy || _visits.isEmpty ? null : _openPlan,
+              label: n == 0 ? l.runOrganize : l.runOrganizeN(n),
+              onPressed: _busy || n == 0 ? null : _openPlan,
             ),
           ),
         ),
       );
+  }
 
   // ---------- 넓은 화면(태블릿·펼친 폴드) ----------
 
@@ -2082,6 +2280,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                 ),
                 const SizedBox(width: 16),
               ],
+              _refreshDot(l),
+              const SizedBox(width: 8),
               _settingsDot(l),
             ]),
           ),
@@ -2444,7 +2644,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           const SizedBox(height: 10),
           Row(children: [
             Expanded(
-              child: Text(info.isEmpty ? l.albumsAll : info.first,
+              child: Text(info.isEmpty ? l.renamePickNone : info.first,
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Pin.sub, fontSize: 12.5)),
             ),
             if (_pickedPhotos != null)
@@ -2459,7 +2659,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                 tooltip: l.reloadPhotos,
                 visualDensity: VisualDensity.compact,
                 icon: Icon(Icons.refresh, size: 20, color: Pin.accentDeep),
-                onPressed: _busy ? null : _scan,
+                onPressed: _busy ? null : _refreshPhotos,
               ),
           ]),
         ],
@@ -2950,6 +3150,7 @@ class _TopTab extends StatelessWidget {
 /// 위쪽 모드 아이콘 한 개. 고른 모드는 베이지 동그라미 위에 스킨 색으로 보인다.
 class _ModeDot extends StatelessWidget {
   const _ModeDot({
+    super.key,
     required this.icon,
     required this.tooltip,
     required this.selected,

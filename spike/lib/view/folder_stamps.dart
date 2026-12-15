@@ -31,17 +31,20 @@ class FolderStamp {
 }
 
 /// 갤러리 폴더 이름을 읽어 나라를 알아본 폴더마다 스탬프를 만든다. 집 나라 폴더는 [includeHome]일 때만.
+/// [only]를 주면 그 폴더만 본다(앱은 "내 폴더"에서 지도에 보이기가 켜진 폴더만 넘긴다).
 Future<List<FolderStamp>> loadFolderStamps({
   required CityDb db,
   required String lang,
   String? home,
   bool includeHome = false,
+  List<AssetPathEntity>? only,
 }) async {
-  final paths = await PhotoManager.getAssetPathList(
-    type: await mediaTypeAllowed(),
-    hasAll: false,
-    filterOption: allMediaFilter(orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)]),
-  );
+  final paths = only ??
+      await PhotoManager.getAssetPathList(
+        type: await mediaTypeAllowed(),
+        hasAll: false,
+        filterOption: allMediaFilter(orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)]),
+      );
   if (paths.isEmpty) return const [];
   final reader = await FolderNameReader.load(db, lang, paths.map((p) => p.name));
   final out = <FolderStamp>[];

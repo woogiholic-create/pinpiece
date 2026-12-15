@@ -108,6 +108,7 @@ void main() {
       for (final j in jsonDecode(utf8.decode(base64.decode(_spec))) as List) _Case(j as Map<String, dynamic>),
     ];
     _report('profile $_profile, take received $_takeReceived, photos ${cases.length}');
+    final failed = <String>[];
 
     // 1) 권한: 실행 스크립트가 설치 직후 adb 로 준다(사람이 누르는 창 없이). 받을 때까지 기다린다.
     const option = PermissionRequestOption(
@@ -124,19 +125,27 @@ void main() {
     }
     _report('permissions ok (sdk ${await AndroidStorage.sdkInt()})');
 
-    // 2) 앱을 띄우면 권한이 있으니 기억된 기간(기본: 지난 1달)으로 저절로 스캔한다.
+    // 2) 앱은 갤러리 전체를 읽지 않는다. 고르지 않은 '스페인여행' 폴더(나라 이름이라 예전엔 스탬프가 됐다)를 하나 두고,
+    //    앱을 띄운 뒤 시험 사진 폴더만 "정리할 폴더"로 고른다.
+    final decoy = await PhotoManager.editor.saveImage(e2eJpeg(DateTime.now().subtract(const Duration(days: 3))),
+        filename: 'e2e_decoy.jpg', relativePath: 'Pictures/스페인여행', creationDate: DateTime.now().subtract(const Duration(days: 3)));
+    _report('decoy folder saved ${decoy.relativePath}');
     _hookUiErrors();
     await t.pumpWidget(const SpikeApp());
     await _wait(t, () => ScanPage.testApi != null, timeout: const Duration(seconds: 30), what: '첫 화면');
     final api = ScanPage.testApi!;
-    final started = DateTime.now();
-    // 자동 스캔이 끝나길 기다린다. 20초가 지나도 시작조차 안 했을 때만 직접 스캔한다(돌고 있는 스캔과 겹치지 않게).
-    await _wait(t, () => (api.scanned && !api.busy) || (!api.busy && DateTime.now().difference(started).inSeconds > 20),
-        timeout: const Duration(minutes: 3), what: '자동 스캔');
-    if (!api.scanned) {
-      unawaited(api.scan());
-      await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 2), what: '스캔');
-    }
+    await _settle(t, const Duration(seconds: 4));
+    await _wait(t, () => !api.busy, timeout: const Duration(minutes: 2), what: '첫 화면 준비');
+    final readAtStart = api.idsByName.length;
+    _report('at start: read $readAtStart photos, my folders ${api.myFolders.length}');
+    if (readAtStart != 0) failed.add('고르기 전에 사진을 읽음($readAtStart장)');
+    final dirs = {for (final c in cases) c.dir};
+    await api.useFolders(dirs);
+    await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 3), what: '고른 폴더 스캔');
+    final keys = api.myFolders.keys.toSet();
+    final missingDirs = [for (final d in dirs) if (!keys.contains('${_trim(d)}/')) d];
+    _report('my folders after pick: ${keys.join(', ')}');
+    if (missingDirs.isNotEmpty) failed.add('고른 폴더가 내 폴더에 없음: $missingDirs');
     _noUiError(t, '첫 화면');
     // 받은 사진은 기본이 '넣기'라서, 프로필마다 정한 값을 직접 맞춘다.
     for (final src in ReceivedSource.values) {
@@ -230,8 +239,18 @@ void main() {
       _report('loose review: $label');
       await _tapText(t, add.evaluate().isNotEmpty ? add : skip, '위치 없는 사진 확인');
     }
-    await _wait(t, () => find.byType(PlanPage).evaluate().isNotEmpty,
-        timeout: const Duration(seconds: 30), what: '정리 미리보기');
+    // 나라·도시 이름이 길면 줄인 이름을 고르는 창이 뜬다. 시험에서는 그대로 쓰기를 누른다.
+    final planEnd = DateTime.now().add(const Duration(seconds: 60));
+    while (find.byType(PlanPage).evaluate().isEmpty) {
+      if (DateTime.now().isAfter(planEnd)) fail('시간 초과: 정리 미리보기');
+      final keep = find.byKey(const ValueKey('short-name-keep'));
+      if (keep.evaluate().isNotEmpty) {
+        _report('short name dialog: keep');
+        await t.tap(keep.first);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await t.pump();
+    }
     await _settle(t);
     _noUiError(t, '정리 미리보기');
     await _tapText(t, find.text(l.moveToAppFolder), '앱 폴더로 옮기기');
@@ -266,7 +285,6 @@ void main() {
       }
     }
     final root = 'Pictures/${api.appFolder}';
-    final failed = <String>[];
     for (final c in cases) {
       final at = now[c.name];
       final ok = at != null &&
@@ -277,26 +295,46 @@ void main() {
     }
     _report('summary ${cases.length - failed.length}/${cases.length} passed');
 
-    // 6) 앱 밖에서 갤러리가 바뀐 뒤 앱으로 돌아오면 다시 읽는다. 갤러리 앱이 사진을 넣은 것처럼
-    //    사진 한 장을 새로 저장하고, 앱이 뒤로 갔다가 돌아온 것처럼 알린다.
-    // 정리 뒤 앱이 스스로 다시 읽는 중이면 끝날 때까지 기다린다(그 사이 알림은 앱이 넘긴다).
-    await _wait(t, () => !api.busy, timeout: const Duration(minutes: 2), what: '정리 뒤 다시 읽기 끝');
-    await Future<void>.delayed(const Duration(seconds: 4));
-    await t.pump();
+    // 6) 내 폴더: 정리한 폴더가 목록에 들어가고 스탬프로 보인다. 고르지 않은 폴더는 스탬프가 되지 않는다.
+    await _wait(t, () => !api.busy, timeout: const Duration(minutes: 2), what: '정리 뒤 준비');
+    await api.refreshPhotos();
+    await _wait(t, () => !api.busy, timeout: const Duration(minutes: 2), what: '새로고침');
+    await _settle(t, const Duration(seconds: 3));
+    final sorted = api.myFolders.keys.where((k) => k.startsWith('$root/')).toList();
+    final stampNames = api.folderStampNames;
+    _report('my folders ${api.myFolders.length}, sorted ${sorted.length}: ${sorted.take(6).join(', ')}');
+    _report('folder stamps: ${stampNames.join(', ')}');
+    final countries = {for (final c in cases) if (c.expect != 'stay') c.expect};
+    final stampOfSorted = stampNames.any((n) => countries.any(n.contains));
+    if (sorted.isEmpty) failed.add('정리한 폴더가 내 폴더에 없음');
+    if (!stampOfSorted) failed.add('정리한 폴더가 스탬프로 안 보임: $stampNames');
+    if (stampNames.any((n) => n.contains('스페인'))) failed.add('고르지 않은 스페인여행 폴더가 스탬프로 보임');
+    // 지웠거나 옮긴 폴더(목록에만 있는 없는 경로)는 찾지 않고 목록에서 뺀다.
+    await api.rememberFolder('Pictures/없는폴더_e2e');
+    // 정리한 폴더 하나를 지도에서 끄면 그 스탬프가 사라진다.
+    final hideName = stampNames.firstWhere((n) => countries.any(n.contains), orElse: () => '');
+    final hideKey = sorted.firstWhere((k) => k.endsWith('/$hideName/'), orElse: () => '');
+    if (hideKey.isNotEmpty) await api.setFolderShown(hideKey, false);
+    await api.refreshPhotos();
+    await _wait(t, () => !api.busy, timeout: const Duration(minutes: 2), what: '새로고침 2');
+    await _settle(t, const Duration(seconds: 3));
+    final pruned = !api.myFolders.containsKey('Pictures/없는폴더_e2e/');
+    final hidden = hideKey.isEmpty || !api.folderStampNames.contains(hideName);
+    _report('missing folder dropped $pruned, hidden "$hideName" gone from stamps $hidden');
+    if (!pruned) failed.add('없는 폴더가 목록에 남음');
+    if (!hidden) failed.add('지도에서 끈 폴더가 스탬프에 남음');
+    if (hideKey.isNotEmpty) await api.setFolderShown(hideKey, true);
+    if (failed.isEmpty) _report('my folders ok');
+
+    // 7) 앱으로 돌아와도 저절로 다시 읽지 않고, 사진 새로고침 버튼을 누를 때만 고른·정리한 폴더를 다시 읽는다.
+    await api.setMode(UiMode.view);
+    api.goTab(NavTab.home);
+    await _settle(t);
     final when = DateTime.now().subtract(const Duration(hours: 1));
-    // 저장한 사진의 파일 이름은 폰이 바꿀 수 있어서 id 로 찾는다.
+    // 저장한 사진의 파일 이름은 폰이 바꿀 수 있어서 id 로 찾는다. 정리 뒤에도 남는 고른 폴더(화면 캡처)에 넣는다.
     final saved = await PhotoManager.editor.saveImage(e2eJpeg(when),
-        filename: 'e2e_resume_0.jpg', relativePath: 'DCIM/Camera', creationDate: when);
+        filename: 'e2e_resume_0.jpg', relativePath: 'Pictures/Screenshots', creationDate: when);
     bool hasNew() => api.idsByName.containsValue(saved.id);
-    int rescans() => api.log.where((l) => l.contains('gallery changed, rescanning')).length;
-    final dirtyEnd = DateTime.now().add(const Duration(seconds: 20));
-    while (!api.galleryDirty && DateTime.now().isBefore(dirtyEnd)) {
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      await t.pump();
-    }
-    final seenBefore = hasNew();
-    final rescansBefore = rescans();
-    _report('gallery change noticed ${api.galleryDirty}, read before return $seenBefore');
     // 뒤로 간 동안은 화면을 그리지 않으므로 사이에 pump 하지 않는다.
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
@@ -304,21 +342,23 @@ void main() {
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await t.pump();
-    var resumeOk = true;
+    await _settle(t, const Duration(seconds: 6));
+    final readOnReturn = hasNew() || api.busy;
+    await _tapText(t, find.byKey(const ValueKey('photo-refresh')), '사진 새로고침');
+    var refreshOk = true;
     try {
-      await _wait(t, () => hasNew() && !api.busy,
-          timeout: const Duration(minutes: 2), what: '돌아온 뒤 다시 읽기');
+      await _wait(t, () => hasNew() && !api.busy, timeout: const Duration(minutes: 2), what: '새로고침 뒤 새 사진');
     } catch (_) {
-      resumeOk = false;
+      refreshOk = false;
     }
-    final rescanned = rescans() > rescansBefore;
-    _report('after return: read new photo ${hasNew()}, rescanned $rescanned (before $rescansBefore)');
-    if (!api.galleryDirty && !seenBefore && resumeOk && rescanned) {
-      _report('gallery refresh ok');
+    _noUiError(t, '사진 새로고침');
+    _report('return: read by itself $readOnReturn; refresh button: read new photo ${hasNew()}');
+    if (!readOnReturn && refreshOk) {
+      _report('refresh button ok');
     } else {
-      failed.add('갤러리 바뀜 반영: 돌아오기 전 $seenBefore, 다시 읽음 $rescanned, 새 사진 ${hasNew()}');
+      failed.add('사진 새로고침: 돌아오자 저절로 읽음 $readOnReturn, 버튼 뒤 새 사진 ${hasNew()}');
     }
+    _unhookUiErrors();
     expect(failed, isEmpty, reason: failed.join('\n'));
   });
 }
