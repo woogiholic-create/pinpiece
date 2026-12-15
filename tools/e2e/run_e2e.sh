@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # 에뮬레이터에서 PinPiece 자동 테스트를 돌린다. .github/workflows/e2e.yml 이 부른다.
-# 사용법: bash tools/e2e/run_e2e.sh <phone|fold|tablet> [en|ko] [0|1]
+# 사용법: bash tools/e2e/run_e2e.sh <phone|fold|tablet> [en|ko] [0|1] [0|1]
 #   두 번째: 기기 언어(ko 면 한국어·서울 시간대, 집 나라 한국). 세 번째: 1 이면 설정 "받은 사진도 여행 폴더에 넣기" 켬.
+#   네 번째: 1 이면 "미디어 관리" 권한을 주지 않고, 옮길 때 뜨는 시스템 허용 창을 사람처럼 눌러 준다
+#   (창이 실제로 뜨는지 확인. 창이 안 뜨면 이름 바꾸기가 끝나지 않아 실패한다).
 # 결과: e2e-out/ (test.txt, 사진별 결과 summary.md, 화면 캡처 shots/, logcat.txt)
 set -uo pipefail
 PROFILE="${1:-phone}"
 LANG_CODE="${2:-en}"
 TAKE="${3:-0}"
+CONSENT="${4:-0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/e2e-out"
 PKG=dev.pinpiece.spike
@@ -93,7 +96,11 @@ echo "미디어 목록: $(grep -c 'Row:' "$OUT/media-before.txt")장"
       adb shell pm grant $PKG android.permission.READ_MEDIA_VIDEO </dev/null >/dev/null 2>&1
       adb shell pm grant $PKG android.permission.READ_EXTERNAL_STORAGE </dev/null >/dev/null 2>&1
       adb shell pm grant $PKG android.permission.ACCESS_MEDIA_LOCATION </dev/null >/dev/null 2>&1
-      adb shell appops set $PKG MANAGE_MEDIA allow </dev/null >/dev/null 2>&1
+      if [ "$CONSENT" = 1 ]; then
+        adb shell appops set $PKG MANAGE_MEDIA default </dev/null >/dev/null 2>&1
+      else
+        adb shell appops set $PKG MANAGE_MEDIA allow </dev/null >/dev/null 2>&1
+      fi
     fi
     sleep 1
   done
@@ -109,6 +116,24 @@ GRANT=$!
   done
 ) &
 SHOTS=$!
+# 3-1) 허용 창 누르기(CONSENT=1): MediaProvider 의 "허용/Allow" 버튼을 찾아 누르고 기록한다.
+: > "$OUT/consent.txt"
+TAPPER=""
+if [ "$CONSENT" = 1 ]; then
+  (
+    while true; do
+      sleep 2
+      X=$(adb exec-out uiautomator dump /dev/tty 2>/dev/null </dev/null)
+      echo "$X" | grep -q 'providers.media' || continue
+      B=$(echo "$X" | grep -oE 'text="(허용|Allow|ALLOW)"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]')
+      [ -z "$B" ] && continue
+      set -- $(echo "$B" | grep -oE '[0-9]+')
+      adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)) </dev/null
+      echo "E2E| consent dialog tapped" >> "$OUT/consent.txt"
+    done
+  ) &
+  TAPPER=$!
+fi
 adb logcat -c </dev/null
 
 # 4) 테스트
@@ -121,19 +146,20 @@ RC=${PIPESTATUS[0]}
 flutter test integration_test/rename_test.dart -d "$DEV" --reporter expanded 2>&1 | tee "$OUT/rename.txt"
 RC2=${PIPESTATUS[0]}
 [ "$RC" = 0 ] && RC=$RC2
-kill $GRANT $SHOTS 2>/dev/null
+kill $GRANT $SHOTS $TAPPER 2>/dev/null
 adb logcat -d </dev/null > "$OUT/logcat.txt"
 q > "$OUT/media-after.txt"
 find "$OUT/shots" -size 0 -delete
 
 # 5) 요약
 {
-  echo "## PinPiece 자동 테스트: $PROFILE, $LANG_CODE, 받은 사진 넣기 $([ "$TAKE" = 1 ] && echo 켬 || echo 끔) (API $SDK)"
+  echo "## PinPiece 자동 테스트: $PROFILE, $LANG_CODE, 받은 사진 넣기 $([ "$TAKE" = 1 ] && echo 켬 || echo 끔), 허용 창 $([ "$CONSENT" = 1 ] && echo 누름 || echo 없음) (API $SDK)"
   echo
   if [ "$RC" = 0 ]; then echo "결과: 통과"; else echo "결과: **실패**"; fi
   echo
   echo '```'
   grep -h "E2E|" "$OUT/test.txt" "$OUT/rename.txt" "$OUT/logcat.txt" | sed 's/.*E2E| //' | awk '!seen[$0]++'
+  [ -s "$OUT/consent.txt" ] && echo "허용 창 누른 횟수: $(grep -c . "$OUT/consent.txt")"
   echo '```'
 } > "$OUT/summary.md"
 cat "$OUT/summary.md"

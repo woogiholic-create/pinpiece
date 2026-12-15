@@ -7,6 +7,7 @@ import '../plan/plan_page.dart' show PlanAction;
 import '../storage/folder_rules.dart';
 import '../storage/organizer.dart';
 import '../store/app_store.dart';
+import '../storage/media_filter.dart';
 
 /// 여행 모드: 정해 둔 기간에 찍은 사진을 한 폴더에 모은다.
 /// 앱을 열 때(그리고 앱으로 돌아올 때)마다 새로 찍은 사진만 모은다.
@@ -122,7 +123,7 @@ Future<TripResult> collectTrip(TripPlan t, TripStore ts, Organizer organizer,
   final paths = await PhotoManager.getAssetPathList(
     type: RequestType.image,
     onlyAll: true,
-    filterOption: FilterOptionGroup(createTimeCond: DateTimeCond(min: t.from, max: to)),
+    filterOption: allMediaFilter(created: DateTimeCond(min: t.from, max: to)),
   );
   if (paths.isEmpty) return const TripResult(0);
   final done = await ts.done();

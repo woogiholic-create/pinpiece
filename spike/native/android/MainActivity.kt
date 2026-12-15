@@ -11,6 +11,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import android.os.Bundle
+import android.app.ActivityOptions
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
@@ -22,6 +25,9 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
     private var pendingAction: (() -> Any?)? = null
+    private var consentStarted = 0L
+    private var consentCount = 0
+    private var lastConsent = ""
 
     companion object {
         private const val CHANNEL = "pinpiece/storage"
@@ -62,15 +68,15 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "copyToAppFolder" -> {
-                    val id = call.argument<String>("id")!!.toLong()
+                    val key = call.argument<String>("id")!!
                     val rel = call.argument<String>("relativePath")!!
-                    result.success(copyToAppFolder(id, rel)?.toString())
+                    result.success(copyToAppFolder(key, rel)?.toString())
                 }
                 "copyToTree" -> {
-                    val id = call.argument<String>("id")!!.toLong()
+                    val key = call.argument<String>("id")!!
                     val tree = Uri.parse(call.argument<String>("treeUri")!!)
                     val segments = call.argument<List<String>>("segments")!!
-                    result.success(copyToTree(id, tree, segments)?.toString())
+                    result.success(copyToTree(key, tree, segments)?.toString())
                 }
                 "writeTextToTree" -> {
                     val tree = Uri.parse(call.argument<String>("treeUri")!!)
@@ -91,6 +97,13 @@ class MainActivity : FlutterActivity() {
                         .mapValues { e -> e.value.map { mediaUri(it) } }
                     val all = groups.values.flatten()
                     withConsent(all, result, trash = false) { groups.entries.sumOf { moveAll(it.value, it.key) } }
+                }
+                // 마지막 허용 창 결과(문제 찾기용 기록): 결과 코드, 걸린 시간, 묶음 크기
+                "lastConsent" -> result.success(lastConsent)
+                "listFolder" -> {
+                    // 폴더(RELATIVE_PATH) 안 사진·동영상을 MediaStore 에서 바로 센다. 크기 정보가 비어 있어
+                    // 사진 목록(photo_manager)에서 빠지는 파일까지 찾는다. 사진은 id, 동영상은 "v"+id.
+                    result.success(listFolder(call.argument<String>("relativePath")!!))
                 }
                 "trash" -> {
                     val uris = call.argument<List<String>>("ids")!!.map { mediaUri(it) }
@@ -125,14 +138,38 @@ class MainActivity : FlutterActivity() {
         }
         // "미디어 관리" 권한이 있으면 아래 요청이 확인 창 없이 바로 허락된다(직접 바꾸면 거부됨).
         if (!claim(result)) return
-        val pi: PendingIntent = if (trash) {
-            MediaStore.createTrashRequest(contentResolver, uris, true)
-        } else {
-            MediaStore.createWriteRequest(contentResolver, uris)
+        val pi: PendingIntent = try {
+            if (trash) MediaStore.createTrashRequest(contentResolver, uris, true)
+            else MediaStore.createWriteRequest(contentResolver, uris)
+        } catch (e: Exception) {
+            pendingResult = null
+            lastConsent = "request failed ${e.javaClass.simpleName} n=${uris.size}"
+            result.error("consent_failed", e.message, null)
+            return
         }
         pendingAction = action
-        @Suppress("DEPRECATION")
-        startIntentSenderForResult(pi.intentSender, REQ_CONSENT, null, 0, 0, 0)
+        consentStarted = SystemClock.elapsedRealtime()
+        consentCount = uris.size
+        // Android 14+ 는 보내는 쪽(우리 앱)이 허락하지 않으면 시스템 확인 창(MediaProvider)이
+        // 뜨지 않고 바로 취소로 돌아올 수 있다. 화면에 떠 있는 동안 창을 띄우도록 허락한다.
+        val opts: Bundle? = when {
+            Build.VERSION.SDK_INT >= 36 -> ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE)
+                .toBundle()
+            Build.VERSION.SDK_INT >= 34 -> ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                .toBundle()
+            else -> null
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startIntentSenderForResult(pi.intentSender, REQ_CONSENT, null, 0, 0, 0, opts)
+        } catch (e: Exception) {
+            pendingResult = null
+            pendingAction = null
+            lastConsent = "start failed ${e.javaClass.simpleName} n=${uris.size}"
+            result.error("consent_failed", e.message, null)
+        }
     }
 
     @Deprecated("FlutterActivity still routes results here")
@@ -154,6 +191,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
             REQ_CONSENT -> {
+                lastConsent = "code=$resultCode ms=${SystemClock.elapsedRealtime() - consentStarted} n=$consentCount"
                 val action = pendingAction
                 pendingResult = null
                 pendingAction = null
@@ -179,8 +217,8 @@ class MainActivity : FlutterActivity() {
         else imageUri(key.toLong())
 
     /** 위치 정보를 지우지 않은 원본. ACCESS_MEDIA_LOCATION 이 없으면 복사본에서 GPS 가 빠진다. */
-    private fun originalUri(id: Long): Uri {
-        val u = imageUri(id)
+    private fun originalUri(key: String): Uri {
+        val u = mediaUri(key)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
         ) MediaStore.setRequireOriginal(u) else u
@@ -204,18 +242,20 @@ class MainActivity : FlutterActivity() {
     }
 
     /** 앱 폴더(Pictures/여행사진/...)로 복사. 앱이 만든 파일이라 저장소 권한이 필요 없다. */
-    private fun copyToAppFolder(id: Long, relativePath: String): Uri? {
-        val (name, mime) = nameAndMime(imageUri(id))
+    private fun copyToAppFolder(key: String, relativePath: String): Uri? {
+        val (name, mime) = nameAndMime(mediaUri(key))
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        // 동영상은 동영상 목록에 넣는다(Pictures/ 아래도 받는다).
+        val collection = if (key.startsWith("v")) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val dst = contentResolver.insert(collection, values) ?: return null
         try {
-            copyStream(originalUri(id), dst)
+            copyStream(originalUri(key), dst)
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             contentResolver.update(dst, values, null, null)
@@ -224,6 +264,27 @@ class MainActivity : FlutterActivity() {
             contentResolver.delete(dst, null, null)
             throw e
         }
+    }
+
+    private fun listFolder(relativePath: String): List<String> {
+        val rel = if (relativePath.endsWith("/")) relativePath else "$relativePath/"
+        val out = ArrayList<String>()
+        val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val sel = "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)"
+        val args = arrayOf(
+            rel,
+            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
+        )
+        contentResolver.query(
+            uri, arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE), sel, args, null
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                out.add(if (c.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) "v$id" else id.toString())
+            }
+        }
+        return out
     }
 
     /** 경로만 바꿔 이동. 다른 앱 사진은 withConsent 로 허락받은 뒤에 불린다. */
@@ -236,7 +297,18 @@ class MainActivity : FlutterActivity() {
             try {
                 moved += contentResolver.update(uri, v, null, null)
             } catch (e: Exception) {
-                if (firstError == null) firstError = e
+                // 새 폴더에 같은 이름 파일이 있으면 실패한다. 이름 뒤에 _1 을 붙여 한 번 더.
+                val renamed = try {
+                    val (name, _) = nameAndMime(uri)
+                    val dot = name.lastIndexOf('.')
+                    val alt = if (dot > 0) name.substring(0, dot) + "_1" + name.substring(dot) else name + "_1"
+                    v.put(MediaStore.MediaColumns.DISPLAY_NAME, alt)
+                    contentResolver.update(uri, v, null, null)
+                } catch (e2: Exception) {
+                    0
+                }
+                moved += renamed
+                if (renamed == 0 && firstError == null) firstError = e
             }
         }
         if (moved == 0 && firstError != null) throw firstError
@@ -244,12 +316,12 @@ class MainActivity : FlutterActivity() {
     }
 
     /** 사용자가 고른 폴더(SAF) 안에 하위 폴더를 만들고 복사. */
-    private fun copyToTree(id: Long, tree: Uri, segments: List<String>): Uri? {
+    private fun copyToTree(key: String, tree: Uri, segments: List<String>): Uri? {
         var dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         for (seg in segments) dir = findOrCreateDir(tree, dir, seg)
-        val (name, mime) = nameAndMime(imageUri(id))
+        val (name, mime) = nameAndMime(mediaUri(key))
         val target = DocumentsContract.createDocument(contentResolver, dir, mime, name) ?: return null
-        copyStream(originalUri(id), target)
+        copyStream(originalUri(key), target)
         return target
     }
 

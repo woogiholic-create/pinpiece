@@ -5,6 +5,8 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../l10n/gen/app_localizations.dart';
 import '../store/app_store.dart';
+import '../storage/media_access.dart';
+import '../storage/media_filter.dart';
 
 /// 고른 앨범. 비어 있으면 "모든 사진".
 class AlbumChoice {
@@ -89,7 +91,8 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
   }
 
   Future<void> _load() async {
-    final paths = await PhotoManager.getAssetPathList(type: RequestType.image);
+    // 갤러리 앱과 같은 장 수가 보이도록 동영상도 센다(동영상 권한이 없으면 사진만).
+    final paths = await PhotoManager.getAssetPathList(type: await mediaTypeAllowed(), filterOption: allMediaFilter());
     final out = <_Album>[];
     for (final p in paths) {
       final n = await p.assetCountAsync;
@@ -101,7 +104,17 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
       if (a.isAll != b.isAll) return a.isAll ? -1 : 1;
       return b.count.compareTo(a.count);
     });
-    if (mounted) setState(() => _albums = out);
+    if (!mounted) return;
+    setState(() {
+      _albums = out;
+      // 폴더 이름을 바꾸면 앨범 id 가 바뀌어 예전 앨범은 목록에서 사라진다.
+      // 지금 없는 앨범은 고른 목록에서 빼고, 남은 앨범은 지금 이름으로 맞춘다.
+      final live = {for (final a in out) if (!a.isAll) a.path.id: a.path.name};
+      _picked.removeWhere((id, _) => !live.containsKey(id));
+      for (final id in _picked.keys.toList()) {
+        _picked[id] = live[id]!;
+      }
+    });
   }
 
   void _toggle(_Album a) {

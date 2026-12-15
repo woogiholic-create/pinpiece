@@ -7,6 +7,7 @@ import '../l10n/gen/app_localizations.dart';
 import '../store/app_store.dart';
 import '../storage/folder_preview.dart';
 import '../storage/folder_rename.dart';
+import '../storage/consent_moves.dart';
 import '../storage/organizer.dart';
 import 'folder_plan.dart';
 
@@ -124,7 +125,7 @@ class _PlanPageState extends State<PlanPage> {
         results.add((label, r, assets.length));
         if (!mounted) return;
         setState(() => _done += assets.length);
-        if (r == 'cancelled' || r == 'declined') break;
+        if (r == 'cancelled' || r.startsWith('declined')) break;
         continue;
       }
       switch (_action) {
@@ -143,10 +144,15 @@ class _PlanPageState extends State<PlanPage> {
       results.add((_label(_items[k], seg), r, assets.length));
       if (!mounted) return;
       setState(() => _done += assets.length);
-      if (r == 'cancelled' || r == 'declined') break; // 폴더 선택·확인 창을 취소하면 멈춘다
+      if (r == 'cancelled' || r.startsWith('declined')) break; // 폴더 선택·확인 창을 취소하면 멈춘다
     }
     if (!mounted) return;
     setState(() => _running = false);
+    // 확인 창이 아예 안 떴으면 미디어 관리 권한을 안내한다.
+    if (results.any((x) => x.$2 == 'declined-no-dialog')) {
+      await showNoConsentDialogHelp(context);
+      if (!mounted) return;
+    }
     await _showResult(l, results);
     if (!mounted) return;
     Navigator.pop(context, log);

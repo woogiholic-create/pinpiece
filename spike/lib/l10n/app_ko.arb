@@ -304,5 +304,9 @@
   "planResultFailed": "{folder}: 안 됨",
   "looseMyFolder": "내 폴더에서 고르기",
   "looseMyFolderHint": "이미 있는 폴더에 이 사진을 넣어요",
-  "looseMyFolderTitle": "내 폴더"
+  "looseMyFolderTitle": "내 폴더",
+  "moveNoDialogTitle": "확인 창이 뜨지 않았어요",
+  "moveNoDialogBody": "휴대폰이 사진 옮기기 확인 창을 띄우지 않았어요. 설정에서 PinPiece의 '미디어 관리' 권한을 허용하면 창 없이 바로 옮길 수 있어요. 허용한 뒤 다시 해 주세요.",
+  "moveNoDialogOpen": "설정 열기",
+  "moveNoDialogLater": "나중에"
 }

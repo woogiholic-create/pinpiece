@@ -15,6 +15,7 @@ import 'folder_rules.dart';
 import 'media_access.dart';
 import 'move_chunks.dart';
 import 'storage_channel.dart';
+import 'media_filter.dart';
 
 /// 갤러리에 이미 있는 폴더 하나.
 class _Folder {
@@ -108,7 +109,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
     final paths = await PhotoManager.getAssetPathList(
       type: type,
       hasAll: false,
-      filterOption: FilterOptionGroup(orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)]),
+      filterOption: allMediaFilter(orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)]),
     );
     final list = <_Folder>[];
     for (final p in paths) {
@@ -295,33 +296,49 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       for (final f in sel) {
         final to = renamedPath(f.rel, _to(f));
         final all = await f.path.getAssetListRange(start: 0, end: f.count);
-        for (final a in all) {
-          pairs.add((to, a.type == AssetType.video ? 'v${a.id}' : a.id));
+        final keys = <String>{for (final a in all) a.type == AssetType.video ? 'v${a.id}' : a.id};
+        // 사진 목록에서 빠지는 파일(크기 정보 없음 등)도 MediaStore 에서 바로 찾아 함께 옮긴다.
+        final store = await _storeKeys(f.rel);
+        final extra = store.where((k) => !keys.contains(k)).length;
+        keys.addAll(store);
+        _log('folder ${f.name}: listed ${all.length}, store ${store.length}, extra $extra');
+        for (final k in keys) {
+          pairs.add((to, k));
         }
       }
-      int? n = 0;
-      for (final chunk in chunkMoves(pairs, _chunk)) {
-        final r = await AndroidStorage.moveGroups(chunk);
-        if (r == null) {
-          n = n == 0 ? null : n; // 처음부터 거절하면 아무것도 안 바뀜
-          break;
-        }
-        n = n! + r;
+      // 확인 창이 안 뜨고 바로 거절로 오면 묶음을 나눠 다시 묻는다(consent_moves.dart).
+      final (n, noDialog) = await moveWithConsent(chunkMoves(pairs, _chunk), AndroidStorage.moveGroups, log: _log);
+      _log('asked ${sel.length} folders, ${pairs.length} items, moved ${n ?? 'declined'}${noDialog ? ' (no dialog)' : ''}');
+      if (n == null && noDialog) {
+        if (!mounted) return;
+        setState(() => _busy = false);
+        await showNoConsentDialogHelp(context);
+        return;
       }
-      _log('asked ${sel.length} folders, ${pairs.length} items, moved ${n ?? 'declined'}');
       if (n == null) {
         msg = l.renameDeclined;
       } else {
         // 다시 읽어서 예전 이름이 남은 폴더를 찾는다(잠긴 파일, 다른 저장소의 사진 등).
         final before = {for (final f in sel) f.rel: (f.name, _to(f), f.count)};
+        // 예전 폴더에 남은 파일을 MediaStore 에서 바로 센다(사진 목록에서 빠지는 파일까지).
+        final remain = <String, int>{for (final f in sel) f.rel: (await _storeKeys(f.rel)).length};
         setState(() => _folders = null);
         await _load();
         final left = <String>[];
+        final seen = <String>{};
         for (final f in _folders ?? const <_Folder>[]) {
           final b = before[f.rel];
           if (b == null) continue;
-          left.add(l.renameLeft(b.$1, f.count));
-          _log('still there: ${b.$1} -> ${b.$2}, ${f.count}/${b.$3} left');
+          seen.add(f.rel);
+          final n = math.max(f.count, remain[f.rel] ?? 0);
+          left.add(l.renameLeft(b.$1, n));
+          _log('still there: ${b.$1} -> ${b.$2}, $n/${b.$3} left');
+        }
+        for (final e in remain.entries) {
+          if (e.value == 0 || seen.contains(e.key)) continue;
+          final b = before[e.key]!;
+          left.add(l.renameLeft(b.$1, e.value));
+          _log('still there (store): ${b.$1} -> ${b.$2}, ${e.value} left');
         }
         final ok = sel.length - left.length;
         if (!mounted) return;
@@ -336,6 +353,17 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
     if (!mounted) return;
     setState(() => _busy = false);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<List<String>> _storeKeys(String rel) async {
+    try {
+      return await AndroidStorage.listFolder(rel);
+    } on PlatformException catch (e) {
+      _log('list folder failed ${e.code} ${e.message}');
+      return const <String>[];
+    } on MissingPluginException {
+      return const <String>[];
+    }
   }
 
   /// 바꾼 결과: 몇 개 바뀌었는지와, 그대로 남은 폴더.

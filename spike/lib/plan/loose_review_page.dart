@@ -41,7 +41,9 @@ class LooseEntry {
     this.detail,
     this.usedName = false,
     this.received = false,
-  })  : on = reason == BatchReason.matched && detail != SuggestReason.edgeOfVisit && options.isNotEmpty,
+  })  // 여행 기간 안이거나 여행 앞뒤 하루 안에 찍은 묶음은 처음부터 켠다(동영상·위치 없는 사진이 빠지지 않게).
+      // 날짜로 맞출 여행이 없는 묶음만 꺼 둔다.
+      : on = reason == BatchReason.matched && options.isNotEmpty,
         choice = reason == BatchReason.none ? -1 : 0;
 
   final List<String> ids;

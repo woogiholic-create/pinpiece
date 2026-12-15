@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../l10n/gen/app_localizations.dart';
+import '../storage/media_filter.dart';
 
 /// 사진을 한 장씩 골라 그 사진만 정리한다. 최근 사진부터 갤러리처럼 보여 준다.
 /// 고른 사진의 id 목록을 돌려준다(취소하면 null).
@@ -36,7 +37,7 @@ class _PhotoPickerPageState extends State<PhotoPickerPage> {
   }
 
   Future<void> _init() async {
-    final paths = await PhotoManager.getAssetPathList(type: RequestType.image, onlyAll: true);
+    final paths = await PhotoManager.getAssetPathList(type: RequestType.image, onlyAll: true, filterOption: allMediaFilter());
     if (paths.isNotEmpty) {
       _all = paths.first;
       _count = await _all!.assetCountAsync;

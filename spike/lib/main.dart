@@ -38,6 +38,8 @@ import 'ui/palette.dart';
 import 'view/asset_thumb.dart';
 import 'view/folder_stamps.dart';
 import 'view/view_mode.dart';
+import 'storage/media_access.dart';
+import 'storage/media_filter.dart';
 
 /// 빌드 번호(versionCode). GitHub 빌드에서 --dart-define=APP_BUILD 로 넣는다. 기록에 남겨 어느 버전인지 안다.
 const appBuild = String.fromEnvironment('APP_BUILD', defaultValue: 'dev');
@@ -148,7 +150,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   Future<void> setTakeReceived(ReceivedSource src, bool v) => _setTakeReceived(src, v);
 
   final _log = <String>[];
-  late final _organizer = Organizer(onPicked: (v) async => _store?.setSetting('picked_folder', v));
+  late final _organizer = Organizer(onPicked: (v) async => _store?.setSetting('picked_folder', v))..log = _addLog;
   final _items = <Scanned>[];
   List<Visit> _visits = [];
   Map<String, Suggestion> _suggestions = {};
@@ -679,20 +681,40 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     }
     _addLog('period ${_preset.name} ${period.from ?? '-'} ~ ${period.to ?? '-'}');
     // 기기 목록에서는 넓게 거르고(빠름), 정확한 판정은 사진마다 한다(파일 이름 날짜까지 반영).
-    FilterOptionGroup? filter;
+    // 크기 정보가 비어 있는 사진도 빠지지 않게 한다(media_filter.dart).
+    var filter = allMediaFilter();
     if (!period.isAll) {
       final w = period.widened();
-      filter = FilterOptionGroup(
-        createTimeCond: DateTimeCond(
+      filter = allMediaFilter(
+        created: DateTimeCond(
           min: w.from ?? DateTime(1970),
           max: w.to ?? DateTime.now().add(const Duration(days: 1)),
         ),
       );
     }
     // 고른 앨범만. 고른 게 없으면 모든 사진.
-    var paths = await PhotoManager.getAssetPathList(
-        type: RequestType.image, onlyAll: _albums.isAll, filterOption: filter);
+    // 동영상도 함께 읽는다(동영상 권한을 거절하면 사진만).
+    final type = await mediaTypeAllowed(ask: true);
+    var paths = await PhotoManager.getAssetPathList(type: type, onlyAll: _albums.isAll, filterOption: filter);
     if (!_albums.isAll) {
+      // 이름이 바뀌어 없어진 앨범은 고른 목록에서 뺀다(안드로이드는 폴더 이름이 바뀌면 앨범 id 도 바뀐다).
+      final live = {for (final p in paths) p.id};
+      final gone = _albums.names.keys.where((k) => !live.contains(k)).toList();
+      if (gone.isNotEmpty) {
+        _addLog('albums gone ${gone.length}');
+        final kept = Map.of(_albums.names)..removeWhere((k, _) => gone.contains(k));
+        _albums = AlbumChoice(kept);
+        await _store?.setSetting('scan_albums', jsonEncode(kept));
+        if (_albums.isAll) {
+          // 고른 앨범이 모두 사라졌으면 엉뚱하게 모든 사진을 읽지 않고 멈춘다.
+          setState(() {
+            _busy = false;
+            _scanned = true;
+            _visits = [];
+          });
+          return;
+        }
+      }
       paths = paths.where((p) => _albums.names.containsKey(p.id)).toList();
     }
     _addLog('albums ${_albums.isAll ? 'all' : _albums.names.values.join(', ')}');
@@ -981,7 +1003,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   /// 위치 없는 사진을 이미 있는 내 폴더에 넣기: 사진 폴더(DCIM·Pictures) 목록에서 고른다.
   Future<LooseOption?> _pickMyFolder(LooseEntry x) async {
     final l = AppLocalizations.of(context);
-    final paths = await PhotoManager.getAssetPathList(type: RequestType.image, hasAll: false);
+    final paths = await PhotoManager.getAssetPathList(type: await mediaTypeAllowed(), hasAll: false, filterOption: allMediaFilter());
     final folders = <(String, int)>[];
     for (final p in paths) {
       final n = await p.assetCountAsync;

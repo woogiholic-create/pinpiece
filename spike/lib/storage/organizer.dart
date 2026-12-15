@@ -4,6 +4,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:photo_manager/photo_manager.dart';
 
+import 'consent_moves.dart';
+import 'move_chunks.dart';
 import 'storage_channel.dart';
 
 /// 플랫폼별 정리 동작을 한곳에 모은다. 1주차 확인용이라 오류는 그대로 올린다.
@@ -12,6 +14,9 @@ class Organizer {
 
   /// 맨 위 폴더 이름. 폴더 이름 언어를 바꾸면 따라 바뀐다.
   String appFolder;
+
+  /// 문제 찾기용 기록(확인 창 결과 등). 사진 위치는 남기지 않는다.
+  void Function(String)? log;
 
   /// 폴더를 새로 고르면 불린다. 앱 DB에 저장해 두었다가 다음 실행 때 [restorePicked]로 되살린다.
   final Future<void> Function(String picked)? onPicked;
@@ -64,7 +69,7 @@ class Organizer {
   Future<String> copyToAppFolder(AssetEntity a, List<String> segments) async {
     if (Platform.isAndroid) {
       final rel = 'Pictures/$appFolder/${segments.join('/')}/';
-      final uri = await AndroidStorage.copyToAppFolder(a.id, rel);
+      final uri = await AndroidStorage.copyToAppFolder(mediaKey(a), rel);
       return uri ?? 'failed';
     }
     final album = await _iosAlbum(segments);
@@ -76,8 +81,7 @@ class Organizer {
   Future<String> moveToAppFolder(List<AssetEntity> assets, List<String> segments) async {
     if (Platform.isAndroid) {
       final rel = 'Pictures/$appFolder/${segments.join('/')}/';
-      final n = await AndroidStorage.moveInMediaStore(assets.map((a) => a.id).toList(), rel);
-      return n == null ? 'declined' : 'moved $n';
+      return _move(assets, rel);
     }
     for (final a in assets) {
       await copyToAppFolder(a, segments);
@@ -90,15 +94,22 @@ class Organizer {
 
   /// 이미 있는 내 폴더(예: 'DCIM/나트랑/')로 복사(안드로이드만).
   Future<String> copyToRel(AssetEntity a, String rel) async {
-    final uri = await AndroidStorage.copyToAppFolder(a.id, rel.endsWith('/') ? rel : '$rel/');
+    final uri = await AndroidStorage.copyToAppFolder(mediaKey(a), rel.endsWith('/') ? rel : '$rel/');
     return uri ?? 'failed';
   }
 
   /// 이미 있는 내 폴더로 이동(안드로이드만, 시스템 확인 창).
   Future<String> moveToRel(List<AssetEntity> assets, String rel) async {
-    final n = await AndroidStorage.moveInMediaStore(
-        assets.map((a) => a.id).toList(), rel.endsWith('/') ? rel : '$rel/');
-    return n == null ? 'declined' : 'moved $n';
+    return _move(assets, rel.endsWith('/') ? rel : '$rel/');
+  }
+
+  /// 확인 창을 거쳐 옮긴다. 창이 안 뜨고 바로 거절로 오면 나눠서 다시 묻는다.
+  /// 끝까지 창이 안 뜨면 'declined-no-dialog'(미디어 관리 권한 안내용).
+  Future<String> _move(List<AssetEntity> assets, String rel) async {
+    final pairs = [for (final a in assets) (rel, mediaKey(a))];
+    final (n, noDialog) = await moveWithConsent(chunkMoves(pairs, 400), AndroidStorage.moveGroups, log: log);
+    if (n == null) return noDialog ? 'declined-no-dialog' : 'declined';
+    return 'moved $n';
   }
 
   /// 사용자가 고른 폴더로 복사.
@@ -108,7 +119,7 @@ class Organizer {
       if (tree == null) return 'cancelled';
       var ok = 0;
       for (final a in assets) {
-        if (await AndroidStorage.copyToTree(a.id, tree, segments) != null) ok++;
+        if (await AndroidStorage.copyToTree(mediaKey(a), tree, segments) != null) ok++;
       }
       return 'copied $ok/${assets.length}';
     }
@@ -121,7 +132,7 @@ class Organizer {
     for (final a in assets) {
       final f = await a.originFile;
       if (f == null) continue;
-      final name = (await a.titleAsync).isNotEmpty ? await a.titleAsync : '${a.id}.jpg';
+      final name = (await a.titleAsync).isNotEmpty ? await a.titleAsync : '${a.id}${a.type == AssetType.video ? '.mp4' : '.jpg'}';
       await f.copy(p.join(target.path, name));
       ok++;
     }

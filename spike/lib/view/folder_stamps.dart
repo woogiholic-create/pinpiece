@@ -4,6 +4,7 @@ import '../geo/city_db.dart';
 import '../storage/folder_name_reader.dart';
 import '../storage/folder_rules.dart';
 import '../storage/media_access.dart';
+import '../storage/media_filter.dart';
 
 /// 사용자가 직접 만든 폴더(예: '나트랑')로 얻은 스탬프. 폴더 이름만 읽고 사진 위치는 읽지 않는다.
 class FolderStamp {
@@ -39,7 +40,7 @@ Future<List<FolderStamp>> loadFolderStamps({
   final paths = await PhotoManager.getAssetPathList(
     type: await mediaTypeAllowed(),
     hasAll: false,
-    filterOption: FilterOptionGroup(orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)]),
+    filterOption: allMediaFilter(orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)]),
   );
   if (paths.isEmpty) return const [];
   final reader = await FolderNameReader.load(db, lang, paths.map((p) => p.name));

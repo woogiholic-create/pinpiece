@@ -1,8 +1,21 @@
 import 'package:flutter/services.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+/// 안드로이드 쪽에 넘기는 키. 동영상은 앞에 "v"를 붙여 동영상 목록에서 찾게 한다.
+String mediaKey(AssetEntity a) => a.type == AssetType.video ? 'v${a.id}' : a.id;
 
 /// native/android/MainActivity.kt 의 안드로이드 저장소 기능.
 class AndroidStorage {
   static const _ch = MethodChannel('pinpiece/storage');
+
+  /// 마지막 시스템 확인 창 결과("code=… ms=… n=…"). 창이 안 뜨고 바로 돌아왔는지 보는 데 쓴다.
+  static Future<String> lastConsent() async {
+    try {
+      return await _ch.invokeMethod<String>('lastConsent') ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
 
   static Future<int> sdkInt() async => await _ch.invokeMethod<int>('sdkInt') ?? 0;
 
@@ -38,6 +51,10 @@ class AndroidStorage {
   /// 여러 묶음을 각자 새 경로로 옮긴다(키: 새 RELATIVE_PATH). 시스템 확인 창은 한 번. 거절하면 null.
   static Future<int?> moveGroups(Map<String, List<String>> groups) =>
       _ch.invokeMethod<int>('moveGroups', {'groups': groups});
+
+  /// 폴더(RELATIVE_PATH) 안 사진·동영상 id(동영상은 'v'+id). 크기 정보가 비어 있는 파일까지 MediaStore 에서 바로 찾는다.
+  static Future<List<String>> listFolder(String relativePath) async =>
+      (await _ch.invokeListMethod<String>('listFolder', {'relativePath': relativePath})) ?? const <String>[];
 
   static Future<int?> trash(List<String> ids) =>
       _ch.invokeMethod<int>('trash', {'ids': ids});

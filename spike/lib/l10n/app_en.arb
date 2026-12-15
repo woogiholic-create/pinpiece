@@ -695,5 +695,9 @@
   },
   "looseMyFolder": "Pick one of my folders",
   "looseMyFolderHint": "Puts these photos in a folder you already have",
-  "looseMyFolderTitle": "My folders"
+  "looseMyFolderTitle": "My folders",
+  "moveNoDialogTitle": "The confirmation didn't appear",
+  "moveNoDialogBody": "Your phone didn't show the confirmation for moving photos. If you allow PinPiece to manage media in Settings, it can move them without asking. Allow it, then try again.",
+  "moveNoDialogOpen": "Open settings",
+  "moveNoDialogLater": "Later"
 }
