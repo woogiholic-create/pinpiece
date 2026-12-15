@@ -5,56 +5,45 @@ name: E2E 자동 테스트
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: '이 환경만 돌리기(예: korean-android17). 비우면 모두'
+        required: false
+        default: ''
 
 jobs:
+  # 돌릴 환경 고르기: 아래 목록에서 only 와 같은 이름만 남긴다(비우면 모두).
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        env:
+          ONLY: ${{ inputs.only }}
+          ALL: |
+            {"include": [{"name": "phone-android12", "api": "31", "screen": "phone", "lang": "en", "take": "0"}, {"name": "pixel6-android13", "api": "33", "screen": "phone", "profile": "pixel_6", "lang": "en", "take": "0"}, {"name": "tablet-android13", "api": "33", "screen": "tablet", "lang": "en", "take": "0"}, {"name": "fold-android14-received-on", "api": "34", "screen": "fold", "lang": "en", "take": "1"}, {"name": "korean-android14", "api": "34", "screen": "phone", "lang": "ko", "take": "0"}, {"name": "phone-android15-received-on", "api": "35", "screen": "phone", "lang": "en", "take": "1"}, {"name": "korean-android17", "api": "37.0", "screen": "phone", "profile": "pixel_6", "lang": "ko", "take": "0"}]}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          m = json.loads(os.environ["ALL"])
+          only = os.environ.get("ONLY", "").strip()
+          if only:
+              m["include"] = [x for x in m["include"] if x["name"] == only]
+          print("matrix=" + json.dumps(m, ensure_ascii=False))
+          PY
+
   e2e:
+    needs: pick
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        # screen: phone / tablet / fold, lang: en(집 미국) / ko(한국어·서울 시간대, 집 한국),
-        # profile: 비우면 기본 작은 폰(320x640, 아주 좁은 화면 확인용), pixel_6 은 보통 크기 폰.
-        # take: 1 이면 설정 "받은 사진도 여행 폴더에 넣기"(카톡·퀵쉐어)를 켜고 돌린다(기본은 끔).
-        include:
-          - name: phone-android12
-            api: 31
-            screen: phone
-            lang: en
-            take: 0
-          - name: pixel6-android13
-            api: 33
-            screen: phone
-            profile: pixel_6
-            lang: en
-            take: 0
-          - name: tablet-android13
-            api: 33
-            screen: tablet
-            lang: en
-            take: 0
-          - name: fold-android14-received-on
-            api: 34
-            screen: fold
-            lang: en
-            take: 1
-          - name: korean-android14
-            api: 34
-            screen: phone
-            lang: ko
-            take: 0
-          - name: phone-android15-received-on
-            api: 35
-            screen: phone
-            lang: en
-            take: 1
-          # Lian 폰과 같은 안드로이드 17(한국어, 보통 크기 폰)
-          - name: korean-android17
-            api: 37
-            screen: phone
-            profile: pixel_6
-            lang: ko
-            take: 0
+      # screen: phone / tablet / fold, lang: en(집 미국) / ko(한국어·서울 시간대, 집 한국),
+      # profile: 비우면 기본 작은 폰(320x640, 아주 좁은 화면 확인용), pixel_6 은 보통 크기 폰.
+      # take: 1 이면 설정 "받은 사진도 여행 폴더에 넣기"(카톡·퀵쉐어)를 켜고 돌린다(기본은 끔).
+      # 환경 목록은 위 pick 단계의 ALL 에 있다. 안드로이드 17 이미지는 이름이 android-37.0 이라 api 를 "37.0" 으로 쓴다.
+      matrix: ${{ fromJson(needs.pick.outputs.matrix) }}
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
@@ -128,7 +117,7 @@ jobs:
         if: matrix.api >= 36
         run: |
           SDKM=$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)
-          "$SDKM" --list 2>/dev/null | grep -E "system-images;android-${{ matrix.api }}" | head -20 || true
+          "$SDKM" --list 2>/dev/null | grep -E "(system-images|platforms);android-${{ matrix.api }}" | head -30 || true
 
       - name: 에뮬레이터에서 테스트
         uses: reactivecircus/android-emulator-runner@v2
