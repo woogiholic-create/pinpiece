@@ -1,8 +1,8 @@
 // 에뮬레이터에서 "이름만 바꾸기"와 "직접 정리한 폴더 스탬프"가 실제로 되는지 본다.
-// 사용자가 직접 만든 것 같은 폴더(일본여행, 2023 오사카)를 앱이 만들고(위치 정보 없는 그림),
+// 사용자가 직접 만든 것 같은 폴더(일본여행, 2023 오사카)를 앱이 만들고(위치 정보 없고 찍은 날만 있는 JPEG),
 // 폴더 이름 바꾸기 화면에서 이름만 바꾸기를 눌러 사진 경로가 새 이름으로 옮겨졌는지 확인한다.
 // 실행: tools/e2e/run_e2e.sh 가 sort_test 다음에 돌린다.
-import 'dart:ui' as ui;
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'dart:typed_data';
@@ -29,19 +29,33 @@ Future<void> _wait(WidgetTester t, bool Function() ok, {required Duration timeou
   }
 }
 
-Future<Uint8List> _png(int seed) async {
-  final rec = ui.PictureRecorder();
-  Canvas(rec).drawRect(const Rect.fromLTWH(0, 0, 64, 64), Paint()..color = Color(0xFF000000 | (seed * 2654435) & 0xFFFFFF));
-  final img = await rec.endRecording().toImage(64, 64);
-  final bd = await img.toByteData(format: ui.ImageByteFormat.png);
-  return bd!.buffer.asUint8List();
+// 찍은 날(EXIF DateTimeOriginal)이 들어 있는 16×16 JPEG. 날짜 자리 '2000:01:01 00:00:00'을 바꿔 쓴다.
+// 위치 정보는 없다. PNG 는 찍은 날 정보가 없어 폰이 미디어 스캔 뒤 오늘 날짜로 바꿔 버린다.
+const _jpegTemplate =
+    '/9j/4AAQSkZJRgABAQAAAQABAAD/4QCIRXhpZgAATU0AKgAAAAgAAgEyAAIAAAAUAAAAJodpAAQAAAABAAAAOgAAAAAyMDAwOjAxOjAxIDAwOjAwOjAwAAACkAMAAgAAABQAAABYkAQAAgAAABQAAABsAAAAADIwMDA6MDE6MDEgMDA6MDA6MDAAMjAwMDowMTowMSAwMDowMDowMAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDoaKKK988U/9k=';
+
+Uint8List _jpeg(DateTime when) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  final stamp = '${when.year}:${two(when.month)}:${two(when.day)} ${two(when.hour)}:${two(when.minute)}:${two(when.second)}';
+  final bytes = Uint8List.fromList(base64Decode(_jpegTemplate));
+  final from = '2000:01:01 00:00:00'.codeUnits;
+  final to = stamp.codeUnits;
+  for (var i = 0; i + from.length <= bytes.length; i++) {
+    var hit = true;
+    for (var k = 0; k < from.length && hit; k++) {
+      if (bytes[i + k] != from[k]) hit = false;
+    }
+    if (hit) bytes.setRange(i, i + to.length, to);
+  }
+  return bytes;
 }
 
 Future<List<AssetEntity>> _make(String folder, int n, DateTime when, String tag) async {
   final out = <AssetEntity>[];
   for (var i = 0; i < n; i++) {
-    out.add(await PhotoManager.editor.saveImage(await _png(i + tag.hashCode),
-        filename: 'e2e_${tag}_$i.png', relativePath: 'Pictures/$folder', creationDate: when.add(Duration(hours: i))));
+    final at = when.add(Duration(hours: i));
+    out.add(await PhotoManager.editor.saveImage(_jpeg(at),
+        filename: 'e2e_${tag}_$i.jpg', relativePath: 'Pictures/$folder', creationDate: at));
   }
   return out;
 }
@@ -88,6 +102,23 @@ void main() {
     }
     if (!vn.any((s) => s.name == '나트랑')) misses.add('베트남 스탬프에 나트랑 없음');
 
+    // 기대 날짜는 폰이 기억하는 찍은 날로 계산한다. 테스트 그림(PNG)은 찍은 날 정보가 없어서
+    // 미디어 스캔 뒤 폰이 오늘 날짜로 바꿔 두기도 한다(실제 카메라 사진은 찍은 날이 그대로 남는다).
+    Future<String> label(List<AssetEntity> xs) async {
+      final ds = <DateTime>[];
+      for (final a in xs) {
+        final f = await AssetEntity.fromId(a.id);
+        ds.add((f ?? a).createDateTime);
+      }
+      ds.sort();
+      _report('dates ${xs.first.title}: ${ds.first} ~ ${ds.last}');
+      return visitLabel(ds.first, ds.last);
+    }
+
+    final jpLabel = await label(japan);
+    final osLabel = await label(osaka);
+    final vnLabel = await label(nhatrang);
+
     // 3) 이름만 바꾸기 화면
     const pattern = FolderPattern([FolderPart.date, FolderPart.country, FolderPart.city]);
     await t.pumpWidget(MaterialApp(
@@ -121,14 +152,6 @@ void main() {
     for (var i = 0; i < ids.length; i++) {
       _report('after ${['일본여행', '2023 오사카', '나트랑'][i ~/ 2]} -> ${rels[i]}');
     }
-    String label(List<AssetEntity> xs) {
-      final ds = xs.map((a) => a.createDateTime).toList()..sort();
-      return visitLabel(ds.first, ds.last);
-    }
-
-    final jpLabel = label(japan);
-    final osLabel = label(osaka);
-    final vnLabel = label(nhatrang);
     for (final r in rels.sublist(0, 2)) {
       expect(r, startsWith('Pictures/${jpLabel}_'), reason: '일본여행 → 날짜는 사진 찍은 날');
       expect(r, contains('일본'));
