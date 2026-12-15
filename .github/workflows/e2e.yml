@@ -59,6 +59,12 @@ jobs:
           sudo docker image prune --all --force >/dev/null 2>&1 || true
           df -h /
 
+      - name: 스왑 늘리기
+        run: |
+          sudo swapoff -a || true
+          sudo fallocate -l 8G /swapfile2 && sudo chmod 600 /swapfile2 && sudo mkswap /swapfile2 && sudo swapon /swapfile2
+          free -m
+
       - name: 에뮬레이터 가속(KVM) 켜기
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -93,12 +99,18 @@ jobs:
           unzip -o -q cities1000.zip
           unzip -o -q alternateNamesV2.zip alternateNamesV2.txt
 
-      - name: 앱 준비(APK는 만들지 않음)
+      - name: 앱 준비와 미리 빌드
         run: |
           pip install --quiet pillow
-          if [ -d geonames ]; then python3 tools/make_apk.py --geonames geonames --no-build; else python3 tools/make_apk.py --no-build; fi
+          if [ -d geonames ]; then python3 tools/make_apk.py --no-build --geonames geonames; else python3 tools/make_apk.py --no-build; fi
           rm -rf geonames
-          df -h /
+          # Gradle 기본 메모리(8G)와 에뮬레이터가 겹치면 러너가 멈춘다. 줄여 둔다.
+          sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G/' spike/android/gradle.properties
+          echo 'kotlin.daemon.jvmargs=-Xmx1G' >> spike/android/gradle.properties
+          (cd spike && flutter build apk --debug)
+          # 에뮬레이터를 켜기 전에 한 번 빌드해 둔다(NDK 받기·네이티브 빌드를 미리 끝내 메모리 부족으로 러너가 멈추지 않게).
+          (cd spike/android && ./gradlew --stop) || true
+          df -h /; free -m
 
       - name: 에뮬레이터에서 테스트
         uses: reactivecircus/android-emulator-runner@v2
@@ -106,7 +118,7 @@ jobs:
           api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
-          ram-size: 4096M
+          ram-size: 3072M
           disk-size: 6000M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ matrix.lang == 'ko' && '-change-locale ko-KR -timezone Asia/Seoul' || '' }}
           disable-animations: true

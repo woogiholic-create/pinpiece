@@ -47,11 +47,30 @@ fi
 rm -rf /tmp/e2e
 python3 "$ROOT/tools/e2e/make_test_photos.py" --out /tmp/e2e "${GEN_ARGS[@]}" || exit 1
 mapfile -t FILES < <(cd /tmp/e2e/files && find . -type f | sed 's|^\./||' | sort)
+# 부팅 직후에는 미디어 저장소가 아직 준비 중이라 파일 만들기가 거부될 수 있다. 써지는지 확인하고 시작.
+for _ in $(seq 1 60); do
+  adb shell "mkdir -p /sdcard/DCIM/Camera && touch /sdcard/DCIM/Camera/.probe && rm /sdcard/DCIM/Camera/.probe" </dev/null >/dev/null 2>&1 && break
+  sleep 2
+done
+sleep 10
+PUSH_FAIL=0
 for f in "${FILES[@]}"; do
   d=$(dirname "$f")
-  adb shell mkdir -p "'/sdcard/$d'" </dev/null
-  adb push "/tmp/e2e/files/$f" "/sdcard/$d/" </dev/null >/dev/null
+  ok=0
+  for try in 1 2 3 4 5 6; do
+    adb shell mkdir -p "'/sdcard/$d'" </dev/null >/dev/null 2>&1
+    if adb push "/tmp/e2e/files/$f" "/sdcard/$d/" </dev/null >/dev/null 2>&1; then ok=1; break; fi
+    sleep $((try * 2))
+  done
+  if [ $ok = 0 ]; then
+    # 마지막 방법: 임시 폴더에 넣고 기기 안에서 복사
+    adb push "/tmp/e2e/files/$f" /data/local/tmp/e2e.tmp </dev/null >/dev/null 2>&1 \
+      && adb shell "cp /data/local/tmp/e2e.tmp '/sdcard/$f' && touch -d @$(stat -c %Y "/tmp/e2e/files/$f") '/sdcard/$f'" </dev/null \
+      && ok=1
+  fi
+  if [ $ok = 0 ]; then echo "사진 넣기 실패: $f"; PUSH_FAIL=$((PUSH_FAIL + 1)); fi
 done
+echo "사진 넣기: ${#FILES[@]}장 중 실패 $PUSH_FAIL장"
 sleep 3
 q() { adb shell content query --uri content://media/external/images/media --projection _display_name:relative_path:datetaken </dev/null; }
 n=$(q | grep -c "Row:" || true)

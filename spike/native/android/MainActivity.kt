@@ -93,13 +93,8 @@ class MainActivity : FlutterActivity() {
                 }
                 "trash" -> {
                     val ids = call.argument<List<String>>("ids")!!.map { it.toLong() }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canManageMedia()) {
-                        // 확인 창 없이 직접 휴지통으로
-                        val v = ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }
-                        result.success(ids.sumOf { contentResolver.update(imageUri(it), v, null, null) })
-                    } else {
-                        withConsent(ids, result, trash = true) { ids.size }
-                    }
+                    // "미디어 관리" 권한이 있어도 직접 바꾸면 거부된다. 요청을 거치되, 권한이 있으면 시스템이 창을 띄우지 않는다.
+                    withConsent(ids, result, trash = true) { ids.size }
                 }
                 else -> result.notImplemented()
             }
@@ -127,11 +122,7 @@ class MainActivity : FlutterActivity() {
             result.success(action())
             return
         }
-        if (!trash && canManageMedia()) {
-            // "미디어 관리" 권한이 있으면 매번 묻지 않는다.
-            result.success(action())
-            return
-        }
+        // "미디어 관리" 권한이 있으면 아래 요청이 확인 창 없이 바로 허락된다(직접 바꾸면 거부됨).
         if (!claim(result)) return
         val uris = ids.map { imageUri(it) }
         val pi: PendingIntent = if (trash) {
