@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# 에뮬레이터에서 PinPiece 자동 테스트를 돌린다. .github/workflows/e2e.yml 이 부른다.
+# 사용법: bash tools/e2e/run_e2e.sh <phone|fold|tablet>
+# 결과: e2e-out/ (test.txt, 사진별 결과 summary.md, 화면 캡처 shots/, logcat.txt)
+set -uo pipefail
+PROFILE="${1:-phone}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+OUT="$ROOT/e2e-out"
+PKG=dev.pinpiece.spike
+mkdir -p "$OUT/shots"
+
+adb wait-for-device
+adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' </dev/null
+DEV=$(adb devices | awk 'NR==2{print $1}')
+SDK=$(adb shell getprop ro.build.version.sdk </dev/null | tr -d '\r')
+echo "기기 $DEV, 안드로이드 API $SDK, 화면 $PROFILE"
+for k in window_animation_scale transition_animation_scale animator_duration_scale; do
+  adb shell settings put global $k 0 </dev/null
+done
+case "$PROFILE" in
+  tablet) adb shell wm size 1600x2560 </dev/null; adb shell wm density 320 </dev/null ;;
+  fold)   adb shell wm size 1812x2176 </dev/null; adb shell wm density 420 </dev/null ;;
+esac
+adb shell wm size </dev/null
+
+# 1) 시험 사진 만들어 넣기
+rm -rf /tmp/e2e
+python3 "$ROOT/tools/e2e/make_test_photos.py" --out /tmp/e2e || exit 1
+mapfile -t FILES < <(cd /tmp/e2e/files && find . -type f | sed 's|^\./||' | sort)
+for f in "${FILES[@]}"; do
+  d=$(dirname "$f")
+  adb shell mkdir -p "/sdcard/$d" </dev/null
+  adb push "/tmp/e2e/files/$f" "/sdcard/$d/" </dev/null >/dev/null
+done
+sleep 3
+q() { adb shell content query --uri content://media/external/images/media --projection _display_name:relative_path:datetaken </dev/null; }
+n=$(q | grep -c "Row:" || true)
+if [ "$n" -lt "${#FILES[@]}" ]; then
+  echo "미디어 목록에 $n/${#FILES[@]}장. 스캔을 요청해요."
+  for f in "${FILES[@]}"; do
+    adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/$f" </dev/null >/dev/null
+  done
+  adb shell content call --uri content://media --method scan_volume --arg external_primary </dev/null >/dev/null 2>&1 || true
+  sleep 8
+fi
+q | tee "$OUT/media-before.txt"
+echo "미디어 목록: $(grep -c 'Row:' "$OUT/media-before.txt")장"
+
+# 2) 앱이 깔리면 바로 권한을 준다(사람이 누르는 권한 창 없이).
+(
+  for _ in $(seq 1 1200); do
+    if adb shell pm list packages </dev/null 2>/dev/null | grep -q "package:$PKG"; then
+      adb shell pm grant $PKG android.permission.READ_MEDIA_IMAGES </dev/null >/dev/null 2>&1
+      adb shell pm grant $PKG android.permission.READ_EXTERNAL_STORAGE </dev/null >/dev/null 2>&1
+      adb shell pm grant $PKG android.permission.ACCESS_MEDIA_LOCATION </dev/null >/dev/null 2>&1
+      adb shell appops set $PKG MANAGE_MEDIA allow </dev/null >/dev/null 2>&1
+    fi
+    sleep 1
+  done
+) &
+GRANT=$!
+# 3) 테스트 도는 동안 15초마다 화면을 찍어 둔다.
+(
+  i=0
+  while true; do
+    sleep 15
+    i=$((i + 1))
+    adb exec-out screencap -p > "$OUT/shots/$(printf '%03d' $i).png" 2>/dev/null </dev/null
+  done
+) &
+SHOTS=$!
+adb logcat -c </dev/null
+
+# 4) 테스트
+SPEC=$(base64 -w0 /tmp/e2e/spec.json)
+cd "$ROOT/spike"
+flutter test integration_test/sort_test.dart -d "$DEV" \
+  --dart-define=E2E_SPEC="$SPEC" --dart-define=E2E_PROFILE="$PROFILE" --reporter expanded 2>&1 | tee "$OUT/test.txt"
+RC=${PIPESTATUS[0]}
+kill $GRANT $SHOTS 2>/dev/null
+adb logcat -d </dev/null > "$OUT/logcat.txt"
+q > "$OUT/media-after.txt"
+find "$OUT/shots" -size 0 -delete
+
+# 5) 요약
+{
+  echo "## PinPiece 자동 테스트: $PROFILE (API $SDK)"
+  echo
+  if [ "$RC" = 0 ]; then echo "결과: 통과"; else echo "결과: **실패**"; fi
+  echo
+  echo '```'
+  grep -h "E2E|" "$OUT/test.txt" "$OUT/logcat.txt" | sed 's/.*E2E| //' | awk '!seen[$0]++'
+  echo '```'
+} > "$OUT/summary.md"
+cat "$OUT/summary.md"
+[ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+exit "$RC"

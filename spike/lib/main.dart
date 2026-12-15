@@ -85,11 +85,54 @@ enum UiMode { view, organize, trip }
 class ScanPage extends StatefulWidget {
   const ScanPage({super.key});
 
+  /// 자동 테스트(integration_test)만 쓴다. 화면이 뜨면 여기에 손잡이가 걸린다.
+  @visibleForTesting
+  static ScanPageTestApi? testApi;
+
   @override
   State<ScanPage> createState() => _ScanPageState();
 }
 
-class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
+/// 에뮬레이터 자동 테스트가 실제 앱 흐름(스캔 → 위치 없는 사진 확인 → 정리)을 부르고 결과를 읽는 손잡이.
+/// 화면 동작은 바꾸지 않는다.
+@visibleForTesting
+abstract class ScanPageTestApi {
+  bool get busy;
+  bool get scanned;
+  String get appFolder;
+  int get visitCount;
+  List<String> get log;
+
+  /// 스캔한 사진의 파일 이름 → 사진 id.
+  Map<String, String> get idsByName;
+  Future<void> scan();
+  Future<void> openPlan();
+  Future<void> setMode(UiMode m);
+  void setViewTab(int i);
+}
+
+class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver implements ScanPageTestApi {
+  @override
+  bool get busy => _busy;
+  @override
+  bool get scanned => _scanned;
+  @override
+  String get appFolder => _organizer.appFolder;
+  @override
+  int get visitCount => _visits.length;
+  @override
+  List<String> get log => List.of(_log);
+  @override
+  Map<String, String> get idsByName => {for (final s in _items) s.name: s.asset.id};
+  @override
+  Future<void> scan() => _scan();
+  @override
+  Future<void> openPlan() => _openPlan();
+  @override
+  Future<void> setMode(UiMode m) => _setMode(m);
+  @override
+  void setViewTab(int i) => _setViewTab(i);
+
   final _log = <String>[];
   late final _organizer = Organizer(onPicked: (v) async => _store?.setSetting('picked_folder', v));
   final _items = <Scanned>[];
@@ -132,6 +175,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    ScanPage.testApi = this;
     WidgetsBinding.instance.addObserver(this);
     _init();
   }

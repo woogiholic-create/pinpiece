@@ -1,0 +1,86 @@
+# PinPiece 자동 사용자 테스트(에뮬레이터). 요청할 때만 돈다: Actions 탭 → "E2E 자동 테스트" → Run workflow.
+# 시험 사진(가짜 위치·날짜)을 에뮬레이터에 넣고, 실제 앱으로 스캔 → 위치 없는 사진 확인 → 앱 폴더로 옮기기까지 한 뒤
+# 사진마다 들어간 폴더가 기대와 맞는지 본다. 결과는 실행 화면의 Summary 와 Artifacts(e2e-<화면>)에 있다.
+name: E2E 자동 테스트
+
+on:
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: phone-android13
+            api: 33
+            profile: phone
+          - name: tablet-android13
+            api: 33
+            profile: tablet
+          - name: phone-android15
+            api: 35
+            profile: phone
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 에뮬레이터 가속(KVM) 켜기
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 도시 DB 캐시
+        id: citydb
+        uses: actions/cache@v4
+        with:
+          path: spike/assets/cities.sqlite
+          key: citydb-${{ hashFiles('**/tools/build_city_db.py') }}
+
+      - name: GeoNames 받기
+        if: steps.citydb.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p geonames && cd geonames
+          base=https://download.geonames.org/export/dump
+          curl -fsSL -O $base/cities1000.zip
+          curl -fsSL -O $base/alternateNamesV2.zip
+          curl -fsSL -O $base/countryInfo.txt
+          unzip -o -q cities1000.zip
+          unzip -o -q alternateNamesV2.zip alternateNamesV2.txt
+
+      - name: 앱 준비(APK는 만들지 않음)
+        run: |
+          pip install --quiet pillow
+          if [ -d geonames ]; then python3 tools/make_apk.py --geonames geonames --no-build; else python3 tools/make_apk.py --no-build; fi
+
+      - name: 에뮬레이터에서 테스트
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 6000M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: bash tools/e2e/run_e2e.sh ${{ matrix.profile }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-${{ matrix.name }}
+          path: e2e-out/
+          if-no-files-found: ignore

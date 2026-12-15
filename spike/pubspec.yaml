@@ -23,6 +23,9 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  # 에뮬레이터 자동 테스트(integration_test/). 요청할 때만 .github/workflows/e2e.yml 로 돌린다.
+  integration_test:
+    sdk: flutter
 
 flutter:
   uses-material-design: true

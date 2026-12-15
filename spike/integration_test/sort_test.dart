@@ -1,0 +1,183 @@
+// 에뮬레이터 자동 테스트: 사용자 입장에서 "여러 종류 사진이 제대로 정리되는가"를 본다.
+//
+// 시험 사진(가짜 위치·날짜)은 tools/e2e/make_test_photos.py 가 만들어 에뮬레이터에 넣고,
+// 사진마다 "어디로 가야 하는지"를 E2E_SPEC(base64 JSON)으로 넘긴다.
+// 이 테스트는 실제 앱을 띄워 스캔 → 위치 없는 사진 확인 → "앱 폴더로 옮기기" 정리까지 화면을 눌러 진행하고,
+// 끝난 뒤 사진마다 실제 폴더(RELATIVE_PATH)를 읽어 기대와 맞는지 본다.
+// 실행: .github/workflows/e2e.yml (요청할 때만, Actions 탭에서 Run workflow)
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:photo_manager/photo_manager.dart';
+import 'package:spike/main.dart';
+import 'package:spike/plan/loose_review_page.dart';
+import 'package:spike/plan/plan_page.dart';
+import 'package:spike/storage/storage_channel.dart';
+
+const _spec = String.fromEnvironment('E2E_SPEC');
+const _profile = String.fromEnvironment('E2E_PROFILE', defaultValue: 'phone');
+
+class _Case {
+  _Case(Map<String, dynamic> j)
+      : name = j['name'] as String,
+        dir = j['dir'] as String,
+        expect = j['expect'] as String,
+        why = j['why'] as String;
+  final String name;
+  final String dir; // 넣은 폴더(예: DCIM/Camera)
+  final String expect; // 'stay'(그대로) 또는 들어가야 할 나라 폴더 이름(예: Japan)
+  final String why;
+}
+
+void _report(String s) => print('E2E| $s'); // ignore: avoid_print
+
+String _trim(String? p) => (p ?? '').replaceAll(RegExp(r'/+$'), '');
+
+Future<void> _wait(WidgetTester t, bool Function() ok, {required Duration timeout, required String what}) async {
+  final end = DateTime.now().add(timeout);
+  while (!ok()) {
+    if (DateTime.now().isAfter(end)) fail('시간 초과: $what');
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await t.pump();
+  }
+}
+
+Future<void> _settle(WidgetTester t, [Duration d = const Duration(milliseconds: 1500)]) async {
+  final end = DateTime.now().add(d);
+  while (DateTime.now().isBefore(end)) {
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await t.pump();
+  }
+}
+
+void _noUiError(WidgetTester t, String where) {
+  final e = t.takeException();
+  if (e != null) fail('화면 오류($where): $e');
+}
+
+Future<void> _tapText(WidgetTester t, Finder f, String what) async {
+  await _wait(t, () => f.evaluate().isNotEmpty, timeout: const Duration(seconds: 30), what: '$what 버튼');
+  await t.ensureVisible(f.first);
+  await t.pump();
+  await t.tap(f.first);
+  await t.pump();
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('시험 사진이 기대한 폴더로 정리된다 ($_profile)', (t) async {
+    expect(_spec, isNotEmpty, reason: 'E2E_SPEC 이 없어요. tools/e2e/run_e2e.sh 로 실행하세요.');
+    final cases = [
+      for (final j in jsonDecode(utf8.decode(base64.decode(_spec))) as List) _Case(j as Map<String, dynamic>),
+    ];
+    _report('profile $_profile, photos ${cases.length}');
+
+    // 1) 권한: 실행 스크립트가 설치 직후 adb 로 준다(사람이 누르는 창 없이). 받을 때까지 기다린다.
+    const option = PermissionRequestOption(
+      androidPermission: AndroidPermission(type: RequestType.image, mediaLocation: true),
+    );
+    final permEnd = DateTime.now().add(const Duration(minutes: 3));
+    while (true) {
+      final ps = await PhotoManager.getPermissionState(requestOption: option);
+      final mm = await AndroidStorage.canManageMedia();
+      if (ps.hasAccess && mm) break;
+      if (DateTime.now().isAfter(permEnd)) fail('권한을 받지 못했어요: photos $ps, manage media $mm');
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    _report('permissions ok (sdk ${await AndroidStorage.sdkInt()})');
+
+    // 2) 앱을 띄우면 권한이 있으니 기억된 기간(기본: 지난 1달)으로 저절로 스캔한다.
+    await t.pumpWidget(const SpikeApp());
+    await _wait(t, () => ScanPage.testApi != null, timeout: const Duration(seconds: 30), what: '첫 화면');
+    final api = ScanPage.testApi!;
+    final started = DateTime.now();
+    await _wait(t, () => (api.scanned && !api.busy) || DateTime.now().difference(started).inSeconds > 20,
+        timeout: const Duration(seconds: 40), what: '자동 스캔');
+    if (!api.scanned) {
+      unawaited(api.scan());
+      await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 2), what: '스캔');
+    }
+    _noUiError(t, '첫 화면');
+    final names = api.idsByName;
+    _report('scanned ${names.length} photos, visits ${api.visitCount}, root ${api.appFolder}');
+    for (final line in api.log.take(12).toList().reversed) {
+      _report('log $line');
+    }
+
+    // 3) 화면 둘러보기: 모드와 탭마다 그려 보고 넘침·오류가 없는지 본다.
+    for (final m in [UiMode.organize, UiMode.view]) {
+      await api.setMode(m);
+      await _settle(t);
+      _noUiError(t, 'mode ${m.name}');
+    }
+    for (var i = 0; i < 4; i++) {
+      api.setViewTab(i);
+      await _settle(t);
+      _noUiError(t, 'view tab $i');
+    }
+    _report('ui ok: modes and view tabs');
+
+    // 4) 정리: 정리 모드 → 위치 없는 사진 확인(처음 표시 그대로) → 앱 폴더로 옮기기 → 이대로 정리.
+    await api.setMode(UiMode.organize);
+    await _settle(t);
+    unawaited(api.openPlan());
+    await _wait(
+      t,
+      () => find.byType(LooseReviewPage).evaluate().isNotEmpty || find.byType(PlanPage).evaluate().isNotEmpty,
+      timeout: const Duration(seconds: 30),
+      what: '정리 화면',
+    );
+    await _settle(t);
+    _noUiError(t, '위치 없는 사진 확인 화면');
+    if (find.byType(LooseReviewPage).evaluate().isNotEmpty) {
+      final add = find.textContaining(RegExp(r'^Add \d+ and continue$'));
+      final skip = find.text('Continue without them');
+      final w = add.evaluate().isNotEmpty ? add.evaluate().first.widget : null;
+      final label = w is Text ? w.data : (w is RichText ? w.text.toPlainText() : 'Continue without them');
+      _report('loose review: $label');
+      await _tapText(t, add.evaluate().isNotEmpty ? add : skip, '위치 없는 사진 확인');
+    }
+    await _wait(t, () => find.byType(PlanPage).evaluate().isNotEmpty,
+        timeout: const Duration(seconds: 30), what: '정리 미리보기');
+    await _settle(t);
+    _noUiError(t, '정리 미리보기');
+    await _tapText(t, find.text('Move to app folder'), '앱 폴더로 옮기기');
+    await _tapText(t, find.text('Organize like this'), '이대로 정리');
+    await _wait(t, () => find.byType(PlanPage).evaluate().isEmpty,
+        timeout: const Duration(minutes: 3), what: '정리 끝');
+    await _settle(t);
+    _noUiError(t, '정리 뒤');
+    for (final line in api.log.take(12).toList().reversed) {
+      _report('log $line');
+    }
+
+    // 5) 결과: 기기의 모든 사진을 다시 읽어 시험 사진마다 지금 폴더를 본다.
+    final paths = await PhotoManager.getAssetPathList(type: RequestType.image, onlyAll: true);
+    final now = <String, String>{};
+    for (final p in paths) {
+      final n = await p.assetCountAsync;
+      for (var page = 0; page * 200 < n; page++) {
+        for (final a in await p.getAssetListPaged(page: page, size: 200)) {
+          final fresh = await AssetEntity.fromId(a.id) ?? a;
+          now[await fresh.titleAsync] = _trim(fresh.relativePath);
+        }
+      }
+    }
+    final root = 'Pictures/${api.appFolder}';
+    final failed = <String>[];
+    for (final c in cases) {
+      final at = now[c.name];
+      final ok = at != null &&
+          (c.expect == 'stay' ? at == _trim(c.dir) : at.startsWith('$root/') && at.contains(c.expect));
+      final want = c.expect == 'stay' ? '그대로(${_trim(c.dir)})' : '$root/…${c.expect}…';
+      _report('${ok ? 'PASS' : 'FAIL'} | ${c.name} | ${c.why} | 기대 $want | 결과 ${at ?? '사진 없음'}');
+      if (!ok) failed.add('${c.name}: 기대 $want, 결과 ${at ?? '사진 없음'}');
+    }
+    _report('summary ${cases.length - failed.length}/${cases.length} passed');
+    expect(failed, isEmpty, reason: failed.join('\n'));
+  });
+}

@@ -245,6 +245,7 @@ def main():
     ap.add_argument("--geonames", help="cities1000.txt 등이 있는 폴더")
     ap.add_argument("--release", action="store_true", help="debug 대신 release APK (디버그 서명)")
     ap.add_argument("--build-number", help="안드로이드 versionCode(올릴수록 새 버전)")
+    ap.add_argument("--no-build", action="store_true", help="안드로이드 프로젝트만 준비하고 APK는 만들지 않음(자동 테스트용)")
     a = ap.parse_args()
 
     if shutil.which("flutter") is None:
@@ -292,6 +293,9 @@ def main():
     run(["flutter", "pub", "get"])
     run(["flutter", "gen-l10n"])
     run(["flutter", "analyze", "--no-fatal-infos", "--no-fatal-warnings"])
+    if a.no_build:
+        print("\n준비 끝(APK는 만들지 않음).")
+        return
     build = ["flutter", "build", "apk", "--release" if a.release else "--debug"]
     # 버전 번호(versionCode)는 GitHub 빌드 번호로 매번 올린다. 직접 빌드할 때는 --build-number 로.
     num = a.build_number or os.environ.get("GITHUB_RUN_NUMBER")

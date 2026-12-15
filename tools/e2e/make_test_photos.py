@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""에뮬레이터 자동 테스트용 시험 사진을 만든다(가짜 위치·날짜, 실제 사진 없음).
+
+사용법: python3 tools/e2e/make_test_photos.py --out /tmp/e2e
+  /tmp/e2e/files/<기기 폴더>/<파일>  : adb push 로 /sdcard/<기기 폴더>/ 에 넣을 사진
+  /tmp/e2e/spec.json                 : 사진마다 넣을 폴더, 기대 결과, 이유(integration_test 에 넘김)
+
+날짜는 오늘 기준 며칠 전으로 정한다(앱 기본 기간 '지난 1달' 안에 들도록).
+집 나라는 에뮬레이터 지역(미국)이라 일본·프랑스 사진이 '여행'으로 잡힌다.
+"""
+import argparse
+import json
+import os
+from datetime import datetime, timedelta, timezone
+
+from PIL import Image, ImageDraw
+
+TOKYO = (35.6812, 139.7671)
+OSAKA = (34.6937, 135.5023)
+PARIS = (48.8566, 2.3522)
+NEWYORK = (40.7128, -74.0060)
+
+
+def _dms(v):
+    v = abs(v)
+    d = int(v)
+    m = int((v - d) * 60)
+    s = round(((v - d) * 60 - m) * 60, 2)
+    return (float(d), float(m), float(s))
+
+
+def make(path, when, gps=None, exif_date=True, png=False, label=""):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    img = Image.new("RGB", (640, 480), (90 + hash(label) % 120, 140, 200))
+    ImageDraw.Draw(img).text((20, 20), label or os.path.basename(path), fill=(255, 255, 255))
+    if png:
+        img.save(path, "PNG")
+    else:
+        exif = Image.Exif()
+        stamp = when.strftime("%Y:%m:%d %H:%M:%S")
+        if exif_date:
+            exif[0x0132] = stamp  # DateTime
+            ifd = exif.get_ifd(0x8769)
+            ifd[0x9003] = stamp  # DateTimeOriginal
+            ifd[0x9004] = stamp  # DateTimeDigitized
+        if gps:
+            lat, lon = gps
+            g = exif.get_ifd(0x8825)
+            g[0] = b"\x02\x02\x00\x00"
+            g[1] = "N" if lat >= 0 else "S"
+            g[2] = _dms(lat)
+            g[3] = "E" if lon >= 0 else "W"
+            g[4] = _dms(lon)
+        img.save(path, "JPEG", exif=exif, quality=80)
+    ts = when.replace(tzinfo=timezone.utc).timestamp()
+    os.utime(path, (ts, ts))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    files = os.path.join(a.out, "files")
+    today = datetime.now(timezone.utc).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
+
+    def day(n, h, m=0):
+        return today - timedelta(days=n) + timedelta(hours=h, minutes=m)
+
+    def ymd(t, sep="_"):
+        return t.strftime("%Y%m%d") + sep + t.strftime("%H%M%S")
+
+    spec = []
+
+    def add(dir_, name, when, expect, why, **kw):
+        make(os.path.join(files, dir_, name), when, label=name, **kw)
+        spec.append({"name": name, "dir": dir_, "expect": expect, "why": why})
+
+    cam = "DCIM/Camera"
+    # 일본 여행(20~18일 전): 카메라 GPS 사진
+    for n, h, m, at in [(20, 10, 0, TOKYO), (20, 10, 5, TOKYO), (20, 15, 0, TOKYO), (18, 12, 0, OSAKA), (18, 12, 10, OSAKA)]:
+        t = day(n, h, m)
+        add(cam, f"IMG_{ymd(t)}.jpg", t, "Japan", "카메라 GPS 사진(일본 여행)", gps=at)
+    # 일본 여행 중 GPS 없이 찍은 카메라 사진 3장(연달아) → 위치 없는 묶음으로 일본 여행에 맞춰져 들어가야 함
+    for m in (0, 3, 6):
+        t = day(19, 11, m)
+        add(cam, f"IMG_{ymd(t)}.jpg", t, "Japan", "GPS 없는 카메라 사진(일본 여행 중)")
+    # 일본 여행 중 화면 캡처 → 옮기면 안 됨
+    t = day(19, 13)
+    add("Pictures/Screenshots", f"Screenshot_{ymd(t, '-')}.png", t, "stay", "화면 캡처(일본 여행 중)", png=True)
+    # 내려받은 폴더에 복사된 GPS 사진(일본 여행 중) → 위치가 있으니 일본 폴더
+    t = day(19, 9)
+    add("Download", "tokyo_copy.jpg", t, "Japan", "다운로드 폴더의 복사본(GPS 있음)", gps=TOKYO)
+
+    # 프랑스 여행(8~6일 전): 픽셀 카메라 이름
+    for n, h, m in [(8, 9, 0), (8, 13, 0), (7, 10, 0), (6, 16, 0), (6, 17, 0)]:
+        t = day(n, h, m)
+        add(cam, f"PXL_{ymd(t)}000.jpg", t, "France", "카메라 GPS 사진(프랑스 여행)", gps=PARIS)
+    # 여행 중 카톡으로 받은 사진(위치·사진 정보 없음, 이름에 날짜) → 프랑스 폴더
+    for s in ("140000123", "140100456"):
+        t = day(7, 14)
+        add("Pictures/KakaoTalk", f"KakaoTalk_{t.strftime('%Y%m%d')}_{s}.jpg", t, "France",
+            "카톡으로 받은 사진(프랑스 여행 중)", exif_date=False)
+    # 여행 끝나고 3일 뒤 카톡으로 받은 사진 → 처음엔 빼 두므로 그대로
+    for s in ("200000111", "200030222"):
+        t = day(3, 20)
+        add("Pictures/KakaoTalk", f"KakaoTalk_{t.strftime('%Y%m%d')}_{s}.jpg", t, "stay",
+            "여행 끝나고 받은 카톡 사진(처음엔 빼 둠)", exif_date=False)
+    # 사진 정보가 지워진 카메라 사진(이름에만 날짜, 파일 시각은 오늘) → 이름 날짜로 프랑스 여행
+    t = day(7, 15)
+    path_name = f"IMG_{ymd(t)}.jpg"
+    make(os.path.join(files, cam, path_name), datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=1),
+         label=path_name, exif_date=False)
+    spec.append({"name": path_name, "dir": cam, "expect": "France", "why": "사진 정보 없는 사진(파일 이름 날짜로 맞춤)"})
+
+    # 두 여행 사이, 집에서 찍은 사진(GPS 미국) → 국내라 그대로
+    for m in (0, 5):
+        t = day(12, 12, m)
+        add(cam, f"IMG_{ymd(t)}.jpg", t, "stay", "집(국내) GPS 사진", gps=NEWYORK)
+    # 두 여행 사이에 내려받은 위치 없는 그림 → 어느 여행인지 모르니 그대로
+    t = day(12, 18)
+    add("Download", "flyer_sale.jpg", t, "stay", "다운로드한 위치 없는 그림(여행과 무관)")
+    # 기간 밖(60일 전) 도쿄 사진 → 지난 1달만 보므로 그대로
+    t = day(60, 10)
+    add(cam, f"IMG_{ymd(t)}.jpg", t, "stay", "기간 밖(60일 전) 일본 사진", gps=TOKYO)
+
+    with open(os.path.join(a.out, "spec.json"), "w", encoding="utf-8") as f:
+        json.dump(spec, f, ensure_ascii=False, indent=1)
+    print(f"시험 사진 {len(spec)}장 → {files}")
+
+
+if __name__ == "__main__":
+    main()
