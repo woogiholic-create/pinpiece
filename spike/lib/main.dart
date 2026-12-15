@@ -554,6 +554,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final skip = {for (final s in _items) if (_skipped(s)) s.asset.id};
     _visits = groupVisits(skip.isEmpty ? _points : [for (final p in _points) if (!skip.contains(p.id)) p],
         homeCountry: _home, includeHome: _includeHome || _pickedPhotos != null, attachAirport: _attachAirport);
+    _logTrips();
     // 화면 캡처는 날짜가 여행 중이어도 여행 폴더에 넣자고 하지 않는다.
     final looseScans = _items.where((s) => s.place == null && !s.screenshot && !skip.contains(s.asset.id)).toList();
     final loose = [
@@ -575,6 +576,22 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     }
     _viewCache = null;
     if (mounted) setState(() {});
+  }
+
+  /// 여행 묶음을 기록에 남긴다(문제를 찾을 때 쓰는 개발자 기록). 나라 코드·날짜·장수만, 사진 위치는 남기지 않는다.
+  void _logTrips() {
+    String md(DateTime d) => '${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    final located = _points.where((p) => p.countryCode != null).length;
+    final airport = _points.where((p) => p.airport).length;
+    final homeShots = _points.where((p) => p.countryCode == _home).length;
+    _addLog('trips: home $_home, located $located, home photos $homeShots, airport photos $airport, '
+        'airports loaded ${!_airports.isEmpty}, attach $_attachAirport, include home ${_includeHome || _pickedPhotos != null}');
+    for (final v in _visits.take(30)) {
+      final edge = v.airportPhotos.length;
+      final edgeAirport = v.airportPhotos.where((p) => p.airport && _points.any((q) => q.id == p.id && q.airport)).length;
+      _addLog('trip ${v.countryCode} ${md(v.start)}~${md(v.end)} photos ${v.photos.length}, '
+          'edge $edge (airport $edgeAirport)${v.countryCode == _home ? ' [home]' : ''}');
+    }
   }
 
   void _addLog(String s) {

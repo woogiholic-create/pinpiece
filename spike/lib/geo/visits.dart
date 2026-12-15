@@ -71,10 +71,12 @@ class Visit {
 /// - 집에서 찍은 사진이 사이에 있거나 [tripGap]보다 길게 비면 새 방문
 /// [includeHome]이면 집(국내) 사진도 [maxGap] 기준으로 묶어 정리 대상에 넣는다.
 ///
-/// [attachAirport]이면 해외 방문 바로 앞뒤로 국내 공항에서 찍은 사진(출국·귀국)을 그 방문에 붙인다.
-/// 붙이는 조건: 공항 근처([PhotoPoint.airport])이고, 방문 첫 사진 전 / 마지막 사진 뒤 [airportWindow](3일) 안이며,
-/// (장거리 비행은 도착 다음 날에야 첫 사진을 찍기도 해서 넉넉히. 사이에 다른 국내 사진이 있으면 붙이지 않으니 안전하다)
-/// 그 사이에 공항이 아닌 국내 사진이 없을 것. 한 장이 두 방문에 다 맞으면(경유 귀국 뒤 바로 출국) 시간이 가까운 쪽.
+/// [attachAirport]이면 해외 여행 기간(첫 해외 사진~마지막 해외 사진)을 기준으로 그 둘레의 국내 사진도 여행에 붙인다.
+/// - 여행 기간 안에 찍힌 국내 사진(위치가 잠깐 한국으로 잡힌 사진 등)은 그 여행에.
+/// - 출국 쪽: 첫 해외 사진 전 [edgeWindow](24시간) 안의 국내 사진. 거꾸로 훑으며 사진 사이가 [sessionGap](6시간)보다
+///   벌어지면 멈춘다(전날 저녁 집에서 찍은 사진까지 끌려오지 않게). 귀국 쪽도 같다.
+/// - 공항 근처([PhotoPoint.airport]) 사진은 [airportWindow](3일) 안이면 붙인다(장거리 비행은 도착 다음 날에야 첫 사진을 찍기도 해서).
+/// 여행 날짜(시작·끝)는 늘리지 않는다. 한 장이 두 여행에 다 맞으면(귀국 뒤 바로 출국) 시간이 가까운 쪽.
 /// 경유지(제3국) 공항에서만 찍은 묶음은 따로 여행이 되지 않고, [airportWindow] 안의 가장 가까운 여행에 붙는다.
 List<Visit> groupVisits(
   List<PhotoPoint> photos, {
@@ -84,13 +86,15 @@ List<Visit> groupVisits(
   bool includeHome = false,
   bool attachAirport = false,
   Duration airportWindow = const Duration(hours: 72),
+  Duration edgeWindow = const Duration(hours: 24),
+  Duration sessionGap = const Duration(hours: 6),
 }) {
   final located = photos.where((p) => p.countryCode != null).toList()
     ..sort((a, b) => a.takenAt.compareTo(b.takenAt));
   final home = homeCountry ?? mostFrequentCountry(located);
   if (!attachAirport) return _group(located, home, maxGap, tripGap, includeHome, const {});
   final abroad = _group(located, home, maxGap, tripGap, false, const {});
-  final picks = _airportPicks(located, home, abroad, airportWindow);
+  final picks = _edgePicks(located, home, abroad, airportWindow, edgeWindow, sessionGap);
   if (picks.isEmpty) {
     return _absorbTransit(
         includeHome ? _group(located, home, maxGap, tripGap, true, const {}) : abroad, home, airportWindow);
@@ -151,7 +155,8 @@ class _Pick {
   final Duration distance;
 }
 
-Map<String, _Pick> _airportPicks(List<PhotoPoint> located, String? home, List<Visit> abroad, Duration window) {
+Map<String, _Pick> _edgePicks(List<PhotoPoint> located, String? home, List<Visit> abroad, Duration airportWindow,
+    Duration edgeWindow, Duration sessionGap) {
   final index = {for (var i = 0; i < located.length; i++) located[i].id: i};
   final picks = <String, _Pick>{};
   void offer(PhotoPoint p, Visit v, Duration d) {
@@ -164,20 +169,30 @@ Map<String, _Pick> _airportPicks(List<PhotoPoint> located, String? home, List<Vi
     final first = index[v.photos.first.id];
     final last = index[v.photos.last.id];
     if (first == null || last == null) continue;
-    // 출국: 첫 사진에서 거꾸로
-    for (var i = first - 1; i >= 0; i--) {
+    // 여행 기간 안의 국내 사진
+    for (var i = first + 1; i < last; i++) {
       final p = located[i];
-      final d = v.start.difference(p.takenAt);
-      // 경유지 공항 사진(다른 나라)은 건너뛰고 계속 본다. 공항이 아닌 사진을 만나면 멈춘다.
-      if (!p.airport || d > window) break;
-      if (p.countryCode == home) offer(p, v, d);
+      if (p.countryCode == home && !p.takenAt.isBefore(v.start) && !p.takenAt.isAfter(v.end)) {
+        offer(p, v, Duration.zero);
+      }
     }
-    // 귀국: 마지막 사진에서 앞으로
-    for (var i = last + 1; i < located.length; i++) {
-      final p = located[i];
-      final d = p.takenAt.difference(v.end);
-      if (!p.airport || d > window) break;
-      if (p.countryCode == home) offer(p, v, d);
+    // 출국(거꾸로)·귀국(앞으로) 쪽으로 훑는다.
+    for (final step in const [-1, 1]) {
+      DateTime? prev; // 바로 앞에 붙인 국내 사진 시각
+      for (var i = (step < 0 ? first : last) + step; i >= 0 && i < located.length; i += step) {
+        final p = located[i];
+        final d = (step < 0 ? v.start.difference(p.takenAt) : p.takenAt.difference(v.end)).abs();
+        if (p.countryCode != home) {
+          // 경유지 공항 사진(다른 나라)은 건너뛰고 계속 본다. 다른 여행 사진을 만나면 멈춘다.
+          if (p.airport && d <= airportWindow) continue;
+          break;
+        }
+        final byAirport = p.airport && d <= airportWindow;
+        final bySession = d <= edgeWindow && (prev == null || p.takenAt.difference(prev).abs() <= sessionGap);
+        if (!byAirport && !bySession) break;
+        offer(p, v, d);
+        prev = p.takenAt;
+      }
     }
   }
   return picks;

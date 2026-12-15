@@ -47,10 +47,46 @@ void main() {
       expect(v.cities, {'오사카', '교토'});
     });
 
-    test('공항이 아닌 국내 사진이 사이에 있으면 붙이지 않는다', () {
+    test('공항으로 안 잡힌 출국 날 국내 사진도 붙는다(공항 가는 길·공항 카페)', () {
       final v = groupVisits([
         _p('icn', '2026-05-10T06:00', 'KR', airport: true),
         _p('cafe', '2026-05-10T09:00', 'KR'),
+        _p('jp', '2026-05-10T13:00', 'JP'),
+      ], homeCountry: 'KR', attachAirport: true).single;
+      expect(v.photos.map((p) => p.id).toSet(), {'jp', 'cafe', 'icn'});
+    });
+
+    test('공항 표시가 하나도 없어도 출국·귀국 날 사진은 여행에 들어간다', () {
+      final v = groupVisits([
+        _p('dinner', '2026-07-01T19:00', 'KR', city: '서울'),
+        _p('bus', '2026-07-02T06:30', 'KR', city: '인천'),
+        _p('gate', '2026-07-02T08:00', 'KR', city: '인천'),
+        _p('vn1', '2026-07-02T14:00', 'VN', city: '나트랑'),
+        _p('vn2', '2026-07-06T20:00', 'VN', city: '나트랑'),
+        _p('arrive', '2026-07-07T05:00', 'KR', city: '인천'),
+        _p('home', '2026-07-07T09:00', 'KR', city: '서울'),
+        _p('nextDay', '2026-07-08T12:00', 'KR', city: '서울'),
+      ], homeCountry: 'KR', includeHome: true, attachAirport: true);
+      final vn = v.firstWhere((x) => x.countryCode == 'VN');
+      expect(vn.photos.map((p) => p.id).toSet(), {'bus', 'gate', 'vn1', 'vn2', 'arrive', 'home'});
+      expect(vn.start, DateTime.parse('2026-07-02T14:00'), reason: '여행 날짜는 해외 사진 기준');
+      final kr = v.where((x) => x.countryCode == 'KR').expand((x) => x.photos).map((p) => p.id).toSet();
+      expect(kr, {'dinner', 'nextDay'}, reason: '전날 저녁·다음 날 사진은 집 사진');
+    });
+
+    test('여행 중에 위치가 한국으로 잡힌 사진도 그 여행에 들어간다', () {
+      final v = groupVisits([
+        _p('fr1', '2026-08-01T10:00', 'FR'),
+        _p('odd', '2026-08-02T12:00', 'KR'),
+        _p('fr2', '2026-08-03T10:00', 'FR'),
+      ], homeCountry: 'KR', includeHome: true, attachAirport: true);
+      expect(v.length, 1);
+      expect(v.single.photos.map((p) => p.id).toSet(), {'fr1', 'odd', 'fr2'});
+    });
+
+    test('하루보다 먼 국내 사진은 공항이 아니면 붙이지 않는다', () {
+      final v = groupVisits([
+        _p('before', '2026-05-09T10:00', 'KR'),
         _p('jp', '2026-05-10T13:00', 'JP'),
       ], homeCountry: 'KR', attachAirport: true).single;
       expect(v.photos.map((p) => p.id), ['jp']);

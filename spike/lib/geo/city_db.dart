@@ -32,7 +32,8 @@ class CityDb {
   final Database _db;
 
   /// assets 안의 DB 를 앱 DB 폴더로 한 번 복사한 뒤 읽기 전용으로 연다.
-  static Future<CityDb> open({String bundledVersion = '3'}) async {
+  /// 앱을 새로 깔 때마다 다시 복사한다(업데이트로 설치하면 예전 DB가 남아 새 표(공항 등)가 없을 수 있어서).
+  static Future<CityDb> open({String bundledVersion = '3-${const String.fromEnvironment('APP_BUILD', defaultValue: 'dev')}'}) async {
     final dir = await getDatabasesPath();
     final path = p.join(dir, 'cities.sqlite');
     final versionFile = File('$path.version');

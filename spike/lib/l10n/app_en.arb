@@ -143,8 +143,8 @@
       }
     }
   },
-  "attachAirport": "Put airport photos in the trip",
-  "attachAirportHint": "Departure and return photos taken at an airport at home go with that trip",
+  "attachAirport": "Include departure and return day photos",
+  "attachAirportHint": "Trip dates come from photos abroad. Photos taken at home during the trip or within a day of leaving and returning go with that trip",
   "includeHome": "Organize home-country photos too",
   "limitedNotice": "Photo access is limited, so only {n} photos are visible. Choose Allow all in settings to organize everything.",
   "@limitedNotice": {

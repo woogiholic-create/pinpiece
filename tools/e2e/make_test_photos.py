@@ -20,6 +20,7 @@ TOKYO = (35.6812, 139.7671)
 OSAKA = (34.6937, 135.5023)
 PARIS = (48.8566, 2.3522)
 NEWYORK = (40.7128, -74.0060)
+SEOUL = (37.5665, 126.9780)
 # 공항(터미널 근처). 앱은 큰 공항 5km 안을 공항으로 본다.
 JFK = (40.6413, -73.7781)
 ICN = (37.4492, 126.4508)
@@ -115,6 +116,16 @@ def main():
     add(cam, f"IMG_{ymd(t)}.jpg", t, FR, "경유지 공항 사진(두바이, 프랑스 가는 길)", gps=DXB)
     t = day(5, 9)
     add(cam, f"IMG_{ymd(t)}.jpg", t, FR, "귀국 공항 사진(집 나라 공항, 프랑스 여행 다음 날)", gps=home_airport)
+    # 공항으로 안 잡히는 집 나라 사진: 출국·귀국 날 가까운 시간이면 프랑스 여행, 하루보다 멀면 그대로
+    home_city = NEWYORK if a.home == "US" else SEOUL
+    t = day(9, 17)
+    add(cam, f"IMG_{ymd(t)}.jpg", t, FR, "출국 날 공항 가는 길(집 나라 시내, 공항 사진 3시간 전)", gps=home_city)
+    t = day(5, 12)
+    add(cam, f"IMG_{ymd(t)}.jpg", t, FR, "귀국 날 집에 와서(집 나라 시내, 공항 사진 3시간 뒤)", gps=home_city)
+    t = day(7, 12)
+    add(cam, f"IMG_{ymd(t)}.jpg", t, FR, "여행 중 위치가 집 나라로 잡힌 사진", gps=home_city)
+    t = day(10, 8)
+    add(cam, f"IMG_{ymd(t)}.jpg", t, "stay", "출국 이틀 전 집 나라 사진(여행과 무관)", gps=home_city)
     # 여행 중 카톡으로 받은 사진(위치·사진 정보 없음, 이름에 날짜) → 설정을 켜면 프랑스, 끄면(기본) 그대로
     for s in ("140000123", "140100456"):
         t = day(7, 14)
