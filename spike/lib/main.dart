@@ -2091,7 +2091,8 @@ class _Logo extends StatelessWidget {
       mark,
       SizedBox(width: size * 0.22),
       if (tagline == null)
-        name
+        // 아주 좁은 폰(320dp 안팎)에서 위쪽 아이콘과 겹쳐 넘치지 않게 글씨만 살짝 줄인다. 보통 폰에선 그대로.
+        Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: name))
       else
         Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           name,

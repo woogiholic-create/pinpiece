@@ -14,6 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         # screen: phone / tablet / fold, lang: en(집 미국) / ko(한국어·서울 시간대, 집 한국),
+        # profile: 비우면 기본 작은 폰(320x640, 아주 좁은 화면 확인용), pixel_6 은 보통 크기 폰.
         # take: 1 이면 설정 "받은 사진도 여행 폴더에 넣기"(카톡·퀵쉐어)를 켜고 돌린다(기본은 끔).
         include:
           - name: phone-android12
@@ -21,9 +22,10 @@ jobs:
             screen: phone
             lang: en
             take: 0
-          - name: phone-android13
+          - name: pixel6-android13
             api: 33
             screen: phone
+            profile: pixel_6
             lang: en
             take: 0
           - name: tablet-android13
@@ -61,8 +63,9 @@ jobs:
 
       - name: 스왑 늘리기
         run: |
-          sudo swapoff -a || true
-          sudo fallocate -l 8G /swapfile2 && sudo chmod 600 /swapfile2 && sudo mkswap /swapfile2 && sudo swapon /swapfile2
+          # 루트 디스크는 에뮬레이터 이미지에 써야 해서 스왑은 /mnt 디스크에 둔다.
+          sudo fallocate -l 6G /mnt/swapfile2 && sudo chmod 600 /mnt/swapfile2 && sudo mkswap /mnt/swapfile2 && sudo swapon /mnt/swapfile2 || true
+          df -h / /mnt
           free -m
 
       - name: 에뮬레이터 가속(KVM) 켜기
@@ -118,10 +121,12 @@ jobs:
           api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
+          profile: ${{ matrix.profile }}
           ram-size: 3072M
           disk-size: 6000M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ matrix.lang == 'ko' && '-change-locale ko-KR -timezone Asia/Seoul' || '' }}
           disable-animations: true
+          emulator-boot-timeout: 900
           script: bash tools/e2e/run_e2e.sh ${{ matrix.screen }} ${{ matrix.lang }} ${{ matrix.take }}
 
       - uses: actions/upload-artifact@v4

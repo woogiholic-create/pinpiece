@@ -57,9 +57,32 @@ Future<void> _settle(WidgetTester t, [Duration d = const Duration(milliseconds: 
   }
 }
 
+// 화면 오류(넘침 등)가 어느 위젯에서 났는지 로그에 남기려고 오류 처리기를 잠깐 감싼다.
+FlutterExceptionHandler? _origOnError;
+bool _hooked = false;
+
+void _hookUiErrors() {
+  _origOnError = FlutterError.onError;
+  _hooked = true;
+  FlutterError.onError = (d) {
+    final where = d.toString().split('\n').where((s) => s.contains('file:///')).take(3).join(' / ');
+    _report('ui error: ${d.exceptionAsString().split('\n').first} @ $where');
+    _origOnError?.call(d);
+  };
+}
+
+void _unhookUiErrors() {
+  if (!_hooked) return;
+  FlutterError.onError = _origOnError;
+  _hooked = false;
+}
+
 void _noUiError(WidgetTester t, String where) {
   final e = t.takeException();
-  if (e != null) fail('화면 오류($where): $e');
+  if (e != null) {
+    _unhookUiErrors();
+    fail('화면 오류($where): $e');
+  }
 }
 
 Future<void> _tapText(WidgetTester t, Finder f, String what) async {
@@ -95,6 +118,7 @@ void main() {
     _report('permissions ok (sdk ${await AndroidStorage.sdkInt()})');
 
     // 2) 앱을 띄우면 권한이 있으니 기억된 기간(기본: 지난 1달)으로 저절로 스캔한다.
+    _hookUiErrors();
     await t.pumpWidget(const SpikeApp());
     await _wait(t, () => ScanPage.testApi != null, timeout: const Duration(seconds: 30), what: '첫 화면');
     final api = ScanPage.testApi!;
@@ -169,6 +193,8 @@ void main() {
     for (final line in api.log.take(12).toList().reversed) {
       _report('log $line');
     }
+
+    _unhookUiErrors();
 
     // 5) 결과: 기기의 모든 사진을 다시 읽어 시험 사진마다 지금 폴더를 본다.
     final paths = await PhotoManager.getAssetPathList(type: RequestType.image, onlyAll: true);
