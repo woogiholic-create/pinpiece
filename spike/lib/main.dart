@@ -1352,19 +1352,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                   ),
                 ),
               ),
-              // 이미 정리한 폴더: 사진은 그대로, 지금 폴더 구성으로 이름만 바꾸기
-              ListTile(
-                leading: const Icon(Icons.drive_file_rename_outline),
-                title: Text(l.renameEntry),
-                subtitle: Text(l.renameEntryHint),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _busy
-                    ? null
-                    : () {
-                        Navigator.pop(c);
-                        _pickRenameFolders();
-                      },
-              ),
+              // 이름 바꿀 폴더 고르기는 정리 3단계와 폴더 탭에 있어 설정에는 두지 않는다(중복).
               SwitchListTile(
                 secondary: const Icon(Icons.home_outlined),
                 title: Text(l.includeHome),
