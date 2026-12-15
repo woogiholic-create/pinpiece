@@ -30,6 +30,16 @@ class AndroidStorage {
   /// 시스템 폴더 선택 창. 고른 폴더의 트리 URI, 취소하면 null.
   static Future<String?> pickTree() => _ch.invokeMethod<String>('pickTree');
 
+  /// 시스템 폴더 선택 창을 [rel] 폴더(예: 'SdCardBackUp')에서 연다. 고른 폴더의 트리 URI, 취소하면 null.
+  static Future<String?> pickTreeAt(String rel) => _ch.invokeMethod<String>('pickTreeAt', {'rel': rel});
+
+  /// 폴더째 이름 바꾸기(허락받은 폴더 안에서). 사진·동영상·다른 파일이 모두 함께 간다.
+  /// 돌려주는 값: rel(새 경로), moved/left(같은 이름 폴더로 합칠 때 옮긴·남은 수).
+  /// 오류 코드: need_tree(메시지 = 허락받을 폴더 경로), exists, gone, rename_failed.
+  static Future<Map<String, Object?>> renameDir(String rel, String newName) async =>
+      Map<String, Object?>.from(
+          await _ch.invokeMethod<Map<Object?, Object?>>('renameDir', {'rel': rel, 'newName': newName}) ?? const {});
+
   /// 예전에 고른 폴더의 영구 권한이 아직 있는지.
   static Future<bool> hasTreePermission(String treeUri) async =>
       await _ch.invokeMethod<bool>('hasTreePermission', {'treeUri': treeUri}) ?? false;

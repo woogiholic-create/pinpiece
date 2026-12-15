@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -153,6 +154,10 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
   final _notes = <String, String>{};
   final _stampCovers = <String, String>{};
 
+  /// 지운 스탬프: 나라 → 지울 때 마지막 사진 시각(ms). 그 뒤에 찍은 여행이 생기면 스탬프가 다시 생긴다.
+  /// 사진은 건드리지 않고 스탬프 목록에서만 뺀다.
+  final _hidden = <String, int>{};
+
   @override
   void initState() {
     super.initState();
@@ -186,6 +191,14 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
   Future<void> _loadExtras() async {
     final s = widget.store;
     if (s == null) return;
+    final h = await s.setting('stamp_hidden');
+    if (h != null && h.isNotEmpty) {
+      try {
+        _hidden
+          ..clear()
+          ..addAll({for (final e in (jsonDecode(h) as Map<String, dynamic>).entries) e.key: (e.value as num).toInt()});
+      } catch (_) {}
+    }
     for (final t in widget.trips) {
       final n = await s.note(Scope.visit, ScopeKey.visit(t.visit));
       if (n != null && n.text.trim().isNotEmpty) _notes[ScopeKey.visit(t.visit)] = n.text.trim();
@@ -261,12 +274,16 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     return list;
   }
 
+  bool _isHidden(String cc, DateTime end) => (_hidden[cc] ?? -1) >= end.millisecondsSinceEpoch;
+
   List<_Stamp> get _stamps {
     final map = <String, _Stamp>{};
     for (final t in _trips) {
+      if (_isHidden(t.cc, t.end)) continue;
       (map[t.cc] ??= _Stamp(t.cc, t.country)).trips.add(t);
     }
     for (final f in widget.folderStamps.where((f) => _country == null || f.cc == _country)) {
+      if (_isHidden(f.cc, f.end)) continue;
       (map[f.cc] ??= _Stamp(f.cc, f.country)).folders.add(f);
     }
     final list = map.values.toList();
@@ -1030,6 +1047,48 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     return m;
   }
 
+  Future<void> _saveHidden() async => widget.store?.setSetting('stamp_hidden', jsonEncode(_hidden));
+
+  Future<bool> _ask(String title, String body, String ok, AppLocalizations l) async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: Text(body, style: const TextStyle(height: 1.5)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(l.stampCancel)),
+          FilledButton(key: const ValueKey('stamp-delete-ok'), onPressed: () => Navigator.pop(c, true), child: Text(ok)),
+        ],
+      ),
+    );
+    return go == true;
+  }
+
+  /// 스탬프 하나 지우기(확인 후). 사진은 그대로.
+  Future<void> _deleteStamp(_Stamp s, AppLocalizations l) async {
+    if (!await _ask(l.stampDeleteTitle(s.country), l.stampDeleteBody, l.stampDeleteOk, l)) return;
+    setState(() => _hidden[s.cc] = s.end.millisecondsSinceEpoch);
+    await _saveHidden();
+  }
+
+  /// 지금 보이는 스탬프를 모두 지우기(확인 후). 사진은 그대로, 다음 여행부터 다시 모은다.
+  Future<void> _resetStamps(AppLocalizations l) async {
+    final all = _stamps;
+    if (all.isEmpty) return;
+    if (!await _ask(l.stampResetTitle, l.stampResetBody(all.length), l.stampDeleteOk, l)) return;
+    setState(() {
+      for (final s in all) {
+        _hidden[s.cc] = s.end.millisecondsSinceEpoch;
+      }
+    });
+    await _saveHidden();
+  }
+
+  Future<void> _restoreStamps() async {
+    setState(_hidden.clear);
+    await _saveHidden();
+  }
+
   // 나라 스탬프: 톱니 우표 카드 + 큰 사진 + TRAVEL MEMORIES 소인.
   Widget _stampsTab(AppLocalizations l, {int? cols, bool route = true}) {
     final stamps = _stamps;
@@ -1038,9 +1097,31 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-          child: Text(l.stampHint, style: TextStyle(color: Pin.sub, fontSize: 13)),
+          padding: const EdgeInsets.fromLTRB(4, 0, 0, 10),
+          child: Row(children: [
+            Expanded(child: Text(l.stampHint, style: TextStyle(color: Pin.sub, fontSize: 13))),
+            if (stamps.isNotEmpty)
+              TextButton.icon(
+                key: const ValueKey('stamp-reset'),
+                onPressed: () => _resetStamps(l),
+                icon: const Icon(Icons.restart_alt, size: 18),
+                label: Text(l.stampReset),
+              ),
+          ]),
         ),
+        if (_hidden.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('stamp-restore'),
+                onPressed: _restoreStamps,
+                icon: const Icon(Icons.undo, size: 18),
+                label: Text(l.stampRestore),
+              ),
+            ),
+          ),
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -1150,6 +1231,16 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                   child: Text(l.stampCollected(s.count),
                       style: const TextStyle(color: Pin.mint, fontSize: 12.5, fontWeight: FontWeight.w800)),
                 ),
+              ),
+              PopupMenuButton<int>(
+                key: ValueKey('stamp-menu-${s.cc}'),
+                tooltip: l.stampMore,
+                icon: Icon(Icons.more_vert, color: Pin.sub),
+                onSelected: (v) => v == 0 ? changeCover() : _deleteStamp(s, l),
+                itemBuilder: (c) => [
+                  if (photos.isNotEmpty) PopupMenuItem(value: 0, child: Text(l.changeCover)),
+                  PopupMenuItem(value: 1, child: Text(l.stampDelete)),
+                ],
               ),
             ]),
           ),

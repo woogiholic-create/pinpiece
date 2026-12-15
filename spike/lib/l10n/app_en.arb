@@ -360,7 +360,7 @@
     }
   },
   "galleryFolder": "Folders in your gallery",
-  "stampHint": "Tap a card to see the country on the map. Long-press to change its cover.",
+  "stampHint": "Tap a card to go to that country on the map. Long-press to change the cover; use the three dots to delete a stamp.",
   "coverPick": "Choose a cover photo",
   "gpsBadge": "GPS",
   "viewEmptyTitle": "No trips yet",
@@ -514,7 +514,7 @@
   "renameMerge": "A folder with this name exists, they will merge",
   "renameApplyN": "Rename {n} folders",
   "renameConfirmTitle": "Rename these?",
-  "renameConfirmHint": "Photos are moved into the renamed folders, never deleted or copied. A system dialog will ask once.",
+  "renameConfirmHint": "Photos and videos stay as they are; only the folder name changes. Tap the pencil to type a name yourself.",
   "renameConfirmOk": "Rename",
   "renameCancel": "Cancel",
   "renameSave": "Save",
@@ -664,7 +664,7 @@
       }
     }
   },
-  "renameLeftHead": "These folders kept their old name. Some photos may be locked or on another storage.",
+  "renameLeftHead": "These folders kept their old name.",
   "appBuild": "Version {n}",
   "@appBuild": {
     "placeholders": {
@@ -758,5 +758,74 @@
   "homeRecent": "Recent trips",
   "homeSeeAll": "See all",
   "homeTripSub": "Collects photos by city as you shoot",
-  "renameShort": "Rename"
+  "renameShort": "Rename",
+  "renameTreeTitle": "Allow folder access once",
+  "renameTreeBody": "To rename the whole folder, PinPiece needs access to '{folder}'. On the next screen, tap 'Use this folder' and then 'Allow'. Photos and videos move together, and you won't be asked again.",
+  "@renameTreeBody": {
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
+  "renameTreeBodySelf": "'{folder}' sits at the top of your phone storage, so PinPiece needs access to that folder itself. On the next screen, tap 'Use this folder' and then 'Allow'. Photos and videos move together.",
+  "@renameTreeBodySelf": {
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
+  "renameTreeOpen": "Open folder",
+  "renameWhyAccess": "Folder access wasn't allowed, so it was left as is",
+  "renameWhyWrongTree": "A different folder was picked. Pick the folder that contains this one",
+  "renameWhyExists": "A folder with that name already exists",
+  "renameWhyGone": "Folder not found. It may have been deleted or moved",
+  "renameWhyBlocked": "Android doesn't allow moving photos in this location",
+  "renameWhyDeclined": "The confirmation was not allowed",
+  "renameWhyOther": "Couldn't rename it. Try again in a moment",
+  "renameWhyLeftN": "{n} files couldn't be moved",
+  "@renameWhyLeftN": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "renameWhyLine": "{name}: {why}",
+  "@renameWhyLine": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "why": {
+        "type": "String"
+      }
+    }
+  },
+  "renameVideoOff": "Video access is off, so videos may still be in the old folder. Allow photos and videos in Settings.",
+  "stampDelete": "Delete stamp",
+  "stampDeleteTitle": "Delete the {country} stamp?",
+  "@stampDeleteTitle": {
+    "placeholders": {
+      "country": {
+        "type": "String"
+      }
+    }
+  },
+  "stampDeleteBody": "Your photos stay; the stamp is only removed from this list. A new trip to this country brings it back.",
+  "stampDeleteOk": "Delete",
+  "stampReset": "Reset all",
+  "stampResetTitle": "Delete all stamps?",
+  "stampResetBody": "Your photos stay; the {n} stamps collected so far are removed from this list. New trips start collecting again.",
+  "@stampResetBody": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "stampRestore": "Bring back deleted stamps",
+  "stampMore": "More",
+  "stampCancel": "Cancel"
 }

@@ -162,6 +162,28 @@ if [ "$CONSENT" = 1 ]; then
   ) &
   TAPPER=$!
 fi
+# 3-2) 폴더 접근 창 누르기: 이름 바꾸기가 여는 폴더 고르기 화면(DocumentsUI)에서 "이 폴더 사용", 이어서 "허용".
+: > "$OUT/folder-access.txt"
+(
+  while true; do
+    sleep 2
+    TOP=$(adb shell dumpsys activity activities </dev/null 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity')
+    echo "$TOP" | grep -q 'documentsui' || continue
+    adb shell "uiautomator dump /data/local/tmp/pp_doc.xml >/dev/null 2>&1" </dev/null
+    X=$(adb shell cat /data/local/tmp/pp_doc.xml </dev/null 2>/dev/null)
+    adb shell rm -f /data/local/tmp/pp_doc.xml </dev/null >/dev/null 2>&1
+    B=$(echo "$X" | grep -oE 'text="(이 폴더 사용|USE THIS FOLDER|Use this folder|허용|ALLOW|Allow)"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1)
+    if [ -z "$B" ]; then
+      echo "E2E| folder access: no button ($(echo "$X" | grep -oE 'text="[^"]+"' | head -10 | tr '\n' ' '))" >> "$OUT/folder-access.txt"
+      continue
+    fi
+    W=$(echo "$B" | grep -oE 'text="[^"]+"' | head -1)
+    set -- $(echo "$B" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | grep -oE '[0-9]+')
+    adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)) </dev/null
+    echo "E2E| folder access tapped $W" >> "$OUT/folder-access.txt"
+  done
+) &
+DOCTAP=$!
 adb logcat -c </dev/null
 
 # 4) 테스트
@@ -171,10 +193,30 @@ flutter test integration_test/sort_test.dart -d "$DEV" \
   --dart-define=E2E_SPEC="$SPEC" --dart-define=E2E_PROFILE="$PROFILE-$LANG_CODE" --dart-define=E2E_TAKE_RECEIVED=$([ "$TAKE" = 1 ] && echo true || echo false) --dart-define=E2E_CONSENT=$([ "$CONSENT" = 1 ] && echo true || echo false) --reporter expanded 2>&1 | tee "$OUT/test.txt"
 RC=${PIPESTATUS[0]}
 # 이어서: 직접 만든 폴더의 스탬프와 이름만 바꾸기(같은 기기, 정리 테스트가 끝난 뒤)
+# 이름 바꾸기 시험 파일: DCIM·Pictures 밖 폴더(SdCardBackUp/세부여행: GPS 사진 2장 + 동영상 1개)와
+# 일본여행 폴더의 동영상(사진은 테스트가 만든다). 정리 테스트가 건드리지 않게 정리 테스트 뒤에 넣는다.
+rm -rf /tmp/e2e-rename && mkdir -p /tmp/e2e-rename
+python3 - "$ROOT/tools/e2e" /tmp/e2e-rename <<'PY'
+import sys, datetime
+sys.path.insert(0, sys.argv[1])
+import make_test_photos as m
+for i in range(2):
+    m.make(f"{sys.argv[2]}/e2e_cebu_{i}.jpg", datetime.datetime(2018, 10, 12, 10 + i), gps=(10.3157, 123.8854), label=f"cebu {i}")
+PY
+cp "$ROOT/tools/e2e/fixtures/clip_cebu.mp4" /tmp/e2e-rename/e2e_cebu_clip.mp4
+touch -d '2018-10-12 11:30:00' /tmp/e2e-rename/e2e_cebu_clip.mp4
+adb shell mkdir -p "'/sdcard/SdCardBackUp/세부여행'" "'/sdcard/Pictures/일본여행'" </dev/null
+for f in /tmp/e2e-rename/*; do adb push "$f" "/sdcard/SdCardBackUp/세부여행/" </dev/null >/dev/null; done
+adb push "$ROOT/tools/e2e/fixtures/clip_jp.mp4" "/sdcard/Pictures/일본여행/e2e_jp_clip.mp4" </dev/null >/dev/null
+for f in SdCardBackUp/세부여행/e2e_cebu_0.jpg SdCardBackUp/세부여행/e2e_cebu_1.jpg SdCardBackUp/세부여행/e2e_cebu_clip.mp4 Pictures/일본여행/e2e_jp_clip.mp4; do
+  adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/$f" </dev/null >/dev/null
+done
+sleep 5
+adb shell content query --uri content://media/external/file --projection _display_name:relative_path:media_type --where "\"_display_name LIKE 'e2e_%clip%' OR _display_name LIKE 'e2e_cebu%'\"" </dev/null | sed 's/^/E2E| rename fixture: /'
 flutter test integration_test/rename_test.dart -d "$DEV" --dart-define=E2E_CONSENT=$([ "$CONSENT" = 1 ] && echo true || echo false) --reporter expanded 2>&1 | tee "$OUT/rename.txt"
 RC2=${PIPESTATUS[0]}
 [ "$RC" = 0 ] && RC=$RC2
-kill $GRANT $SHOTS $TAPPER 2>/dev/null
+kill $GRANT $SHOTS $TAPPER $DOCTAP 2>/dev/null
 adb logcat -d </dev/null > "$OUT/logcat.txt"
 q > "$OUT/media-after.txt"
 find "$OUT/shots" -size 0 -delete
@@ -188,6 +230,7 @@ find "$OUT/shots" -size 0 -delete
   echo '```'
   grep -h "E2E|" "$OUT/test.txt" "$OUT/rename.txt" "$OUT/logcat.txt" | sed 's/.*E2E| //' | awk '!seen[$0]++'
   grep -m3 -iE 'Background activity (launch|start) blocked|Abort background activity|BAL_BLOCK' "$OUT/logcat.txt" | sed 's/^/BAL: /' | cut -c1-200
+  [ -s "$OUT/folder-access.txt" ] && { echo "폴더 접근 창 누른 횟수: $(grep -c 'tapped' "$OUT/folder-access.txt")"; sed 's/.*E2E| //' "$OUT/folder-access.txt" | awk '!seen[$0]++' | head -12; }
   [ -s "$OUT/consent.txt" ] && { echo "허용 창 누른 횟수: $(grep -c 'tapped' "$OUT/consent.txt")"; sed 's/.*E2E| //' "$OUT/consent.txt" | awk '!seen[$0]++' | head -20; }
   echo '```'
 } > "$OUT/summary.md"

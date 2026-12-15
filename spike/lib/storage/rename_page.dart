@@ -243,76 +243,250 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
     });
   }
 
+  /// 바꾸기 전에 바뀔 이름을 한 번 더 보여 준다. 줄의 연필을 누르면 이름을 직접 고칠 수 있다.
+  Future<bool> _confirm(AppLocalizations l) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(builder: (c, redraw) {
+        final sel = _selected;
+        return AlertDialog(
+          title: Text(l.renameConfirmTitle),
+          content: SizedBox(
+            width: 440,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(l.renameConfirmHint, style: TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
+              const SizedBox(height: 12),
+              Flexible(
+                child: ListView(shrinkWrap: true, children: [
+                  for (final f in sel)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Material(
+                        color: Pin.card,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12), side: BorderSide(color: Pin.glassLine)),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 6, 2, 6),
+                          child: Row(children: [
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(f.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        color: Pin.sub, fontSize: 12.5, decoration: TextDecoration.lineThrough)),
+                                Text('→ ${_to(f)}',
+                                    style: TextStyle(color: Pin.accentDeep, fontWeight: FontWeight.w800, fontSize: 14.5)),
+                                if (_merges(f))
+                                  Text(l.renameMerge, style: TextStyle(color: Pin.sub, fontSize: 12)),
+                              ]),
+                            ),
+                            IconButton(
+                              key: ValueKey('confirm-edit-${f.name}'),
+                              tooltip: l.renameEditTitle,
+                              onPressed: () async {
+                                await _editQuick(f, l);
+                                redraw(() {});
+                              },
+                              icon: Icon(Icons.edit_outlined, size: 20, color: Pin.sub),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    ),
+                ]),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(l.renameCancel)),
+            FilledButton(
+              key: const ValueKey('rename-confirm'),
+              onPressed: sel.isEmpty ? null : () => Navigator.pop(c, true),
+              child: Text(l.renameConfirmOk),
+            ),
+          ],
+        );
+      }),
+    );
+    return ok == true;
+  }
+
+  /// DCIM·Pictures 아래 폴더는 폴더 접근을 허락받지 못해도 사진을 하나씩 옮기는 방법으로 바꿀 수 있다.
+  static bool _inMediaDirs(String rel) => rel.startsWith('DCIM/') || rel.startsWith('Pictures/');
+
+  /// 폴더 접근을 묻기 전 설명. [at] 은 허락받을 폴더('SdCardBackUp'), [self] 는 바꿀 폴더 자신을 고르는 경우.
+  Future<bool> _askTree(AppLocalizations l, String at, bool self) async {
+    final shown = at.replaceAll('/', ' › ');
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(l.renameTreeTitle),
+        content: Text(self ? l.renameTreeBodySelf(shown) : l.renameTreeBody(shown),
+            style: const TextStyle(height: 1.5)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(l.renameCancel)),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(l.renameTreeOpen)),
+        ],
+      ),
+    );
+    return go == true;
+  }
+
+  /// 폴더째 이름 바꾸기. (바꿨는지, 못 바꾼 이유, 사진을 하나씩 옮기는 방법으로 다시 해 볼지)
+  Future<(bool, String?, bool)> _renameBySaf(_Folder f, AppLocalizations l, Set<String> refused) async {
+    final rel = f.rel.replaceAll(RegExp(r'/+$'), '');
+    final inMedia = _inMediaDirs(f.rel);
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final r = await AndroidStorage.renameDir(rel, sanitize(_to(f)));
+        final newRel = '${r['rel'] ?? renamedPath(f.rel, _to(f))}';
+        final left = (r['left'] as int?) ?? 0;
+        // 미디어 목록이 새 경로로 바뀌었는지 확인(사진·동영상 수). 옛 경로가 비기까지 잠깐 기다린다.
+        var old = await _storeKeys(f.rel);
+        for (var i = 0; i < 10 && old.isNotEmpty && left == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          old = await _storeKeys(f.rel);
+        }
+        final now = await _storeKeys(newRel);
+        _log('folder ${f.name}: renamed whole folder, now ${now.length} (videos ${now.where((k) => k.startsWith('v')).length}), '
+            'old left ${old.length}, merge moved ${r['moved']} left $left');
+        if (left > 0) return (false, l.renameWhyLeftN(left), false);
+        return (true, null, false);
+      } on PlatformException catch (e) {
+        _log('folder ${f.name}: whole-folder rename ${e.code}');
+        switch (e.code) {
+          case 'need_tree':
+            if (attempt > 0) return (false, l.renameWhyWrongTree, inMedia);
+            final at = (e.message ?? '').isEmpty ? folderParent(f.rel).replaceAll(RegExp(r'/+$'), '') : e.message!;
+            if (refused.contains(at)) return (false, l.renameWhyAccess, inMedia);
+            if (!mounted || !await _askTree(l, at, at == rel)) {
+              refused.add(at);
+              return (false, l.renameWhyAccess, inMedia);
+            }
+            final tree = await AndroidStorage.pickTreeAt(at);
+            _log('folder access ${tree == null ? 'not given' : 'given'}');
+            if (tree == null) {
+              refused.add(at);
+              return (false, l.renameWhyAccess, inMedia);
+            }
+          case 'exists':
+            return (false, l.renameWhyExists, false);
+          case 'gone':
+            return (false, l.renameWhyGone, false);
+          default:
+            return (false, l.renameWhyOther, inMedia);
+        }
+      } on MissingPluginException {
+        return (false, l.renameWhyOther, inMedia);
+      }
+    }
+    return (false, l.renameWhyWrongTree, inMedia);
+  }
+
   Future<void> _apply(AppLocalizations l) async {
+    if (_selected.isEmpty) return;
+    // 바뀔 이름을 보여 주고 확인을 받는다(여기서 이름을 직접 고칠 수도 있다).
+    if (!await _confirm(l)) return;
     final sel = _selected;
-    if (sel.isEmpty) return;
-    // 화면에 보이는 목록이 곧 확인이라 따로 묻지 않는다(시스템 확인 창은 그대로).
-    if (!mounted) return;
+    if (sel.isEmpty || !mounted) return;
     setState(() => _busy = true);
-    String msg;
+    final fails = <String>[];
+    final notes = <String>[];
+    var ok = 0;
     try {
-      // 사진은 id, 동영상은 'v'+id. 한 번에 너무 많이 보내면 시스템 요청이 실패하므로 나눠 보낸다.
-      final pairs = <(String, String)>[];
+      // 1) 폴더째 이름 바꾸기: 폴더 안 사진·동영상이 모두 함께 간다. DCIM·Pictures 밖 폴더도 된다.
+      final refused = <String>{};
+      final byStore = <_Folder>[];
+      final why = <_Folder, String>{};
       for (final f in sel) {
-        final to = renamedPath(f.rel, _to(f));
-        final all = await f.path.getAssetListRange(start: 0, end: f.count);
-        final keys = <String>{for (final a in all) a.type == AssetType.video ? 'v${a.id}' : a.id};
-        // 사진 목록에서 빠지는 파일(크기 정보 없음 등)도 MediaStore 에서 바로 찾아 함께 옮긴다.
-        final store = await _storeKeys(f.rel);
-        final extra = store.where((k) => !keys.contains(k)).length;
-        keys.addAll(store);
-        _log('folder ${f.name}: listed ${all.length}, store ${store.length}, extra $extra');
-        for (final k in keys) {
-          pairs.add((to, k));
+        final (done, reason, retry) = await _renameBySaf(f, l, refused);
+        if (done) {
+          ok++;
+        } else if (retry) {
+          byStore.add(f);
+          why[f] = reason ?? l.renameWhyOther;
+        } else {
+          fails.add(l.renameWhyLine(f.name, reason ?? l.renameWhyOther));
         }
       }
+      // 2) 폴더 접근을 못 받은 DCIM·Pictures 폴더: 사진·동영상을 하나씩 새 폴더로 옮긴다(시스템 확인 창 한 번).
+      if (byStore.isNotEmpty) {
+        final (n, lines, note) = await _moveByStore(byStore, l);
+        if (n == null) return; // 확인 창이 안 떠서 도움말을 보여 줬다
+        ok += n;
+        fails.addAll(lines);
+        if (note != null) notes.add(note);
+      }
+      _log('renamed $ok of ${sel.length}, not renamed ${fails.length}');
+    } on PlatformException catch (e) {
+      _log('failed ${e.code} ${e.message}');
+      fails.add(l.renameFailed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted) return;
+    setState(() => _folders = null);
+    await _load();
+    if (!mounted) return;
+    await _showResult(l, ok, fails, notes);
+  }
+
+  /// 사진·동영상을 하나씩 새 폴더(RELATIVE_PATH)로 옮겨 이름을 바꾼다. DCIM·Pictures 아래에서만 된다.
+  /// (바뀐 폴더 수, 못 바꾼 폴더 줄, 알림) — 확인 창이 아예 안 떴으면 바뀐 수가 null.
+  Future<(int?, List<String>, String?)> _moveByStore(List<_Folder> sel, AppLocalizations l) async {
+    // 동영상도 함께 옮기려면 동영상 접근이 필요하다. 없으면 한 번 묻는다.
+    final type = await mediaTypeAllowed(ask: true);
+    final videos = type != RequestType.image;
+    final note = videos ? null : l.renameVideoOff;
+    // 사진은 id, 동영상은 'v'+id. 한 번에 너무 많이 보내면 시스템 요청이 실패하므로 나눠 보낸다.
+    final pairs = <(String, String)>[];
+    for (final f in sel) {
+      final to = renamedPath(f.rel, _to(f));
+      final all = await f.path.getAssetListRange(start: 0, end: f.count);
+      final keys = <String>{for (final a in all) a.type == AssetType.video ? 'v${a.id}' : a.id};
+      // 사진 목록에서 빠지는 파일(크기 정보 없음 등)도 MediaStore 에서 바로 찾아 함께 옮긴다.
+      final store = await _storeKeys(f.rel);
+      final extra = store.where((k) => !keys.contains(k)).length;
+      keys.addAll(store);
+      _log('folder ${f.name}: listed ${all.length}, store ${store.length} (videos ${keys.where((k) => k.startsWith('v')).length}), '
+          'extra $extra, video access $videos');
+      for (final k in keys) {
+        pairs.add((to, k));
+      }
+    }
+    try {
       // 확인 창이 안 뜨고 바로 거절로 오면 묶음을 나눠 다시 묻는다(consent_moves.dart).
       final (n, noDialog) = await moveWithConsent(chunkMoves(pairs, _chunk), AndroidStorage.moveGroups, log: _log);
       _log('asked ${sel.length} folders, ${pairs.length} items, moved ${n ?? 'declined'}${noDialog ? ' (no dialog)' : ''}');
       if (n == null && noDialog) {
-        if (!mounted) return;
-        setState(() => _busy = false);
-        await showNoConsentDialogHelp(context);
-        return;
+        if (mounted) {
+          setState(() => _busy = false);
+          await showNoConsentDialogHelp(context);
+        }
+        return (null, const <String>[], null);
       }
       if (n == null) {
-        msg = l.renameDeclined;
-      } else {
-        // 다시 읽어서 예전 이름이 남은 폴더를 찾는다(잠긴 파일, 다른 저장소의 사진 등).
-        final before = {for (final f in sel) f.rel: (f.name, _to(f), f.count)};
-        // 예전 폴더에 남은 파일을 MediaStore 에서 바로 센다(사진 목록에서 빠지는 파일까지).
-        final remain = <String, int>{for (final f in sel) f.rel: (await _storeKeys(f.rel)).length};
-        setState(() => _folders = null);
-        await _load();
-        final left = <String>[];
-        final seen = <String>{};
-        for (final f in _folders ?? const <_Folder>[]) {
-          final b = before[f.rel];
-          if (b == null) continue;
-          seen.add(f.rel);
-          final n = math.max(f.count, remain[f.rel] ?? 0);
-          left.add(l.renameLeft(b.$1, n));
-          _log('still there: ${b.$1} -> ${b.$2}, $n/${b.$3} left');
-        }
-        for (final e in remain.entries) {
-          if (e.value == 0 || seen.contains(e.key)) continue;
-          final b = before[e.key]!;
-          left.add(l.renameLeft(b.$1, e.value));
-          _log('still there (store): ${b.$1} -> ${b.$2}, ${e.value} left');
-        }
-        final ok = sel.length - left.length;
-        if (!mounted) return;
-        setState(() => _busy = false);
-        await _showResult(l, ok, left);
-        return;
+        return (0, [for (final f in sel) l.renameWhyLine(f.name, l.renameWhyDeclined)], note);
       }
     } on PlatformException catch (e) {
       _log('failed ${e.code} ${e.message}');
-      msg = l.renameFailed;
+      final blocked = (e.message ?? '').contains('not allowed');
+      return (0, [for (final f in sel) l.renameWhyLine(f.name, blocked ? l.renameWhyBlocked : l.renameWhyOther)], note);
     }
-    if (!mounted) return;
-    setState(() => _busy = false);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    // 예전 폴더에 남은 파일을 MediaStore 에서 바로 센다(사진 목록에서 빠지는 파일까지).
+    var ok = 0;
+    final lines = <String>[];
+    for (final f in sel) {
+      final left = (await _storeKeys(f.rel)).length;
+      if (left == 0) {
+        ok++;
+      } else {
+        lines.add(l.renameWhyLine(f.name, l.renameWhyLeftN(left)));
+        _log('still there: ${f.name} -> ${_to(f)}, $left/${f.count} left');
+      }
+    }
+    return (ok, lines, note);
   }
 
   Future<List<String>> _storeKeys(String rel) async {
@@ -326,19 +500,32 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
     }
   }
 
-  /// 바꾼 결과: 몇 개 바뀌었는지와, 그대로 남은 폴더.
-  Future<void> _showResult(AppLocalizations l, int ok, List<String> left) async {
+  /// 바꾼 결과: 몇 개 바뀌었는지와, 바꾸지 못한 폴더와 그 이유.
+  Future<void> _showResult(AppLocalizations l, int ok, List<String> left, List<String> notes) async {
     await showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(l.renameDone(ok)),
-        content: left.isEmpty
+        content: left.isEmpty && notes.isEmpty
             ? null
-            : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(l.renameLeftHead, style: TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
-                const SizedBox(height: 8),
-                for (final t in left) Text(t, style: const TextStyle(fontWeight: FontWeight.w700)),
-              ]),
+            : SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (left.isNotEmpty) ...[
+                    Text(l.renameLeftHead, style: TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
+                    const SizedBox(height: 8),
+                    for (final t in left)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(t, style: const TextStyle(fontWeight: FontWeight.w700, height: 1.4)),
+                      ),
+                  ],
+                  for (final t in notes)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(t, style: TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
+                    ),
+                ]),
+              ),
         actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text(l.renameResultOk))],
       ),
     );

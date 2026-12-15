@@ -11,6 +11,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.media.MediaScannerConnection
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.os.SystemClock
 import android.os.Bundle
 import android.app.ActivityOptions
@@ -33,7 +37,11 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "pinpiece/storage"
         private const val REQ_PICK_TREE = 7001
         private const val REQ_CONSENT = 7002
+        private const val EXT_AUTH = "com.android.externalstorage.documents"
     }
+
+    /** 이유 코드가 있는 실패(화면에 이유를 보여 주려고). */
+    private class StorageFail(val code: String, msg: String) : Exception(msg)
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -49,6 +57,36 @@ class MainActivity : FlutterActivity() {
                     if (!claim(result)) return
                     @Suppress("DEPRECATION")
                     startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_PICK_TREE)
+                }
+                // 폴더 이름 바꾸기 전에 그 폴더가 들어 있는 곳의 접근을 묻는다. 고를 폴더 화면을 그 자리에서 연다.
+                "pickTreeAt" -> {
+                    if (!claim(result)) return
+                    val rel = call.argument<String>("rel")!!.trim('/')
+                    val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        i.putExtra(
+                            DocumentsContract.EXTRA_INITIAL_URI,
+                            DocumentsContract.buildDocumentUri(EXT_AUTH, "primary:$rel")
+                        )
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(i, REQ_PICK_TREE)
+                }
+                // 폴더째 이름 바꾸기(SAF). 사진·동영상·다른 파일이 모두 함께 간다. DCIM·Pictures 밖 폴더도 된다.
+                // 허락받은 폴더가 없으면 need_tree(메시지: 허락받을 폴더 경로).
+                "renameDir" -> {
+                    val rel = call.argument<String>("rel")!!.trim('/')
+                    val newName = call.argument<String>("newName")!!
+                    Thread {
+                        try {
+                            val out = renameDir(rel, newName)
+                            runOnUiThread { result.success(out) }
+                        } catch (e: StorageFail) {
+                            runOnUiThread { result.error(e.code, e.message, null) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("rename_failed", "${e.javaClass.simpleName}: ${e.message}", null) }
+                        }
+                    }.start()
                 }
                 // 예전에 고른 폴더 권한이 아직 살아 있는지. 살아 있으면 다시 고르지 않는다.
                 "hasTreePermission" -> {
@@ -373,5 +411,82 @@ class MainActivity : FlutterActivity() {
         }
         return DocumentsContract.createDocument(contentResolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name)
             ?: throw IllegalStateException("cannot create folder $name")
+    }
+
+    /**
+     * 허락받은 폴더(SAF) 중 [path] 폴더를 바꿀 수 있는 것. 부모(또는 그 위) 폴더를 허락받았으면 그것을 먼저 쓰고,
+     * 맨 위 폴더처럼 부모를 고를 수 없으면 폴더 자신을 허락받은 것도 쓴다. (트리 URI, 저장소 이름 "primary" 등)
+     */
+    private fun treeFor(path: String): Pair<Uri, String>? {
+        val parent = path.substringBeforeLast('/', "")
+        var self: Pair<Uri, String>? = null
+        for (p in contentResolver.persistedUriPermissions) {
+            if (!p.isReadPermission || !p.isWritePermission) continue
+            if (p.uri.authority != EXT_AUTH) continue
+            val id = try { DocumentsContract.getTreeDocumentId(p.uri) } catch (e: Exception) { continue }
+            val vol = id.substringBefore(':')
+            val tp = id.substringAfter(':', "").trim('/')
+            if (tp == path) { self = Pair(p.uri, vol); continue }
+            if (tp.isEmpty() || parent == tp || parent.startsWith("$tp/")) return Pair(p.uri, vol)
+        }
+        return self
+    }
+
+    private fun docExists(uri: Uri): Boolean = try {
+        contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
+            ?.use { it.moveToFirst() } ?: false
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun volumeRoot(vol: String): String =
+        if (vol == "primary") Environment.getExternalStorageDirectory().absolutePath else "/storage/$vol"
+
+    /**
+     * 폴더 이름 바꾸기. 같은 이름 폴더가 이미 있으면 안의 파일을 그 폴더로 옮겨 합치고 빈 폴더를 지운다.
+     * 끝나면 미디어 목록을 새로 읽게 해서 갤러리에 바로 보이게 한다.
+     */
+    private fun renameDir(path: String, newName: String): Map<String, Any> {
+        val (tree, vol) = treeFor(path) ?: throw StorageFail("need_tree", path.substringBeforeLast('/', path))
+        val parent = path.substringBeforeLast('/', "")
+        val newPath = if (parent.isEmpty()) newName else "$parent/$newName"
+        if (newPath == path) return mapOf("rel" to "$newPath/", "moved" to 0, "left" to 0)
+        val src = DocumentsContract.buildDocumentUriUsingTree(tree, "$vol:$path")
+        if (!docExists(src)) throw StorageFail("gone", path)
+        val dst = DocumentsContract.buildDocumentUriUsingTree(tree, "$vol:$newPath")
+        var moved = 0
+        var left = 0
+        var finalPath = newPath
+        // 대소문자만 다른 이름은 같은 폴더로 보일 수 있어 합치지 않고 그대로 이름을 바꾼다.
+        if (docExists(dst) && !newPath.equals(path, ignoreCase = true)) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) throw StorageFail("exists", newName)
+            val parentDoc = DocumentsContract.buildDocumentUriUsingTree(tree, "$vol:$path")
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, "$vol:$path")
+            val kids = ArrayList<String>()
+            contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
+                ?.use { c -> while (c.moveToNext()) kids.add(c.getString(0)) }
+            for (k in kids) {
+                try {
+                    DocumentsContract.moveDocument(
+                        contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, k), parentDoc, dst
+                    )
+                    moved++
+                } catch (e: Exception) {
+                    left++
+                }
+            }
+            if (left == 0) try { DocumentsContract.deleteDocument(contentResolver, src) } catch (e: Exception) { }
+        } else {
+            val out = DocumentsContract.renameDocument(contentResolver, src, newName)
+                ?: throw StorageFail("rename_failed", "no result")
+            finalPath = DocumentsContract.getDocumentId(out).substringAfter(':', newPath).trim('/')
+        }
+        // 미디어 목록 새로 읽기(예전 경로는 지워지고 새 경로가 들어간다). 최대 20초 기다린다.
+        val root = volumeRoot(vol)
+        val paths = arrayOf("$root/$path", "$root/$finalPath")
+        val done = CountDownLatch(paths.size)
+        MediaScannerConnection.scanFile(this, paths, null) { _, _ -> done.countDown() }
+        done.await(20, TimeUnit.SECONDS)
+        return mapOf("rel" to "$finalPath/", "moved" to moved, "left" to left)
     }
 }

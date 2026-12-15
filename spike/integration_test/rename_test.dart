@@ -68,6 +68,19 @@ Future<String> _relOf(String id) async {
   return a?.relativePath ?? '(없음)';
 }
 
+/// 폴더째 이름을 바꾸면 미디어 목록이 새로 읽혀 id 가 바뀔 수 있다. id 로 못 찾으면 파일 이름으로 찾는다.
+Future<String> _where(AssetEntity a) async {
+  final r = await _relOf(a.id);
+  if (r != '(없음)') return r;
+  final all = await PhotoManager.getAssetPathList(type: RequestType.common, onlyAll: true);
+  if (all.isEmpty) return r;
+  final n = await all.first.assetCountAsync;
+  for (final x in await all.first.getAssetListRange(start: 0, end: n)) {
+    if (x.title == a.title) return x.relativePath ?? r;
+  }
+  return r;
+}
+
 /// 미디어 관리 권한 없이 돌리는지(run_e2e.sh 네 번째 인자).
 const _consent = bool.fromEnvironment('E2E_CONSENT');
 
@@ -127,11 +140,25 @@ void main() {
     final vnLabel = await label(nhatrang);
 
     // 3) 이름만 바꾸기 화면: 사용자가 고른 폴더(앨범)만 넘긴다(정리 3단계).
+    // 세부여행: DCIM·Pictures 밖(SdCardBackUp/세부여행) 폴더, 사진 2장(세부 GPS)과 동영상 1개. run_e2e.sh 가 넣는다.
+    // 일본여행에는 동영상도 하나 있다(run_e2e.sh). 사진과 동영상이 함께 새 이름 폴더로 가야 한다.
     const pattern = FolderPattern([FolderPart.date, FolderPart.country, FolderPart.city]);
     final paths = await PhotoManager.getAssetPathList(type: RequestType.common, hasAll: false);
-    final folderIds = {for (final p in paths) if (const {'일본여행', '2023 오사카', '나트랑'}.contains(p.name)) p.id};
+    const names = {'일본여행', '2023 오사카', '나트랑', '세부여행'};
+    final folderIds = {for (final p in paths) if (names.contains(p.name)) p.id};
     _report('picked folders ${folderIds.length}');
-    expect(folderIds.length, 3, reason: '시험 폴더 세 개를 앨범 목록에서 찾지 못했어요');
+    expect(folderIds.length, 4, reason: '시험 폴더 네 개를 앨범 목록에서 찾지 못했어요');
+    Future<List<AssetEntity>> assetsOf(String name) async {
+      final p = paths.firstWhere((p) => p.name == name);
+      return p.getAssetListRange(start: 0, end: await p.assetCountAsync);
+    }
+
+    final jpVideos = [for (final a in await assetsOf('일본여행')) if (a.type == AssetType.video) a];
+    final cebu = await assetsOf('세부여행');
+    final cebuVideos = cebu.where((a) => a.type == AssetType.video).length;
+    _report('videos: 일본여행 ${jpVideos.length}, 세부여행 $cebuVideos of ${cebu.length}, at ${cebu.isEmpty ? '-' : await _relOf(cebu.first.id)}');
+    expect(jpVideos.length, 1, reason: '일본여행 동영상');
+    expect(cebuVideos, 1, reason: '세부여행 동영상');
     await t.pumpWidget(MaterialApp(
       localizationsDelegates: const [
         AppLocalizations.delegate,
@@ -150,41 +177,87 @@ void main() {
     _report('button: $btnLabel');
     // 버튼에 적힌 폴더 수(영어 환경에서는 앱이 만든 영어 폴더도 한국어 양식으로 함께 바뀐다).
     final picked = int.parse(RegExp(r'\d+').firstMatch(btnLabel)!.group(0)!);
+    final ko = await AppLocalizations.delegate.load(const Locale('ko'));
     await t.tap(btn);
     await t.pump();
-    // 다 바뀌면 목록을 다시 읽는다. 옛 경로에 사진이 남지 않을 때까지 기다린다.
-    final ids = [...japan, ...osaka, ...nhatrang].map((a) => a.id).toList();
-    final end = DateTime.now().add(const Duration(minutes: 2));
-    var rels = <String>[];
-    while (true) {
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+    // 바꾸기 전 확인 창: 바뀔 이름이 보이고, 연필로 직접 고칠 수 있다. '2023 오사카'는 직접 '오사카 먹방'으로.
+    await _wait(t, () => find.byKey(const ValueKey('rename-confirm')).evaluate().isNotEmpty,
+        timeout: const Duration(seconds: 20), what: '바꾸기 확인 창');
+    Finder inDialog(Finder f) => find.descendant(of: find.byType(AlertDialog), matching: f);
+    final arrows = inDialog(find.textContaining('→ ')).evaluate().length;
+    _report('confirm dialog: $arrows new names');
+    expect(arrows, picked, reason: '확인 창에 바뀔 이름이 모두 보임');
+    await t.tap(find.byKey(const ValueKey('confirm-edit-2023 오사카')));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.enterText(find.byType(TextField).last, '오사카 먹방');
+    await t.tap(find.text(ko.renameSave));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(inDialog(find.text('→ 오사카 먹방')), findsOneWidget, reason: '직접 고친 이름이 확인 창에 보임');
+    await t.tap(find.byKey(const ValueKey('rename-confirm')));
+    await t.pump();
+    // 폴더째 이름 바꾸기: 처음에는 폴더 접근을 묻는다(Pictures, SdCardBackUp 한 번씩). 설명 창의 "폴더 열기"를
+    // 누르면 시스템 폴더 고르기 화면이 뜨고, run_e2e.sh 가 "이 폴더 사용"과 "허용"을 눌러 준다.
+    final tracked = <(String, AssetEntity)>[
+      for (final a in japan) ('일본여행', a),
+      for (final a in jpVideos) ('일본여행 동영상', a),
+      for (final a in osaka) ('2023 오사카', a),
+      for (final a in nhatrang) ('나트랑', a),
+      for (final a in cebu) (a.type == AssetType.video ? '세부여행 동영상' : '세부여행', a),
+    ];
+    var asked = 0;
+    final until = DateTime.now().add(const Duration(minutes: 3));
+    while (find.text(ko.renameDone(picked)).evaluate().isEmpty && find.text(ko.renameLeftHead).evaluate().isEmpty) {
+      if (DateTime.now().isAfter(until)) fail('시간 초과: 이름 바꾸기 결과 창 (폴더 접근 $asked번 물음)');
+      final open = find.text(ko.renameTreeOpen);
+      if (open.evaluate().isNotEmpty) {
+        asked++;
+        await t.tap(open);
+        // 설명 창이 닫힐 때까지 기다린다(같은 창을 두 번 누르지 않게).
+        for (var i = 0; i < 40 && open.evaluate().isNotEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          await t.pump();
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
       await t.pump();
-      rels = [for (final id in ids) await _relOf(id)];
-      if (rels.every((r) => !r.contains('일본여행') && !r.contains('2023 오사카') && !r.endsWith('/나트랑/'))) break;
-      if (DateTime.now().isAfter(end)) break;
     }
-    for (var i = 0; i < ids.length; i++) {
-      _report('after ${['일본여행', '2023 오사카', '나트랑'][i ~/ 2]} -> ${rels[i]}');
+    final leftLines = [
+      for (final e in find.byType(Text).evaluate())
+        if (((e.widget as Text).data ?? '').contains(': ')) (e.widget as Text).data!,
+    ];
+    _report('result dialog: done ${find.text(ko.renameDone(picked)).evaluate().isNotEmpty}, folder access asked $asked, '
+        'not renamed ${leftLines.join(' / ')}');
+    final rels = [for (final (_, a) in tracked) await _where(a)];
+    for (var i = 0; i < tracked.length; i++) {
+      _report('after ${tracked[i].$1} -> ${rels[i]}');
     }
-    // 다 바꾼 뒤에는 결과 창(몇 개 바뀌었는지, 그대로 남은 폴더)이 뜬다.
-    final ko = await AppLocalizations.delegate.load(const Locale('ko'));
-    await _wait(t, () => find.text(ko.renameDone(picked)).evaluate().isNotEmpty,
-        timeout: const Duration(seconds: 30), what: '이름 바꾸기 결과 창');
-    _report('result dialog: ${ko.renameDone(picked)}, left ${find.text(ko.renameLeftHead).evaluate().length}');
+    final oldCebu = await AndroidStorage.listFolder('SdCardBackUp/세부여행/');
+    final oldJp = await AndroidStorage.listFolder('Pictures/일본여행/');
+    _report('old folders left: 세부여행 ${oldCebu.length}, 일본여행 ${oldJp.length}');
+    expect(find.text(ko.renameDone(picked)), findsOneWidget, reason: '$picked개 폴더가 모두 바뀜');
     await t.tap(find.text(ko.renameResultOk));
     await t.pump();
-    for (final r in rels.sublist(0, 2)) {
-      expect(r, startsWith('Pictures/${jpLabel}_'), reason: '일본여행 → 날짜는 사진 찍은 날');
-      expect(r, contains('일본'));
-      expect(r, isNot(contains('여행')), reason: '여행이라는 말은 빠짐');
+    String relOf(String what) => rels[tracked.indexWhere((e) => e.$1 == what)];
+    expect(oldCebu, isEmpty, reason: 'SdCardBackUp/세부여행 에 남은 파일 없음');
+    expect(oldJp, isEmpty, reason: 'Pictures/일본여행 에 남은 파일 없음(동영상 포함)');
+    expect(relOf('일본여행 동영상'), relOf('일본여행'), reason: '동영상도 사진과 같은 새 폴더로');
+    expect(relOf('세부여행 동영상'), relOf('세부여행'), reason: '세부 동영상도 사진과 같은 새 폴더로');
+    final cebuRel = relOf('세부여행');
+    expect(cebuRel, startsWith('SdCardBackUp/18.10_'), reason: 'DCIM·Pictures 밖 폴더도 이름이 바뀜');
+    expect(cebuRel, anyOf(contains('필리핀'), contains('세부')));
+    for (var i = 0; i < tracked.length; i++) {
+      final (what, _) = tracked[i];
+      final r = rels[i];
+      if (what.startsWith('일본여행')) {
+        expect(r, startsWith('Pictures/${jpLabel}_'), reason: '일본여행 → 날짜는 사진 찍은 날');
+        expect(r, contains('일본'));
+        expect(r, isNot(contains('여행')), reason: '여행이라는 말은 빠짐');
+      } else if (what == '2023 오사카') {
+        expect(r, 'Pictures/오사카 먹방/', reason: '확인 창에서 직접 고친 이름');
+      }
     }
-    for (final r in rels.sublist(2, 4)) {
-      expect(r, startsWith('Pictures/${osLabel}_'), reason: '2023 오사카 → 년도만 있던 이름은 사진 날짜로');
-      expect(r, contains('일본'));
-      expect(r, contains('오사카'));
-      expect(r, isNot(contains('2023 ')));
-    }
-    for (final r in rels.sublist(4)) {
+    _report('osaka label would be $osLabel');
+    for (final r in [for (var i = 0; i < tracked.length; i++) if (tracked[i].$1 == '나트랑') rels[i]]) {
       expect(r, startsWith('Pictures/${vnLabel}_'), reason: '나트랑 → 사진 날짜와 나라가 붙음');
       expect(r, contains('베트남'));
       expect(r, contains('나트랑'));

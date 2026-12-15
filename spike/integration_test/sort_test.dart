@@ -172,6 +172,36 @@ void main() {
     expect(find.byKey(const ValueKey('home-start')), findsOneWidget, reason: '홈에 사진 정리하기 카드가 보임');
     _report('ui ok: modes, view tabs and nav tabs');
 
+    // 스탬프 지우기: 전체 초기화 → 되돌리기, 하나 지우기 → 되돌리기. 사진은 건드리지 않는다(목록에서만 뺌).
+    api.goTab(NavTab.stamps);
+    await _settle(t);
+    final menus = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('stamp-menu-'));
+    final before = menus.evaluate().length;
+    if (before == 0) {
+      _report('stamps: none to delete');
+    } else {
+      await _tapText(t, find.byKey(const ValueKey('stamp-reset')), '스탬프 전체 초기화');
+      await _tapText(t, find.byKey(const ValueKey('stamp-delete-ok')), '초기화 확인');
+      await _settle(t);
+      final afterReset = menus.evaluate().length;
+      expect(afterReset, 0, reason: '전체 초기화 뒤 스탬프 없음');
+      await _tapText(t, find.byKey(const ValueKey('stamp-restore')), '지운 스탬프 되돌리기');
+      await _settle(t);
+      final restored = menus.evaluate().length;
+      expect(restored, before, reason: '되돌리기로 스탬프가 돌아옴');
+      await _tapText(t, menus.first, '스탬프 메뉴');
+      await _settle(t);
+      await _tapText(t, find.text(l.stampDelete), '스탬프 지우기');
+      await _tapText(t, find.byKey(const ValueKey('stamp-delete-ok')), '지우기 확인');
+      await _settle(t);
+      final afterOne = menus.evaluate().length;
+      expect(afterOne, before - 1, reason: '하나만 지워짐');
+      await _tapText(t, find.byKey(const ValueKey('stamp-restore')), '지운 스탬프 되돌리기');
+      await _settle(t);
+      _noUiError(t, 'stamps delete');
+      _report('stamps ok: $before, reset $afterReset, restored $restored, one deleted $afterOne');
+    }
+
     // 4) 정리: 정리 모드 → 위치 없는 사진 확인(처음 표시 그대로) → 앱 폴더로 옮기기 → 이대로 정리.
     await api.setMode(UiMode.organize);
     await _settle(t);
