@@ -126,8 +126,12 @@ void main() {
     final osLabel = await label(osaka);
     final vnLabel = await label(nhatrang);
 
-    // 3) 이름만 바꾸기 화면
+    // 3) 이름만 바꾸기 화면: 사용자가 고른 폴더(앨범)만 넘긴다(정리 3단계).
     const pattern = FolderPattern([FolderPart.date, FolderPart.country, FolderPart.city]);
+    final paths = await PhotoManager.getAssetPathList(type: RequestType.common, hasAll: false);
+    final folderIds = {for (final p in paths) if (const {'일본여행', '2023 오사카', '나트랑'}.contains(p.name)) p.id};
+    _report('picked folders ${folderIds.length}');
+    expect(folderIds.length, 3, reason: '시험 폴더 세 개를 앨범 목록에서 찾지 못했어요');
     await t.pumpWidget(MaterialApp(
       localizationsDelegates: const [
         AppLocalizations.delegate,
@@ -137,7 +141,7 @@ void main() {
       ],
       supportedLocales: AppLocalizations.supportedLocales,
       locale: const Locale('ko'),
-      home: const RenameFoldersPage(pattern: pattern, lang: 'ko'),
+      home: RenameFoldersPage(pattern: pattern, lang: 'ko', folders: folderIds),
     ));
     final btn = find.byType(PinButton);
     await _wait(t, () => btn.evaluate().isNotEmpty && t.widget<PinButton>(btn).onPressed != null,

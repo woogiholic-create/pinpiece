@@ -100,6 +100,9 @@ def main():
     # 일본 여행 중 화면 캡처 → 옮기면 안 됨
     t = day(19, 13)
     add("Pictures/Screenshots", f"Screenshot_{ymd(t, '-')}.png", t, "stay", "화면 캡처(일본 여행 중)", png=True)
+    # 일본 여행 중 위치가 붙은 캡처(이름이 '캡처') → 위치가 있어도 옮기면 안 됨
+    t = day(19, 14)
+    add("Pictures", f"캡처_{ymd(t)}.jpg", t, "stay", "위치 있는 캡처(일본 여행 중)", gps=TOKYO)
     # 내려받은 폴더에 복사된 GPS 사진(일본 여행 중) → 위치가 있으니 일본 폴더
     t = day(19, 9)
     add("Download", "tokyo_copy.jpg", t, JP, "다운로드 폴더의 복사본(GPS 있음)", gps=TOKYO)

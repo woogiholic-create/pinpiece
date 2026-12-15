@@ -136,12 +136,11 @@ void main() {
       await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 2), what: '스캔');
     }
     _noUiError(t, '첫 화면');
-    if (_takeReceived) {
-      for (final src in ReceivedSource.values) {
-        await api.setTakeReceived(src, true);
-      }
-      await _settle(t);
+    // 받은 사진은 기본이 '넣기'라서, 프로필마다 정한 값을 직접 맞춘다.
+    for (final src in ReceivedSource.values) {
+      await api.setTakeReceived(src, _takeReceived);
     }
+    await _settle(t);
     final l = AppLocalizations.of(t.element(find.byType(ScanPage)));
     _report('locale ${l.localeName}');
     final names = api.idsByName;

@@ -61,6 +61,12 @@ void main() {
     expect(looksScreenshot(relativePath: 'Pictures/Screenshots/', title: 'a.png'), isTrue);
     expect(looksScreenshot(isIos: true, iosSubtype: 4, title: 'IMG_1.PNG'), isTrue);
     expect(looksScreenshot(relativePath: 'DCIM/Camera/', title: '20261203_101010.jpg'), isFalse);
+    // 화면 녹화와 캡처(한글 이름)도 옮기지 않는다.
+    expect(looksScreenshot(relativePath: 'DCIM/Screen recordings/', title: 'Screen_Recording_20261203.mp4'), isTrue);
+    expect(looksScreenshot(relativePath: 'Movies/', title: 'screenrecord-2026.mp4'), isTrue);
+    expect(looksScreenshot(relativePath: 'Pictures/', title: '화면 녹화 2026-12-03.mp4'), isTrue);
+    expect(looksScreenshot(relativePath: 'Pictures/캡처/', title: 'a.png'), isTrue);
+    expect(looksScreenshot(relativePath: 'DCIM/Camera/', title: 'VID_20261203_101010.mp4'), isFalse);
     expect(looksReceived(relativePath: 'Pictures/KakaoTalk/', title: 'KakaoTalk_20261203_1.jpg'), isTrue);
     expect(looksReceived(relativePath: 'Download/', title: 'a.jpg'), isTrue);
     expect(looksReceived(relativePath: 'DCIM/Camera/', title: 'a.jpg'), isFalse);

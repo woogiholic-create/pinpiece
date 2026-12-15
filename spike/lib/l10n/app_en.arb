@@ -502,7 +502,7 @@
     }
   },
   "renameTitle": "Rename folders",
-  "renameEntry": "Rename folders you already sorted",
+  "renameEntry": "Pick folders to rename",
   "renameEntryHint": "Photos stay put; names follow your current folder style",
   "renameHead": "Photos stay put, only folder names change",
   "renameHint": "New names follow your current folder style (name parts and folder language). Tap a row to type your own name.",
@@ -510,7 +510,7 @@
   "renameShowOther": "Show other folders ({n})",
   "renameNoGps": "No location in these photos, type a new name",
   "renameFinding": "Making a new name",
-  "renameSame": "Same as now",
+  "renameSame": "Already in your current style",
   "renameMerge": "A folder with this name exists, they will merge",
   "renameApplyN": "Rename {n} folders",
   "renameConfirmTitle": "Rename these?",
@@ -652,7 +652,7 @@
       }
     }
   },
-  "renameUnreadHint": "Tap a folder to write its new name yourself.",
+  "renameUnreadHint": "Neither photo locations nor the folder name gave a name for these. Tap one to write its new name yourself.",
   "renameLeft": "{name} ({n} left)",
   "@renameLeft": {
     "placeholders": {
@@ -699,5 +699,41 @@
   "moveNoDialogTitle": "The confirmation didn't appear",
   "moveNoDialogBody": "Your phone didn't show the confirmation for moving photos. If you allow PinPiece to manage media in Settings, it can move them without asking. Allow it, then try again.",
   "moveNoDialogOpen": "Open settings",
-  "moveNoDialogLater": "Later"
+  "moveNoDialogLater": "Later",
+  "step1Title": "Folder names",
+  "step1Sub": "Choose how sorted folders are named",
+  "step2Title": "Photos to sort",
+  "step2Sub": "Pick the albums or photos to split into trip folders by location (GPS)",
+  "step3Title": "Folders already sorted",
+  "step3Sub": "Pick folders you already sorted and choose whether to re-sort them by GPS. If not, photos stay put and only the names change to the style in step 1",
+  "appliedPeriod": "Trip dates are worked out from photo locations and dates",
+  "appliedReceived": "Include photos received by KakaoTalk, Quick Share or AirDrop",
+  "appliedReceivedHint": "Received photos with a location go into that trip's folder. iPhone AirDrop photos are treated like your own photos",
+  "appliedNoCapture": "Screenshots, screen recordings and other files whose names show they aren't trip photos are not moved",
+  "regroupTitle": "Re-sort by GPS?",
+  "regroupBody": "You picked folders that are already sorted: {names}\n\nRe-sort them into trip folders by photo location? Or keep the photos where they are and only rename the folders.",
+  "@regroupBody": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "regroupMore": "and {count} more",
+  "@regroupMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "regroupRenameOnly": "Rename only",
+  "regroupGps": "Re-sort by GPS",
+  "renameGpsNote": "Photos aren't moved; only folder names change to your current style. If a folder's photos have locations, the name comes from them; otherwise it's guessed from the current folder name.",
+  "renameChecking": "Checking photo locations",
+  "renameEdited": "Your edit",
+  "renameByGps": "From photo locations",
+  "renameByName": "Guessed from folder name",
+  "renamePickTitle": "Folders to rename",
+  "renamePickNone": "Pick folders"
 }

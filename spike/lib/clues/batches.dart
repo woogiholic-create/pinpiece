@@ -1,17 +1,17 @@
 import '../geo/visits.dart';
 import 'suggest.dart';
 
-/// 화면 캡처로 보이는 사진. 날짜가 여행 중이어도 여행 폴더에 넣자고 하지 않는다.
+/// 화면 캡처나 화면 녹화로 보이는 사진·동영상. 위치나 날짜가 여행 중이어도 여행 폴더로 옮기지 않는다.
 bool looksScreenshot({String? relativePath, String? title, bool isIos = false, int iosSubtype = 0}) {
   final name = (title ?? '').toLowerCase();
   final rel = (relativePath ?? '').toLowerCase();
   if (isIos && iosSubtype & 4 != 0) return true; // PHAssetMediaSubtype.photoScreenshot
-  return name.contains('screenshot') ||
-      name.contains('스크린샷') ||
-      name.startsWith('screen_') ||
-      name.startsWith('capture') ||
-      rel.contains('screenshot') ||
-      rel.contains('스크린샷');
+  // 화면 캡처와 화면 녹화(파일 이름이나 폴더로). 여행 사진이 아니라서 옮기지 않는다.
+  const words = ['screenshot', '스크린샷', '캡처', '캡쳐', 'screenrecord', 'screen_record', 'screen-record', 'screen record', '화면 녹화', '화면녹화', 'screencapture', 'screen_capture'];
+  for (final w in words) {
+    if (name.contains(w) || rel.contains(w)) return true;
+  }
+  return name.startsWith('screen_') || name.startsWith('capture');
 }
 
 /// 메신저로 받거나 내려받은 사진으로 보이는가(안드로이드). 이런 사진은 찍은 날이 아니라 받은 날이 붙는다.

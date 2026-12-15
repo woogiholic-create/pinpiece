@@ -21,8 +21,11 @@ class AlbumChoice {
 /// 갤러리 앱처럼 앨범(폴더)을 표지 사진·사진 수와 함께 보여 주고 고르게 한다.
 /// 사진 하나하나를 다 보여 주지 않고 앨범 단위로만 고른다. 여러 개 고를 수 있다.
 class AlbumPickerPage extends StatefulWidget {
-  const AlbumPickerPage({super.key, required this.initial, this.store});
+  const AlbumPickerPage({super.key, required this.initial, this.store, this.forRename = false});
   final AlbumChoice initial;
+
+  /// 이름 바꿀 폴더 고르기(정리 3단계): "모든 사진"은 빼고, 하나 이상 골라야 끝낼 수 있다.
+  final bool forRename;
 
   /// 표지 크기(열 수)를 기억하는 데 쓴다.
   final AppStore? store;
@@ -97,6 +100,7 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
     for (final p in paths) {
       final n = await p.assetCountAsync;
       if (n == 0) continue;
+      if (widget.forRename && p.isAll) continue;
       out.add(_Album(p, n, p.isAll));
     }
     // "모든 사진"을 맨 앞에, 나머지는 사진이 많은 순.
@@ -137,11 +141,11 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
     final cols = _cols ?? (wide ? 5 : 3);
     return Scaffold(
       appBar: AppBar(
-        title: Text(l.albumsTitle),
+        title: Text(widget.forRename ? l.renamePickTitle : l.albumsTitle),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, AlbumChoice(Map.of(_picked))),
-            child: Text(_picked.isEmpty ? l.albumsDoneAll : l.albumsDone(_picked.length)),
+            onPressed: widget.forRename && _picked.isEmpty ? null : () => Navigator.pop(context, AlbumChoice(Map.of(_picked))),
+            child: Text(_picked.isEmpty ? (widget.forRename ? l.renamePickNone : l.albumsDoneAll) : l.albumsDone(_picked.length)),
           ),
         ],
         bottom: PreferredSize(

@@ -188,10 +188,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   AirportIndex _airports = AirportIndex.empty;
   List<FolderStamp> _folderStamps = const []; // 직접 정리한 폴더로 얻은 스탬프
   // 받은 사진도 여행 폴더에 넣을지(출처마다). 기본은 넣지 않음.
-  bool _takeKakao = false;
-  bool _takeQuickShare = false;
+  bool _takeKakao = true;
+  bool _takeQuickShare = true;
 
-  bool _skipped(Scanned s) => switch (s.source) {
+  bool _skipped(Scanned s) =>
+      s.screenshot ||
+      switch (s.source) {
         ReceivedSource.kakao => !_takeKakao,
         ReceivedSource.quickShare => !_takeQuickShare,
         null => false,
@@ -251,8 +253,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final trip = await _trips!.load();
     final includeHome = await s.setting('include_home') == '1';
     final attachAirport = await s.setting('attach_airport') != '0';
-    final takeKakao = await s.setting('take_kakao') == '1';
-    final takeQuickShare = await s.setting('take_quickshare') == '1';
+    // 받은 사진(카톡·퀵쉐어·에어드랍)은 정한 적이 없으면 넣는다(정리 2단계에서 끌 수 있다).
+    final takeKakao = await s.setting('take_kakao') != '0';
+    final takeQuickShare = await s.setting('take_quickshare') != '0';
     final manage = Platform.isAndroid && await AndroidStorage.canManageMedia();
     if (!mounted) return;
     setState(() {
@@ -423,12 +426,56 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       MaterialPageRoute(builder: (_) => AlbumPickerPage(initial: _albums, store: _store)),
     );
     if (r == null) return;
+    await _useAlbums(r);
+  }
+
+  Future<void> _useAlbums(AlbumChoice r) async {
     setState(() {
       _albums = r;
       _pickedPhotos = null;
     });
     await _store?.setSetting('scan_albums', jsonEncode(r.names));
     await _scan();
+  }
+
+  /// 정리 3단계: 이미 정리된 폴더를 사용자가 직접 고른다. 고른 뒤 GPS 로 다시 나눌지 묻고,
+  /// 아니라고 하면 사진은 옮기지 않고 폴더 이름만 바꾼다(이름은 1단계 양식, 사진 위치로 확인하거나 폴더 이름으로 추측).
+  Future<void> _pickRenameFolders() async {
+    if (!await _ensurePhotoPermission()) {
+      if (mounted) _addLog(AppLocalizations.of(context).permissionDenied);
+      return;
+    }
+    if (!mounted) return;
+    final r = await Navigator.push<AlbumChoice>(
+      context,
+      MaterialPageRoute(builder: (_) => AlbumPickerPage(initial: const AlbumChoice({}), store: _store, forRename: true)),
+    );
+    if (r == null || r.isAll || !mounted) return;
+    final regroup = await _askRegroup(r.names.values.toList());
+    if (regroup == null || !mounted) return;
+    _addLog('organize: picked ${r.names.length} sorted folder(s), regroup $regroup');
+    if (regroup) {
+      await _useAlbums(r);
+    } else {
+      await _openRename(r.names.keys.toSet());
+    }
+  }
+
+  /// 이미 정리된 폴더를 골랐을 때: GPS 로 다시 나눌지(true), 이름만 바꿀지(false), 닫았는지(null).
+  Future<bool?> _askRegroup(List<String> names) {
+    final l = AppLocalizations.of(context);
+    final shown = names.take(4).join(', ') + (names.length > 4 ? ' ${l.regroupMore(names.length - 4)}' : '');
+    return showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(l.regroupTitle),
+        content: Text(l.regroupBody(shown), style: const TextStyle(height: 1.5)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(l.regroupRenameOnly)),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(l.regroupGps)),
+        ],
+      ),
+    );
   }
 
   /// 실제로 폴더 이름에 쓸 언어.
@@ -548,6 +595,17 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       }
     });
     await _store?.setSetting(src == ReceivedSource.kakao ? 'take_kakao' : 'take_quickshare', v ? '1' : '0');
+    if (_scanned) await _regroup();
+  }
+
+  /// 정리 2단계의 한 스위치: 카톡·퀵쉐어(안드로이드 에어드랍 포함)로 받은 사진을 모두 넣거나 뺀다.
+  Future<void> _setTakeAllReceived(bool v) async {
+    setState(() {
+      _takeKakao = v;
+      _takeQuickShare = v;
+    });
+    await _store?.setSetting('take_kakao', v ? '1' : '0');
+    await _store?.setSetting('take_quickshare', v ? '1' : '0');
     if (_scanned) await _regroup();
   }
 
@@ -693,8 +751,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           name: title,
           received: place == null && looksReceived(relativePath: rel, title: title),
           source: receivedSource(relativePath: rel, title: title),
-          screenshot: place == null &&
-              looksScreenshot(relativePath: rel, title: title, isIos: Platform.isIOS, iosSubtype: a.subtype)));
+          // 캡처·화면 녹화는 위치가 있어도 여행 사진이 아니라서 옮기지 않는다(정리 2단계).
+          screenshot: looksScreenshot(relativePath: rel, title: title, isIos: Platform.isIOS, iosSubtype: a.subtype)));
     }
 
     if (picked != null) {
@@ -1225,7 +1283,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                     ? null
                     : () {
                         Navigator.pop(c);
-                        _openRename();
+                        _pickRenameFolders();
                       },
               ),
               SwitchListTile(
@@ -1251,7 +1309,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                         setSheet(() {});
                       },
               ),
-              // 받은 사진: 출처마다 여행 폴더에 넣을지(기본 끔)
+              // 받은 사진: 출처마다 여행 폴더에 넣을지(기본 켬)
               ListTile(
                 leading: const Icon(Icons.move_to_inbox_outlined),
                 title: Text(l.takeReceivedHead),
@@ -1470,11 +1528,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       );
 
   /// 이미 정리한 폴더 이름 바꾸기(지금 폴더 구성과 폴더 이름 언어를 넘긴다).
-  Future<void> _openRename() async {
+  Future<void> _openRename(Set<String> folders) async {
     await Navigator.push(
       context,
       MaterialPageRoute(
-          builder: (_) => RenameFoldersPage(pattern: _pattern, lang: _folderLang, onLog: (s) {
+          builder: (_) => RenameFoldersPage(
+              pattern: _pattern,
+              lang: _folderLang,
+              folders: folders,
+              onLog: (s) {
                 if (mounted) _addLog(s);
               })),
     );
@@ -1627,30 +1689,27 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         child: ListView(
           padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
           children: [
+            _stepTitle(1, l.step1Title, l.step1Sub, top: false),
             if (_scanned && !_busy) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-                child: Text(l.rulesTitle,
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, fontSize: 22)),
-              ),
               _rulesCard(context, l, () => setState(() {})),
               const SizedBox(height: 14),
               FolderPathRows(entries: entries, root: _organizer.appFolder),
+            ] else
+              _rulesRow(l),
+            _stepTitle(2, l.step2Title, l.step2Sub),
+            _heroCard(l),
+            const SizedBox(height: 12),
+            _appliedCard(l),
+            if (!_scanned || _busy) ...[
               const SizedBox(height: 12),
-              DashedButton(icon: Icons.drive_file_rename_outline, label: l.renameEntry, onPressed: _openRename),
-              const SizedBox(height: 20),
-              _heroCard(l),
-            ] else ...[
-              _heroCard(l),
-              const SizedBox(height: 20),
               DashedCard(
                 padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
                 child: Text(_busy ? l.viewLoading : l.wideNothingPicked,
                     textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
               ),
-              const SizedBox(height: 12),
-              DashedButton(icon: Icons.drive_file_rename_outline, label: l.renameEntry, onPressed: _openRename),
             ],
+            _stepTitle(3, l.step3Title, l.step3Sub),
+            DashedButton(icon: Icons.drive_file_rename_outline, label: l.renameEntry, onPressed: _pickRenameFolders),
           ],
         ),
       ),
@@ -1677,16 +1736,84 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
+        _stepTitle(1, l.step1Title, l.step1Sub, top: false),
+        _rulesRow(l),
+        _stepTitle(2, l.step2Title, l.step2Sub),
         _heroCard(l),
         const SizedBox(height: 12),
-        _rulesRow(l),
+        _appliedCard(l),
         if (_busy) _progress(l),
         if (!_scanned && !_busy) _noPhotos(l),
         if (_limited) _notice(l.limitedNotice(_items.length), l.allowAll, _allowAllPhotos),
         if (_scanned && !_busy && _visits.isEmpty) _emptyReason(l, withGps),
         if (_visits.isNotEmpty) _foundCard(l, withGps),
         if (noGps.isNotEmpty) _noGpsTile(l, noGps),
+        _stepTitle(3, l.step3Title, l.step3Sub),
+        DashedButton(icon: Icons.drive_file_rename_outline, label: l.renameEntry, onPressed: _pickRenameFolders),
       ],
+    );
+  }
+
+  /// 정리 화면의 단계 제목: 번호 동그라미 + 제목 + 한 줄 설명.
+  Widget _stepTitle(int n, String title, String sub, {bool top = true}) => Padding(
+        padding: EdgeInsets.fromLTRB(4, top ? 26 : 4, 4, 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 26,
+            height: 26,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: Pin.accentDeep, shape: BoxShape.circle),
+            child: Text('$n', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+              const SizedBox(height: 2),
+              Text(sub, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.4)),
+            ]),
+          ),
+        ]),
+      );
+
+  /// 2단계에서 적용되는 규칙: 공항 사진·여행 기간 추측, 받은 사진(카톡·퀵쉐어·에어드랍), 캡처 빼기.
+  Widget _appliedCard(AppLocalizations l) {
+    final received = _takeKakao && _takeQuickShare;
+    Widget info(IconData icon, String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, size: 20, color: Pin.sub),
+            const SizedBox(width: 14),
+            Expanded(child: Text(text, style: const TextStyle(fontSize: 13.5, height: 1.45))),
+          ]),
+        );
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          info(Icons.date_range_outlined, l.appliedPeriod),
+          SwitchListTile(
+            dense: true,
+            secondary: const Icon(Icons.flight_takeoff, size: 20),
+            title: Text(l.attachAirport, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+            subtitle: Text(l.attachAirportHint, style: const TextStyle(fontSize: 12.5)),
+            value: _attachAirport,
+            onChanged: _busy ? null : _setAttachAirport,
+          ),
+          SwitchListTile(
+            dense: true,
+            secondary: const Icon(Icons.move_to_inbox_outlined, size: 20),
+            title: Text(l.appliedReceived, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+            subtitle: Text(l.appliedReceivedHint, style: const TextStyle(fontSize: 12.5)),
+            value: received,
+            onChanged: _busy
+                ? null
+                : _setTakeAllReceived,
+          ),
+          info(Icons.screenshot_outlined, l.appliedNoCapture),
+        ]),
+      ),
     );
   }
 
@@ -2130,7 +2257,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                   const SizedBox(height: 14),
                   FolderPathRows(entries: entries, root: _organizer.appFolder),
                   const SizedBox(height: 12),
-                  DashedButton(icon: Icons.drive_file_rename_outline, label: l.renameEntry, onPressed: _openRename),
+                  DashedButton(icon: Icons.drive_file_rename_outline, label: l.renameEntry, onPressed: _pickRenameFolders),
                   if (_visits.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     Text(l.resultLooks, style: Theme.of(c).textTheme.titleMedium),
