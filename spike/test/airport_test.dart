@@ -104,5 +104,33 @@ void main() {
       ], homeCountry: 'KR', includeHome: true, attachAirport: true);
       expect(v.where((x) => x.countryCode == 'JP').length, 2);
     });
+
+    test('경유지 공항 사진은 따로 여행이 되지 않고 가까운 여행에 붙는다', () {
+      final v = groupVisits([
+        _p('icn', '2026-06-01T09:00', 'KR', airport: true),
+        _p('dxb', '2026-06-01T20:00', 'AE', airport: true),
+        _p('fr1', '2026-06-02T10:00', 'FR', city: '파리'),
+        _p('fr2', '2026-06-06T18:00', 'FR', city: '니스'),
+        _p('dxbBack', '2026-06-07T03:00', 'AE', airport: true),
+        _p('icnBack', '2026-06-07T19:00', 'KR', airport: true),
+      ], homeCountry: 'KR', attachAirport: true);
+      expect(v.length, 1, reason: '두바이 경유는 여행이 아님');
+      final fr = v.single;
+      expect(fr.countryCode, 'FR');
+      expect(fr.photos.map((p) => p.id).toSet(), {'icn', 'dxb', 'fr1', 'fr2', 'dxbBack', 'icnBack'});
+      expect(fr.start, DateTime.parse('2026-06-02T10:00'), reason: '여행 날짜는 늘리지 않음');
+    });
+
+    test('국내 사진도 정리할 때도 경유지 공항 사진이 여행에 붙는다', () {
+      final v = groupVisits([
+        _p('home', '2026-06-01T07:00', 'KR', city: '서울'),
+        _p('icn', '2026-06-01T09:00', 'KR', airport: true),
+        _p('hkg', '2026-06-01T14:00', 'HK', airport: true),
+        _p('au1', '2026-06-02T08:00', 'AU', city: '시드니'),
+      ], homeCountry: 'KR', includeHome: true, attachAirport: true);
+      expect(v.where((x) => x.countryCode == 'HK'), isEmpty);
+      expect(v.firstWhere((x) => x.countryCode == 'AU').photos.map((p) => p.id).toSet(), {'icn', 'hkg', 'au1'});
+      expect(v.firstWhere((x) => x.countryCode == 'KR').photos.map((p) => p.id), ['home']);
+    });
   });
 }

@@ -48,6 +48,13 @@ jobs:
             screen: phone
             lang: en
             take: 1
+          # Lian 폰과 같은 안드로이드 17(한국어, 보통 크기 폰)
+          - name: korean-android17
+            api: 37
+            screen: phone
+            profile: pixel_6
+            lang: ko
+            take: 0
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
@@ -115,6 +122,13 @@ jobs:
           # 에뮬레이터를 켜기 전에 한 번 빌드해 둔다(NDK 받기·네이티브 빌드를 미리 끝내 메모리 부족으로 러너가 멈추지 않게).
           (cd spike/android && ./gradlew --stop) || true
           df -h /; free -m
+
+      # 새 안드로이드 버전은 이미지 이름이 바뀌기도 해서, 받을 수 있는 이미지를 기록에 남긴다.
+      - name: 받을 수 있는 에뮬레이터 이미지(API ${{ matrix.api }})
+        if: matrix.api >= 36
+        run: |
+          SDKM=$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)
+          "$SDKM" --list 2>/dev/null | grep -E "system-images;android-${{ matrix.api }}" | head -20 || true
 
       - name: 에뮬레이터에서 테스트
         uses: reactivecircus/android-emulator-runner@v2

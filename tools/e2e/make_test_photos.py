@@ -20,6 +20,10 @@ TOKYO = (35.6812, 139.7671)
 OSAKA = (34.6937, 135.5023)
 PARIS = (48.8566, 2.3522)
 NEWYORK = (40.7128, -74.0060)
+# 공항(터미널 근처). 앱은 큰 공항 5km 안을 공항으로 본다.
+JFK = (40.6413, -73.7781)
+ICN = (37.4492, 126.4508)
+DXB = (25.2528, 55.3644)
 
 
 def _dms(v):
@@ -103,6 +107,14 @@ def main():
     for n, h, m in [(8, 9, 0), (8, 13, 0), (7, 10, 0), (6, 16, 0), (6, 17, 0)]:
         t = day(n, h, m)
         add(cam, f"PXL_{ymd(t)}000.jpg", t, FR, "카메라 GPS 사진(프랑스 여행)", gps=PARIS)
+    # 출국·귀국 공항 사진 → 공항 나라가 아니라 그 앞뒤에 다녀온 프랑스 여행 폴더로
+    home_airport = JFK if a.home == "US" else ICN
+    t = day(9, 20)
+    add(cam, f"IMG_{ymd(t)}.jpg", t, FR, "출국 공항 사진(집 나라 공항, 프랑스 여행 전날)", gps=home_airport)
+    t = day(8, 3)
+    add(cam, f"IMG_{ymd(t)}.jpg", t, FR, "경유지 공항 사진(두바이, 프랑스 가는 길)", gps=DXB)
+    t = day(5, 9)
+    add(cam, f"IMG_{ymd(t)}.jpg", t, FR, "귀국 공항 사진(집 나라 공항, 프랑스 여행 다음 날)", gps=home_airport)
     # 여행 중 카톡으로 받은 사진(위치·사진 정보 없음, 이름에 날짜) → 설정을 켜면 프랑스, 끄면(기본) 그대로
     for s in ("140000123", "140100456"):
         t = day(7, 14)

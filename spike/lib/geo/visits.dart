@@ -75,6 +75,7 @@ class Visit {
 /// 붙이는 조건: 공항 근처([PhotoPoint.airport])이고, 방문 첫 사진 전 / 마지막 사진 뒤 [airportWindow](3일) 안이며,
 /// (장거리 비행은 도착 다음 날에야 첫 사진을 찍기도 해서 넉넉히. 사이에 다른 국내 사진이 있으면 붙이지 않으니 안전하다)
 /// 그 사이에 공항이 아닌 국내 사진이 없을 것. 한 장이 두 방문에 다 맞으면(경유 귀국 뒤 바로 출국) 시간이 가까운 쪽.
+/// 경유지(제3국) 공항에서만 찍은 묶음은 따로 여행이 되지 않고, [airportWindow] 안의 가장 가까운 여행에 붙는다.
 List<Visit> groupVisits(
   List<PhotoPoint> photos, {
   String? homeCountry,
@@ -90,7 +91,10 @@ List<Visit> groupVisits(
   if (!attachAirport) return _group(located, home, maxGap, tripGap, includeHome, const {});
   final abroad = _group(located, home, maxGap, tripGap, false, const {});
   final picks = _airportPicks(located, home, abroad, airportWindow);
-  if (picks.isEmpty) return includeHome ? _group(located, home, maxGap, tripGap, true, const {}) : abroad;
+  if (picks.isEmpty) {
+    return _absorbTransit(
+        includeHome ? _group(located, home, maxGap, tripGap, true, const {}) : abroad, home, airportWindow);
+  }
   var visits = abroad;
   if (includeHome) {
     // 국내 묶음에서는 붙인 공항 사진을 빼고, 해외 방문은 같은 것을 찾아 붙인다.
@@ -105,7 +109,39 @@ List<Visit> groupVisits(
       e.visit.attachAirport(e.photo);
     }
   }
-  return visits;
+  return _absorbTransit(visits, home, airportWindow);
+}
+
+/// 공항 사진만 있는 해외 묶음(경유지).
+bool _isTransit(Visit v, String? home) => v.countryCode != home && v.photos.every((p) => p.airport);
+
+/// 경유지 묶음을 [window] 안의 가장 가까운 진짜 여행에 붙이고 목록에서 뺀다. 여행 날짜는 늘리지 않는다.
+List<Visit> _absorbTransit(List<Visit> visits, String? home, Duration window) {
+  final real = [for (final v in visits) if (v.countryCode != home && !_isTransit(v, home)) v];
+  if (real.isEmpty) return visits;
+  final drop = <Visit>{};
+  for (final t in visits.where((v) => _isTransit(v, home))) {
+    Visit? best;
+    Duration? bestGap;
+    for (final r in real) {
+      final gap = t.end.isBefore(r.start)
+          ? r.start.difference(t.end)
+          : t.start.isAfter(r.end)
+              ? t.start.difference(r.end)
+              : Duration.zero;
+      if (gap > window) continue;
+      if (bestGap == null || gap < bestGap) {
+        best = r;
+        bestGap = gap;
+      }
+    }
+    if (best == null) continue;
+    for (final p in List.of(t.photos)) {
+      best.attachAirport(p);
+    }
+    drop.add(t);
+  }
+  return [for (final v in visits) if (!drop.contains(v)) v];
 }
 
 class _Pick {
@@ -124,6 +160,7 @@ Map<String, _Pick> _airportPicks(List<PhotoPoint> located, String? home, List<Vi
   }
 
   for (final v in abroad) {
+    if (_isTransit(v, home)) continue; // 경유지 묶음은 나중에 가까운 여행에 붙는다
     final first = index[v.photos.first.id];
     final last = index[v.photos.last.id];
     if (first == null || last == null) continue;
@@ -131,15 +168,16 @@ Map<String, _Pick> _airportPicks(List<PhotoPoint> located, String? home, List<Vi
     for (var i = first - 1; i >= 0; i--) {
       final p = located[i];
       final d = v.start.difference(p.takenAt);
-      if (p.countryCode != home || !p.airport || d > window) break;
-      offer(p, v, d);
+      // 경유지 공항 사진(다른 나라)은 건너뛰고 계속 본다. 공항이 아닌 사진을 만나면 멈춘다.
+      if (!p.airport || d > window) break;
+      if (p.countryCode == home) offer(p, v, d);
     }
     // 귀국: 마지막 사진에서 앞으로
     for (var i = last + 1; i < located.length; i++) {
       final p = located[i];
       final d = p.takenAt.difference(v.end);
-      if (p.countryCode != home || !p.airport || d > window) break;
-      offer(p, v, d);
+      if (!p.airport || d > window) break;
+      if (p.countryCode == home) offer(p, v, d);
     }
   }
   return picks;
