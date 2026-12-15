@@ -12,7 +12,8 @@ enum LooseConfirm { batch, each }
 
 /// 넣을 수 있는 곳 하나: 만들 폴더(경로 조각)와 화면에 보여 줄 이름.
 class LooseOption {
-  const LooseOption({required this.segments, required this.flag, required this.start, this.pinned = false});
+  const LooseOption(
+      {required this.segments, required this.flag, required this.start, this.pinned = false, this.targetRel});
   final List<String> segments;
   final String flag;
 
@@ -22,7 +23,10 @@ class LooseOption {
   /// 지도에 핀을 찍어 고른 곳인가.
   final bool pinned;
 
-  String get label => segments.join('/');
+  /// 이미 있는 내 폴더(예: 'DCIM/나트랑/')에 넣을 때. 이때는 앱 폴더 아래에 새로 만들지 않는다.
+  final String? targetRel;
+
+  String get label => targetRel != null ? targetRel!.replaceAll(RegExp(r'/+$'), '') : segments.join('/');
 }
 
 /// 확인 화면의 한 줄: 함께 받거나 연달아 찍은 위치 없는 사진 묶음.
@@ -65,10 +69,14 @@ class LooseEntry {
 /// [pickOnMap] 은 지도에서 장소를 골라 넣을 곳을 만든다(취소하면 null).
 /// 돌려주는 값: 넣기로 한 묶음(취소하면 null).
 class LooseReviewPage extends StatefulWidget {
-  const LooseReviewPage({super.key, required this.entries, required this.mode, required this.pickOnMap});
+  const LooseReviewPage(
+      {super.key, required this.entries, required this.mode, required this.pickOnMap, this.pickMyFolder});
   final List<LooseEntry> entries;
   final LooseConfirm mode;
   final Future<LooseOption?> Function(LooseEntry entry) pickOnMap;
+
+  /// 이미 있는 내 폴더에서 고르기(안드로이드만, 취소하면 null).
+  final Future<LooseOption?> Function(LooseEntry entry)? pickMyFolder;
 
   @override
   State<LooseReviewPage> createState() => _LooseReviewPageState();
@@ -97,6 +105,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
   }
 
   String _reason(LooseEntry x, AppLocalizations l) {
+    if (x.picked?.targetRel != null) return l.looseMyFolderTitle;
     if (x.picked?.pinned ?? false) return l.loosePinned;
     return [
       switch (x.reason) {
@@ -114,8 +123,11 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
   }
 
   /// 지도에서 고르기. 고르면 그곳을 맨 앞에 두고 넣기로 바꾼다.
-  Future<bool> _pin(LooseEntry x) async {
-    final o = await widget.pickOnMap(x);
+  Future<bool> _pin(LooseEntry x) => _use(x, widget.pickOnMap);
+
+  /// 지도나 내 폴더에서 고른 곳을 맨 앞에 두고 넣기로 바꾼다.
+  Future<bool> _use(LooseEntry x, Future<LooseOption?> Function(LooseEntry) pick) async {
+    final o = await pick(x);
     if (o == null || !mounted) return false;
     setState(() {
       x.options.removeWhere((y) => y.pinned || y.label == o.label);
@@ -144,6 +156,13 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
             subtitle: Text(l.loosePickOnMapHint, style: const TextStyle(fontSize: 12)),
             onTap: () => Navigator.pop(c, 'map'),
           ),
+          if (widget.pickMyFolder != null)
+            ListTile(
+              leading: Icon(Icons.folder_open_rounded, color: Pin.accentDeep),
+              title: Text(l.looseMyFolder, style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(l.looseMyFolderHint, style: const TextStyle(fontSize: 12)),
+              onTap: () => Navigator.pop(c, 'mine'),
+            ),
           for (var k = 0; k < x.options.length; k++)
             ListTile(
               leading: Text(x.options[k].flag, style: const TextStyle(fontSize: 22)),
@@ -160,6 +179,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
       ),
     );
     if (r == 'map') return await _pin(x) ? true : null;
+    if (r == 'mine') return await _use(x, widget.pickMyFolder!) ? true : null;
     if (r is int) {
       setState(() {
         x.choice = r;

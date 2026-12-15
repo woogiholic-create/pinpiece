@@ -189,6 +189,13 @@ void main() {
     _noUiError(t, '정리 미리보기');
     await _tapText(t, find.text(l.moveToAppFolder), '앱 폴더로 옮기기');
     await _tapText(t, find.text(l.planRun), '이대로 정리');
+    // 정리가 끝나면 폴더마다 몇 장 들어갔는지 결과 창이 뜬다. 확인을 눌러 닫는다.
+    await _wait(t, () => find.text(l.planResultTitle).evaluate().isNotEmpty || find.byType(PlanPage).evaluate().isEmpty,
+        timeout: const Duration(minutes: 3), what: '정리 결과 창');
+    if (find.text(l.planResultTitle).evaluate().isNotEmpty) {
+      _report('plan result dialog shown');
+      await _tapText(t, find.text(l.renameResultOk), '결과 확인');
+    }
     await _wait(t, () => find.byType(PlanPage).evaluate().isEmpty,
         timeout: const Duration(minutes: 3), what: '정리 끝');
     await _settle(t);

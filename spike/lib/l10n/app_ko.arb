@@ -289,5 +289,20 @@
   "takeReceivedHead": "받은 사진도 여행 폴더에 넣기",
   "takeReceivedHint": "끄면 그 사진은 위치가 있어도 정리하지 않고 그대로 둬요. 아이폰 에어드롭은 사진만으로 구별할 수 없어 일반 사진처럼 정리돼요.",
   "takeKakao": "카카오톡으로 받은 사진",
-  "takeQuickShare": "퀵쉐어로 받은 사진"
+  "takeQuickShare": "퀵쉐어로 받은 사진",
+  "renameResultOk": "확인",
+  "renameLimited": "사진 접근이 '일부만 허용'이라 일부 폴더만 보여요.",
+  "renameLimitedFix": "모두 허용",
+  "renameQuickTip": "바꿀 폴더에 체크하세요. 연필을 누르면 이름을 직접 고칠 수 있어요.",
+  "renameUnread": "이름을 읽지 못한 폴더 {n}개",
+  "renameUnreadHint": "폴더를 누르면 새 이름을 직접 쓸 수 있어요.",
+  "renameLeft": "{name} ({n}장 남음)",
+  "renameLeftHead": "아래 폴더는 이름이 그대로예요. 잠긴 사진이나 다른 저장소에 있는 사진일 수 있어요.",
+  "appBuild": "버전 {n}",
+  "planResultTitle": "정리를 마쳤어요",
+  "planResultLine": "{folder}: {n}장",
+  "planResultFailed": "{folder}: 안 됨",
+  "looseMyFolder": "내 폴더에서 고르기",
+  "looseMyFolderHint": "이미 있는 폴더에 이 사진을 넣어요",
+  "looseMyFolderTitle": "내 폴더"
 }

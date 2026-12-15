@@ -25,7 +25,9 @@ import 'scan/album_picker_page.dart';
 import 'scan/photo_picker_page.dart';
 import 'scan/scan_range.dart';
 import 'store/app_store.dart';
+import 'storage/folder_name_reader.dart';
 import 'storage/folder_preview.dart';
+import 'storage/folder_rename.dart';
 import 'storage/folder_rules.dart';
 import 'storage/organizer.dart';
 import 'storage/storage_channel.dart';
@@ -36,6 +38,9 @@ import 'ui/palette.dart';
 import 'view/asset_thumb.dart';
 import 'view/folder_stamps.dart';
 import 'view/view_mode.dart';
+
+/// 빌드 번호(versionCode). GitHub 빌드에서 --dart-define=APP_BUILD 로 넣는다. 기록에 남겨 어느 버전인지 안다.
+const appBuild = String.fromEnvironment('APP_BUILD', defaultValue: 'dev');
 
 void main() => runApp(const SpikeApp());
 
@@ -274,6 +279,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     });
     // none: 아직 고른 적 없음, kept: 기억함, lost: 저장은 됐지만 권한이 사라짐(앱 재설치 등)
     final picked = _pickedSaved == null ? 'none' : (kept ? 'kept' : 'lost');
+    _addLog('app build $appBuild, ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
     _addLog('picked folder: $picked, manage media: $manage');
     await _collectTrip();
     // 사진 권한이 이미 있으면 묻지 않고 기억해 둔 앨범·기간으로 바로 불러온다(뷰모드에 보여 주려고).
@@ -310,27 +316,32 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final out = <ViewTrip>[];
     for (var i = 0; i < _visits.length; i++) {
       final v = _visits[i];
+      // 여행 나라 이름은 그 나라에서 찍은 사진에서. 출국 날 공항 사진이 맨 앞이라 첫 사진을 쓰면 '대한민국'이 됐다.
+      final tripCountry = all[i].country;
+      final airportIds = {for (final p in v.airportPhotos) p.id};
       final photos = <ViewPhoto>[];
       for (final p in v.photos) {
         final sc = _byId(p.id);
         final pl = sc.place;
         if (pl == null || sc.lat == null || sc.lon == null) continue;
+        final atAirport = airportIds.contains(p.id);
         photos.add(ViewPhoto(
           asset: sc.asset,
           takenAt: sc.takenAt,
           name: sc.name,
           lat: sc.lat!,
           lon: sc.lon!,
-          cc: pl.countryCode,
-          country: pl.countryName,
-          city: pl.cityName,
+          cc: atAirport ? v.countryCode : pl.countryCode,
+          country: atAirport ? tripCountry : pl.countryName,
+          city: atAirport ? null : pl.cityName,
+          airport: atAirport,
         ));
       }
       if (photos.isEmpty) continue;
       photos.sort((a, b) => a.takenAt.compareTo(b.takenAt));
       out.add(ViewTrip(
         visit: v,
-        country: photos.first.country,
+        country: tripCountry,
         photos: photos,
         folders: [
           for (final e in all[i].cityCounts.entries)
@@ -702,12 +713,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     _points = _buildPoints();
     // "집" 나라: 전체 스캔이면 사진이 가장 많은 나라로 정해 저장하고,
     // 기간을 좁힌 스캔이면(여행 중 7일만 고르면 여행지가 1등이 되므로) 저장된 값이나 폰 지역 설정을 쓴다.
+    // 앨범을 골랐거나 사진을 직접 고른 스캔은 여행 사진만 있을 수 있어 집 나라를 정하지 않는다
+    // (뉴질랜드 앨범만 고르면 뉴질랜드가 집이 되고, 대한민국 공항 사진이 '대한민국 여행'으로 묶였다).
+    // 예전 버전이 그렇게 잘못 저장했을 수 있어 새 키(home_country2)를 쓴다.
     String? home;
-    if (all) {
+    if (all && _albums.isAll && _pickedPhotos == null) {
       home = mostFrequentCountry(_points);
-      if (home != null) await _store?.setSetting('home_country', home);
+      if (home != null) await _store?.setSetting('home_country2', home);
     } else {
-      home = await _store?.setting('home_country') ?? _localeCountry();
+      home = await _store?.setting('home_country2') ?? _localeCountry() ?? mostFrequentCountry(_points);
     }
     _addLog('home country $home');
     _home = home;
@@ -787,7 +801,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         for (final v in _visits)
           VisitSummary(
             countryCode: v.countryCode,
-            country: _byId(v.photos.first.id).place!.countryName,
+            country: _countryNameOf(v),
             start: v.start,
             end: v.end,
             cityCounts: {
@@ -795,6 +809,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
             },
           ),
       ];
+
+  /// 방문한 나라 이름. 붙인 공항 사진(국내)이 아니라 그 나라에서 찍은 사진에서 읽는다.
+  String _countryNameOf(Visit v) {
+    for (final p in v.photos) {
+      final pl = _byId(p.id).place;
+      if (pl != null && pl.countryCode == v.countryCode) return pl.countryName;
+    }
+    return _byId(v.photos.first.id).place!.countryName;
+  }
 
   /// 정리 전 검토 화면에 넘길 폴더 목록. 같은 폴더로 가는 도시는 한 줄로 합친다.
   List<PlanItem> _planItems({List<LooseEntry> loose = const []}) {
@@ -816,8 +839,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     for (final x in loose) {
       final o = x.picked;
       if (o == null) continue;
-      final key = o.segments.join('/');
-      (map[key] ??= PlanItem(key: key, defaultSegments: o.segments, start: o.start)).assetIds.addAll(x.ids);
+      final rel = o.targetRel;
+      final key = rel != null ? 'rel:$rel' : o.segments.join('/');
+      (map[key] ??= PlanItem(key: key, defaultSegments: o.segments, start: o.start, targetRel: rel))
+          .assetIds
+          .addAll(x.ids);
     }
     return map.values.toList()..sort((a, b) => a.key.compareTo(b.key));
   }
@@ -935,6 +961,52 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     );
   }
 
+  /// 위치 없는 사진을 이미 있는 내 폴더에 넣기: 사진 폴더(DCIM·Pictures) 목록에서 고른다.
+  Future<LooseOption?> _pickMyFolder(LooseEntry x) async {
+    final l = AppLocalizations.of(context);
+    final paths = await PhotoManager.getAssetPathList(type: RequestType.image, hasAll: false);
+    final folders = <(String, int)>[];
+    for (final p in paths) {
+      final n = await p.assetCountAsync;
+      if (n == 0) continue;
+      final first = await p.getAssetListRange(start: 0, end: 1);
+      final rel = first.isEmpty ? null : first.first.relativePath;
+      if (rel == null || rel.isEmpty) continue;
+      final r = rel.endsWith('/') ? rel : '$rel/';
+      // 사진은 DCIM, Pictures 아래에만 둘 수 있다. 카메라·스크린샷 같은 시스템 폴더는 뺀다.
+      if (!r.startsWith('DCIM/') && !r.startsWith('Pictures/')) continue;
+      if (isSystemFolderName(folderLeaf(r))) continue;
+      folders.add((r, n));
+    }
+    folders.sort((a, b) => folderLeaf(a.$1).toLowerCase().compareTo(folderLeaf(b.$1).toLowerCase()));
+    if (!mounted) return null;
+    final rel = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(c).size.height * 0.75),
+          child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(8, 0, 8, 16), children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Text(l.looseMyFolderTitle, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+            ),
+            for (final (r, n) in folders)
+              ListTile(
+                leading: const Icon(Icons.folder_rounded),
+                title: Text(folderLeaf(r), style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text('${folderParent(r)} · ${l.previewCount(n)}', style: const TextStyle(fontSize: 12)),
+                onTap: () => Navigator.pop(c, r),
+              ),
+          ]),
+        ),
+      ),
+    );
+    if (rel == null) return null;
+    return LooseOption(segments: [folderLeaf(rel)], flag: '📁', start: x.start, pinned: true, targetRel: rel);
+  }
+
   Future<void> _setLooseConfirm(LooseConfirm v) async {
     setState(() => _looseConfirm = v);
     await _store?.setSetting('loose_confirm', v.name);
@@ -948,12 +1020,18 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       final picked = await Navigator.push<List<LooseEntry>>(
         context,
         MaterialPageRoute(
-          builder: (_) => LooseReviewPage(entries: entries, mode: _looseConfirm, pickOnMap: _pickOnMap),
+          builder: (_) => LooseReviewPage(
+            entries: entries,
+            mode: _looseConfirm,
+            pickOnMap: _pickOnMap,
+            pickMyFolder: Platform.isAndroid ? _pickMyFolder : null,
+          ),
         ),
       );
       if (picked == null || !mounted) return; // 뒤로 가면 정리하지 않는다
       loose = picked;
-      _addLog('loose batches added ${loose.length}/${entries.length}, '
+      final mine = loose.where((x) => x.picked?.targetRel != null).length;
+      _addLog('loose batches added ${loose.length}/${entries.length} (my folders $mine), '
           'photos ${loose.fold<int>(0, (n, x) => n + x.count)}');
     }
     final items = _planItems(loose: loose);
@@ -1192,9 +1270,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                     },
                   ),
                   ListTile(
+                    leading: const Icon(Icons.info_outline),
+                    title: Text(l.appBuild(appBuild)),
+                  ),
+                  ListTile(
                     leading: const Icon(Icons.copy_all),
                     title: Text(l.copyLog),
-                    onTap: () => Clipboard.setData(ClipboardData(text: _log.join('\n'))),
+                    onTap: () => Clipboard.setData(ClipboardData(
+                        text: ['PinPiece $appBuild', Platform.operatingSystemVersion, ..._log].join('\n'))),
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1319,7 +1402,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   Future<void> _openRename() async {
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => RenameFoldersPage(pattern: _pattern, lang: _folderLang)),
+      MaterialPageRoute(
+          builder: (_) => RenameFoldersPage(pattern: _pattern, lang: _folderLang, onLog: (s) {
+                if (mounted) _addLog(s);
+              })),
     );
     // 이름이 바뀐 폴더도 스탬프에 바로 보이게.
     if (_scanned) unawaited(_loadFolderStamps());

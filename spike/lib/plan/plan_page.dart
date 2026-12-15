@@ -6,6 +6,7 @@ import 'package:photo_manager/photo_manager.dart';
 import '../l10n/gen/app_localizations.dart';
 import '../store/app_store.dart';
 import '../storage/folder_preview.dart';
+import '../storage/folder_rename.dart';
 import '../storage/organizer.dart';
 import 'folder_plan.dart';
 
@@ -98,10 +99,34 @@ class _PlanPageState extends State<PlanPage> {
     });
     final paths = finalPaths(_items, numbered: _numbered);
     final log = <String>[];
+    final results = <(String, String, int)>[];
     for (var k = 0; k < _items.length; k++) {
       final assets = [for (final id in _items[k].assetIds) widget.assetById(id)];
       final seg = paths[k];
+      final rel = _items[k].targetRel;
       String r;
+      if (rel != null) {
+        // 이미 있는 내 폴더: 그 폴더로 바로 넣는다. '고른 폴더로 복사'면 고른 폴더 안 같은 이름 폴더로.
+        switch (_action) {
+          case PlanAction.copyToApp:
+            var ok = 0;
+            for (final a in assets) {
+              if (await widget.organizer.copyToRel(a, rel) != 'failed') ok++;
+            }
+            r = 'copied $ok/${assets.length}';
+          case PlanAction.moveToApp:
+            r = await widget.organizer.moveToRel(assets, rel);
+          case PlanAction.copyToPicked:
+            r = await widget.organizer.copyToPickedFolder(assets, [folderLeaf(rel)]);
+        }
+        final label = _label(_items[k], seg);
+        log.add('$label: $r');
+        results.add((label, r, assets.length));
+        if (!mounted) return;
+        setState(() => _done += assets.length);
+        if (r == 'cancelled' || r == 'declined') break;
+        continue;
+      }
       switch (_action) {
         case PlanAction.copyToApp:
           var ok = 0;
@@ -115,13 +140,51 @@ class _PlanPageState extends State<PlanPage> {
           r = await widget.organizer.copyToPickedFolder(assets, seg);
       }
       log.add('${seg.join('/')}: $r');
+      results.add((_label(_items[k], seg), r, assets.length));
       if (!mounted) return;
       setState(() => _done += assets.length);
       if (r == 'cancelled' || r == 'declined') break; // 폴더 선택·확인 창을 취소하면 멈춘다
     }
     if (!mounted) return;
     setState(() => _running = false);
+    await _showResult(l, results);
+    if (!mounted) return;
     Navigator.pop(context, log);
+  }
+
+  String _label(PlanItem item, List<String> seg) =>
+      item.targetRel != null ? item.targetRel!.replaceAll(RegExp(r'/+$'), '') : seg.join(' / ');
+
+  /// 정리 결과: 폴더마다 몇 장이 들어갔는지. 안 된 폴더는 따로 보인다.
+  Future<void> _showResult(AppLocalizations l, List<(String, String, int)> results) async {
+    if (results.isEmpty) return;
+    String count(String r, int total) {
+      final m = RegExp(r'(\d+)(?:/(\d+))?').firstMatch(r);
+      if (m == null) return '';
+      final done = m.group(1)!;
+      return m.group(2) != null ? '$done/${m.group(2)}' : '$done/$total';
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(l.planResultTitle),
+        content: SizedBox(
+          width: 440,
+          child: ListView(shrinkWrap: true, children: [
+            for (final (label, r, total) in results)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                  count(r, total).isEmpty ? l.planResultFailed(label) : l.planResultLine(label, count(r, total)),
+                  style: const TextStyle(fontSize: 13.5, height: 1.35),
+                ),
+              ),
+          ]),
+        ),
+        actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text(l.renameResultOk))],
+      ),
+    );
   }
 
   @override
@@ -131,7 +194,10 @@ class _PlanPageState extends State<PlanPage> {
     final merged = mergedPaths(paths);
     final tree = previewLines(
       widget.organizer.appFolder,
-      [for (var k = 0; k < _items.length; k++) FolderEntry(paths[k], _items[k].assetIds.length)]
+      [
+        for (var k = 0; k < _items.length; k++)
+          if (_items[k].targetRel == null) FolderEntry(paths[k], _items[k].assetIds.length)
+      ]
         ..sort((a, b) => a.segments.join('/').compareTo(b.segments.join('/'))),
       maxFolders: 40,
       countLabel: l.previewCount,
@@ -160,13 +226,14 @@ class _PlanPageState extends State<PlanPage> {
               for (var k = 0; k < _items.length; k++)
                 ListTile(
                   key: ValueKey(_items[k].key),
-                  title: Text(paths[k].join(' / ')),
+                  leading: _items[k].targetRel != null ? const Icon(Icons.folder_open_rounded) : null,
+                  title: Text(_label(_items[k], paths[k])),
                   subtitle: Text([
                     l.previewCount(_items[k].assetIds.length),
                     if (_items[k].edited) l.planEdited,
                     if (merged.contains(paths[k].join('/'))) l.planMerged,
                   ].join(' · ')),
-                  onTap: _running ? null : () => _edit(_items[k], l),
+                  onTap: _running || _items[k].targetRel != null ? null : () => _edit(_items[k], l),
                   trailing: const Icon(Icons.drag_handle),
                 ),
             ],

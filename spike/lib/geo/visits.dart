@@ -72,7 +72,8 @@ class Visit {
 /// [includeHome]이면 집(국내) 사진도 [maxGap] 기준으로 묶어 정리 대상에 넣는다.
 ///
 /// [attachAirport]이면 해외 방문 바로 앞뒤로 국내 공항에서 찍은 사진(출국·귀국)을 그 방문에 붙인다.
-/// 붙이는 조건: 공항 근처([PhotoPoint.airport])이고, 방문 첫 사진 전 / 마지막 사진 뒤 [airportWindow] 안이며,
+/// 붙이는 조건: 공항 근처([PhotoPoint.airport])이고, 방문 첫 사진 전 / 마지막 사진 뒤 [airportWindow](3일) 안이며,
+/// (장거리 비행은 도착 다음 날에야 첫 사진을 찍기도 해서 넉넉히. 사이에 다른 국내 사진이 있으면 붙이지 않으니 안전하다)
 /// 그 사이에 공항이 아닌 국내 사진이 없을 것. 한 장이 두 방문에 다 맞으면(경유 귀국 뒤 바로 출국) 시간이 가까운 쪽.
 List<Visit> groupVisits(
   List<PhotoPoint> photos, {
@@ -81,7 +82,7 @@ List<Visit> groupVisits(
   Duration tripGap = const Duration(days: 10),
   bool includeHome = false,
   bool attachAirport = false,
-  Duration airportWindow = const Duration(hours: 24),
+  Duration airportWindow = const Duration(hours: 72),
 }) {
   final located = photos.where((p) => p.countryCode != null).toList()
     ..sort((a, b) => a.takenAt.compareTo(b.takenAt));

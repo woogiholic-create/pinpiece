@@ -56,12 +56,25 @@ void main() {
       expect(v.photos.map((p) => p.id), ['jp']);
     });
 
-    test('24시간보다 멀면 붙이지 않는다', () {
+    test('3일보다 멀면 붙이지 않는다', () {
       final v = groupVisits([
-        _p('icn', '2026-05-08T10:00', 'KR', airport: true),
+        _p('icn', '2026-05-06T10:00', 'KR', airport: true),
         _p('jp', '2026-05-10T13:00', 'JP'),
       ], homeCountry: 'KR', attachAirport: true).single;
       expect(v.photos.map((p) => p.id), ['jp']);
+    });
+
+    test('장거리 비행: 도착 다음 날 첫 사진이어도 출국 공항 사진이 붙는다', () {
+      final v = groupVisits([
+        _p('home', '2026-11-26T12:00', 'KR', city: '서울'),
+        _p('icn', '2026-11-26T18:30', 'KR', city: '인천', airport: true),
+        _p('nz1', '2026-11-28T09:00', 'NZ', city: '오클랜드'),
+        _p('nz2', '2026-12-05T19:00', 'NZ', city: '퀸스타운'),
+        _p('icnBack', '2026-12-07T05:30', 'KR', city: '인천', airport: true),
+      ], homeCountry: 'KR', includeHome: true, attachAirport: true);
+      final nz = v.firstWhere((x) => x.countryCode == 'NZ');
+      expect(nz.photos.map((p) => p.id).toSet(), {'nz1', 'nz2', 'icn', 'icnBack'});
+      expect(v.where((x) => x.countryCode == 'KR').expand((x) => x.photos).map((p) => p.id), ['home']);
     });
 
     test('국내 사진도 정리할 때 공항 사진은 국내 묶음에서 빠진다', () {

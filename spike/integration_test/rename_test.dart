@@ -12,7 +12,10 @@ import 'package:integration_test/integration_test.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:spike/geo/city_db.dart';
 import 'package:spike/l10n/gen/app_localizations.dart';
+import 'package:spike/plan/folder_plan.dart';
+import 'package:spike/plan/plan_page.dart';
 import 'package:spike/storage/folder_rules.dart';
+import 'package:spike/storage/organizer.dart';
 import 'package:spike/storage/rename_page.dart';
 import 'package:spike/storage/storage_channel.dart';
 import 'package:spike/ui/palette.dart';
@@ -152,6 +155,13 @@ void main() {
     for (var i = 0; i < ids.length; i++) {
       _report('after ${['일본여행', '2023 오사카', '나트랑'][i ~/ 2]} -> ${rels[i]}');
     }
+    // 다 바꾼 뒤에는 결과 창(몇 개 바뀌었는지, 그대로 남은 폴더)이 뜬다.
+    final ko = await AppLocalizations.delegate.load(const Locale('ko'));
+    await _wait(t, () => find.text(ko.renameDone(3)).evaluate().isNotEmpty,
+        timeout: const Duration(seconds: 30), what: '이름 바꾸기 결과 창');
+    _report('result dialog: ${ko.renameDone(3)}, left ${find.text(ko.renameLeftHead).evaluate().length}');
+    await t.tap(find.text(ko.renameResultOk));
+    await t.pump();
     for (final r in rels.sublist(0, 2)) {
       expect(r, startsWith('Pictures/${jpLabel}_'), reason: '일본여행 → 날짜는 사진 찍은 날');
       expect(r, contains('일본'));
@@ -171,5 +181,47 @@ void main() {
     expect(misses, isEmpty, reason: '직접 만든 폴더 스탬프');
     expect(t.takeException(), isNull);
     _report('ok');
+  });
+
+  testWidgets('위치 없는 사진을 이미 있는 내 폴더로 옮긴다', (t) async {
+    // 사용자가 만든 폴더 하나와, 그 폴더에 넣을 위치 없는 사진 두 장(다른 폴더에 있음)
+    final mine = await _make('내 바다여행', 1, DateTime(2024, 7, 1, 10), 'mine');
+    final loose = await _make('Download 사진', 2, DateTime(2024, 7, 2, 10), 'loose');
+    final target = (await AssetEntity.fromId(mine.first.id))?.relativePath ?? 'Pictures/내 바다여행/';
+    _report('my folder $target, loose at ${await _relOf(loose.first.id)}');
+    final byId = {for (final a in loose) a.id: a};
+    final item = PlanItem(
+        key: 'rel:$target', defaultSegments: const ['내 바다여행'], start: DateTime(2024, 7, 2), targetRel: target)
+      ..assetIds.addAll(byId.keys);
+    final ko = await AppLocalizations.delegate.load(const Locale('ko'));
+    await t.pumpWidget(MaterialApp(
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: const Locale('ko'),
+      home: PlanPage(items: [item], organizer: Organizer(), store: null, assetById: (id) => byId[id]!),
+    ));
+    await t.pump();
+    await t.tap(find.text(ko.moveToAppFolder));
+    await t.pump();
+    await t.tap(find.text(ko.planRun));
+    await _wait(t, () => find.text(ko.planResultTitle).evaluate().isNotEmpty,
+        timeout: const Duration(minutes: 1), what: '정리 결과 창');
+    final line = ko.planResultLine(target.replaceAll(RegExp(r'/+$'), ''), '2/2');
+    _report('result line ${find.text(line).evaluate().isNotEmpty ? 'ok' : 'missing'}: $line');
+    final rels = [for (final a in loose) await _relOf(a.id)];
+    _report('loose after -> ${rels.join(', ')}');
+    for (final r in rels) {
+      expect(r, target, reason: '위치 없는 사진이 고른 내 폴더로 감');
+    }
+    expect(find.text(line), findsOneWidget, reason: '결과 창에 몇 장 들어갔는지 보임');
+    await t.tap(find.text(ko.renameResultOk));
+    await t.pump();
+    expect(t.takeException(), isNull);
+    _report('my folder ok');
   });
 }

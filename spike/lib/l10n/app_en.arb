@@ -639,5 +639,61 @@
   "takeReceivedHead": "Put received photos in trip folders",
   "takeReceivedHint": "When off, those photos stay where they are, even with a location. AirDrop photos on iPhone can't be told apart, so they're sorted like any photo.",
   "takeKakao": "Photos received in KakaoTalk",
-  "takeQuickShare": "Photos received by Quick Share"
+  "takeQuickShare": "Photos received by Quick Share",
+  "renameResultOk": "OK",
+  "renameLimited": "Photo access is set to 'selected photos only', so only some folders show here.",
+  "renameLimitedFix": "Allow all",
+  "renameQuickTip": "Tick the folders to change. Tap the pencil to write a different name.",
+  "renameUnread": "{n} folders whose names I couldn't read",
+  "@renameUnread": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "renameUnreadHint": "Tap a folder to write its new name yourself.",
+  "renameLeft": "{name} ({n} left)",
+  "@renameLeft": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "renameLeftHead": "These folders kept their old name. Some photos may be locked or on another storage.",
+  "appBuild": "Version {n}",
+  "@appBuild": {
+    "placeholders": {
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "planResultTitle": "Sorting finished",
+  "planResultLine": "{folder}: {n} photos",
+  "@planResultLine": {
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      },
+      "n": {
+        "type": "String"
+      }
+    }
+  },
+  "planResultFailed": "{folder}: not done",
+  "@planResultFailed": {
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
+  "looseMyFolder": "Pick one of my folders",
+  "looseMyFolderHint": "Puts these photos in a folder you already have",
+  "looseMyFolderTitle": "My folders"
 }

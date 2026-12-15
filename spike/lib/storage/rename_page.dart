@@ -53,9 +53,12 @@ class _Folder {
 /// 새 이름은 지금 폴더 구성(조각 순서·이름 언어)으로 만들고, 눌러서 직접 고칠 수도 있다.
 /// 안드로이드만: 사진 경로(RELATIVE_PATH)를 새 폴더로 바꾼다. 시스템 확인 창은 한 번.
 class RenameFoldersPage extends StatefulWidget {
-  const RenameFoldersPage({super.key, required this.pattern, required this.lang});
+  const RenameFoldersPage({super.key, required this.pattern, required this.lang, this.onLog});
   final FolderPattern pattern;
   final String lang;
+
+  /// 앱 기록(설정 > 개발자 메뉴)에 남길 줄. 실제 폰에서 안 될 때 원인을 보려고. 사진 위치는 넣지 않는다.
+  final void Function(String line)? onLog;
 
   @override
   State<RenameFoldersPage> createState() => _RenameFoldersPageState();
@@ -73,7 +76,10 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
   /// true: 이름만 바꾸기(사진 위치를 읽지 않음, 검토 없이 한 번에). false: 사진 위치로 새 이름 만들기.
   bool _nameOnly = true;
   bool _quickReady = false;
-  bool _quickAll = false;
+  bool _limited = false; // 사진 접근이 '일부만 허용'이면 일부 폴더만 보인다
+  bool _showUnread = false; // 이름을 읽지 못한 폴더 펼치기
+
+  void _log(String s) => widget.onLog?.call('rename: $s');
 
   @override
   void initState() {
@@ -91,6 +97,8 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
         androidPermission: AndroidPermission(type: RequestType.image, mediaLocation: false),
       ),
     );
+    _limited = perm == PermissionState.limited;
+    _log('photo permission ${perm.name}');
     if (!perm.hasAccess) {
       if (mounted) setState(() => _folders = const []);
       return;
@@ -148,6 +156,10 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       // (날짜는 이름에 없으면 사진 찍은 날로 채운다).
       f.quickOn = f.quickChanges && (f.app || (r?.sure ?? false));
     }
+    final cand = list.where((f) => f.quickChanges).length;
+    final on = list.where((f) => f.quickOn).length;
+    final unread = list.where((f) => f.quick == null && !isSystemFolderName(f.name)).length;
+    _log('folders ${list.length}, can change $cand, picked $on, unread $unread');
     if (mounted) setState(() => _quickReady = true);
   }
 
@@ -215,6 +227,33 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
     });
   }
 
+  /// 이름만 바꾸기: 목록의 새 이름을 직접 고치거나, 이름을 읽지 못한 폴더에 새 이름을 쓴다.
+  Future<void> _editQuick(_Folder f, AppLocalizations l) async {
+    final ctrl = TextEditingController(text: f.quick ?? f.name);
+    final v = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(l.renameEditTitle),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(f.name, style: const TextStyle(color: Pin.sub, fontSize: 13)),
+          const SizedBox(height: 10),
+          TextField(controller: ctrl, autofocus: true),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(l.renameCancel)),
+          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: Text(l.renameSave)),
+        ],
+      ),
+    );
+    if (v == null) return;
+    final t = sanitize(v);
+    if (t.isEmpty) return;
+    setState(() {
+      f.quick = t;
+      f.quickOn = f.quickChanges;
+    });
+  }
+
   Future<void> _apply(AppLocalizations l) async {
     final sel = _selected;
     if (sel.isEmpty) return;
@@ -269,17 +308,52 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
         }
         n = n! + r;
       }
-      msg = n == null ? l.renameDeclined : l.renameDone(sel.length);
-      if (n != null) {
+      _log('asked ${sel.length} folders, ${pairs.length} items, moved ${n ?? 'declined'}');
+      if (n == null) {
+        msg = l.renameDeclined;
+      } else {
+        // 다시 읽어서 예전 이름이 남은 폴더를 찾는다(잠긴 파일, 다른 저장소의 사진 등).
+        final before = {for (final f in sel) f.rel: (f.name, _to(f), f.count)};
         setState(() => _folders = null);
         await _load();
+        final left = <String>[];
+        for (final f in _folders ?? const <_Folder>[]) {
+          final b = before[f.rel];
+          if (b == null) continue;
+          left.add(l.renameLeft(b.$1, f.count));
+          _log('still there: ${b.$1} -> ${b.$2}, ${f.count}/${b.$3} left');
+        }
+        final ok = sel.length - left.length;
+        if (!mounted) return;
+        setState(() => _busy = false);
+        await _showResult(l, ok, left);
+        return;
       }
-    } on PlatformException {
+    } on PlatformException catch (e) {
+      _log('failed ${e.code} ${e.message}');
       msg = l.renameFailed;
     }
     if (!mounted) return;
     setState(() => _busy = false);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  /// 바꾼 결과: 몇 개 바뀌었는지와, 그대로 남은 폴더.
+  Future<void> _showResult(AppLocalizations l, int ok, List<String> left) async {
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(l.renameDone(ok)),
+        content: left.isEmpty
+            ? null
+            : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(l.renameLeftHead, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
+                const SizedBox(height: 8),
+                for (final t in left) Text(t, style: const TextStyle(fontWeight: FontWeight.w700)),
+              ]),
+        actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text(l.renameResultOk))],
+      ),
+    );
   }
 
   @override
@@ -319,6 +393,19 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
           ),
           const SizedBox(height: 12),
           _modeCard(l),
+          if (_limited) ...[
+            const SizedBox(height: 12),
+            Material(
+              color: Pin.card,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Pin.glassLine)),
+              child: ListTile(
+                leading: const Icon(Icons.lock_outline),
+                title: Text(l.renameLimited, style: const TextStyle(fontSize: 13.5, height: 1.4)),
+                trailing: TextButton(onPressed: PhotoManager.openSetting, child: Text(l.renameLimitedFix)),
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           if (_nameOnly) ..._quickBody(l, folders) else ...[
           _head(l.renameAppFolders),
@@ -404,33 +491,69 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       ];
     }
     final sel = _selected;
-    final cand = [...folders.where((f) => f.quickChanges && f.app), ...folders.where((f) => f.quickChanges && !f.app)];
-    final skipped = folders.where((f) => f.app && f.quick == null).length;
-    final shown = _quickAll ? cand : sel.take(6).toList();
-    final more = _quickAll ? 0 : cand.length - shown.length;
+    // 고른 폴더를 먼저, 그다음 고르지 않은 폴더. 모두 처음부터 보여 준다(숨겨 두면 바꿀 게 없는 줄 안다).
+    final cand = [
+      ...folders.where((f) => f.quickChanges && f.quickOn),
+      ...folders.where((f) => f.quickChanges && !f.quickOn),
+    ];
+    final unread = folders.where((f) => f.quick == null && !isSystemFolderName(f.name)).toList();
     return [
       _head(l.renameQuickHead(sel.length)),
       if (cand.isEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
           child: Text(l.renameQuickNone, style: const TextStyle(color: Pin.sub, height: 1.45)),
-        ),
-      for (final f in shown) _quickRow(f, l),
-      if (more > 0 || _quickAll)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: () => setState(() => _quickAll = !_quickAll),
-            child: Text(_quickAll ? l.renameQuickLess : l.renameQuickAll(cand.length)),
-          ),
-        ),
-      if (skipped > 0)
+        )
+      else
         Padding(
-          padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
-          child: Text(l.renameQuickSkipped(skipped), style: const TextStyle(color: Pin.sub, fontSize: 12.5)),
+          padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
+          child: Text(l.renameQuickTip, style: const TextStyle(color: Pin.sub, fontSize: 12.5, height: 1.4)),
         ),
+      for (final f in cand) _quickRow(f, l),
+      if (unread.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+          title: Text(l.renameUnread(unread.length), style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text(l.renameUnreadHint, style: const TextStyle(color: Pin.sub, fontSize: 12.5)),
+          value: _showUnread,
+          onChanged: (v) => setState(() => _showUnread = v),
+        ),
+        if (_showUnread) for (final f in unread) _unreadRow(f, l),
+      ],
     ];
   }
+
+  Widget _unreadRow(_Folder f, AppLocalizations l) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Material(
+          color: Pin.card,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Pin.glassLine)),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: _busy ? null : () => _editQuick(f, l),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+              child: Row(children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(width: 40, height: 40, child: AssetThumb(f.cover, quality: 160)),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    Text([l.previewCount(f.count), folderParent(f.rel)].join(' · '),
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Pin.sub, fontSize: 12)),
+                  ]),
+                ),
+                const Icon(Icons.edit_outlined, size: 20, color: Pin.sub),
+              ]),
+            ),
+          ),
+        ),
+      );
 
   Widget _quickRow(_Folder f, AppLocalizations l) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
@@ -439,7 +562,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Pin.glassLine)),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(2, 6, 10, 6),
+            padding: const EdgeInsets.fromLTRB(2, 6, 4, 6),
             child: Row(children: [
               Checkbox(
                 value: f.quickOn,
@@ -463,6 +586,11 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
                   if (f.quickOn && _merges(f))
                     Text(l.renameMerge, style: const TextStyle(color: Pin.sub, fontSize: 12)),
                 ]),
+              ),
+              IconButton(
+                tooltip: l.renameEditTitle,
+                onPressed: _busy ? null : () => _editQuick(f, l),
+                icon: const Icon(Icons.edit_outlined, size: 20, color: Pin.sub),
               ),
             ]),
           ),

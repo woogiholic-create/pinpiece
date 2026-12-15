@@ -2,7 +2,12 @@ import '../storage/folder_rules.dart';
 
 /// 정리 전 검토 화면의 한 줄: 하나의 폴더와 그 폴더로 갈 사진들.
 class PlanItem {
-  PlanItem({required this.key, required List<String> defaultSegments, required this.start, List<String>? assetIds})
+  PlanItem(
+      {required this.key,
+      required List<String> defaultSegments,
+      required this.start,
+      List<String>? assetIds,
+      this.targetRel})
       : defaultSegments = List.unmodifiable(defaultSegments),
         segments = List.of(defaultSegments),
         assetIds = assetIds ?? [];
@@ -12,6 +17,9 @@ class PlanItem {
   final List<String> defaultSegments;
   final DateTime start;
   final List<String> assetIds;
+
+  /// 이미 있는 내 폴더(예: 'DCIM/나트랑/')로 넣을 때. 이 줄은 앱 폴더 아래가 아니라 그 폴더로 간다.
+  final String? targetRel;
 
   /// 사용자가 고친 경로(처음엔 원래 경로와 같다).
   List<String> segments;

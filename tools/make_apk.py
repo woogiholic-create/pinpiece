@@ -301,6 +301,8 @@ def main():
     num = a.build_number or os.environ.get("GITHUB_RUN_NUMBER")
     if num:
         build.append(f"--build-number={int(num) + 100}")
+        # 앱 안 기록(설정 > 개발자 메뉴)에 같은 번호를 보여 주려고 함께 넣는다.
+        build.append(f"--dart-define=APP_BUILD={int(num) + 100}")
         print(f"버전 번호(versionCode): {int(num) + 100}")
     run(build)
     kind = "release" if a.release else "debug"

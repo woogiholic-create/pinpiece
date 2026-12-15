@@ -26,6 +26,7 @@ class ViewPhoto {
     required this.cc,
     required this.country,
     this.city,
+    this.airport = false,
   });
   final AssetEntity asset;
   final DateTime takenAt;
@@ -35,6 +36,9 @@ class ViewPhoto {
   final String cc;
   final String country;
   final String? city;
+
+  /// 출국·귀국 날 국내 공항에서 찍어 이 여행에 붙인 사진. 여행 나라로 보이고, 도시·지도 핀에는 넣지 않는다.
+  final bool airport;
   String get id => asset.id;
 }
 
@@ -54,6 +58,7 @@ class ViewTrip {
   List<String> get cities {
     final seen = <String>[];
     for (final p in photos) {
+      if (p.airport) continue;
       final c = p.city;
       if (c != null && c.isNotEmpty && !seen.contains(c)) seen.add(c);
     }
@@ -234,6 +239,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     final ordered = [for (final t in widget.trips.where((t) => _country == null || t.cc == _country)) ...t.photos]
       ..sort((a, b) => a.takenAt.compareTo(b.takenAt));
     for (final p in ordered) {
+      if (p.airport) continue; // 공항 사진은 여행 사진 목록에만, 국내 도시 핀은 만들지 않는다
       final city = (p.city == null || p.city!.isEmpty) ? p.country : p.city!;
       (map['${p.cc}|$city'] ??= _City(p.cc, p.country, city)).photos.add(p);
     }

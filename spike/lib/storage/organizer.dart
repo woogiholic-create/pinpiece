@@ -88,6 +88,19 @@ class Organizer {
   String? _pickedTree;
   String? _pickedDir;
 
+  /// 이미 있는 내 폴더(예: 'DCIM/나트랑/')로 복사(안드로이드만).
+  Future<String> copyToRel(AssetEntity a, String rel) async {
+    final uri = await AndroidStorage.copyToAppFolder(a.id, rel.endsWith('/') ? rel : '$rel/');
+    return uri ?? 'failed';
+  }
+
+  /// 이미 있는 내 폴더로 이동(안드로이드만, 시스템 확인 창).
+  Future<String> moveToRel(List<AssetEntity> assets, String rel) async {
+    final n = await AndroidStorage.moveInMediaStore(
+        assets.map((a) => a.id).toList(), rel.endsWith('/') ? rel : '$rel/');
+    return n == null ? 'declined' : 'moved $n';
+  }
+
   /// 사용자가 고른 폴더로 복사.
   Future<String> copyToPickedFolder(List<AssetEntity> assets, List<String> segments) async {
     if (Platform.isAndroid) {
