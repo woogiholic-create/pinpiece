@@ -68,6 +68,9 @@ Future<String> _relOf(String id) async {
   return a?.relativePath ?? '(없음)';
 }
 
+/// 미디어 관리 권한 없이 돌리는지(run_e2e.sh 네 번째 인자).
+const _consent = bool.fromEnvironment('E2E_CONSENT');
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -79,7 +82,8 @@ void main() {
     while (true) {
       final ps = await PhotoManager.getPermissionState(requestOption: option);
       final mm = await AndroidStorage.canManageMedia();
-      if (ps.hasAccess && mm) break;
+      // E2E_CONSENT: 미디어 관리 권한 없이(허용 창이 뜨는 길로) 돌린다.
+      if (ps.hasAccess && (_consent ? !mm : mm)) break;
       if (DateTime.now().isAfter(permEnd)) fail('권한을 받지 못했어요: photos $ps, manage media $mm');
       await Future<void>.delayed(const Duration(seconds: 1));
     }
@@ -212,8 +216,13 @@ void main() {
     await t.tap(find.text(ko.moveToAppFolder));
     await t.pump();
     await t.tap(find.text(ko.planRun));
-    await _wait(t, () => find.text(ko.planResultTitle).evaluate().isNotEmpty,
-        timeout: const Duration(minutes: 1), what: '정리 결과 창');
+    try {
+      await _wait(t, () => find.text(ko.planResultTitle).evaluate().isNotEmpty,
+          timeout: const Duration(minutes: 1), what: '정리 결과 창');
+    } finally {
+      // 허용 창이 떴는지(걸린 시간), 창 없이 거절됐는지 남긴다.
+      _report('move consent: ${await AndroidStorage.lastConsent()}, no-dialog help ${find.text(ko.moveNoDialogTitle).evaluate().isNotEmpty}');
+    }
     final line = ko.planResultLine(target.replaceAll(RegExp(r'/+$'), ''), '2/2');
     _report('result line ${find.text(line).evaluate().isNotEmpty ? 'ok' : 'missing'}: $line');
     final rels = [for (final a in loose) await _relOf(a.id)];

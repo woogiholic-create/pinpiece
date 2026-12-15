@@ -123,10 +123,19 @@ if [ "$CONSENT" = 1 ]; then
   (
     while true; do
       sleep 2
+      TOP=$(adb shell dumpsys activity activities </dev/null 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity')
+      echo "$TOP" | grep -q 'providers.media' || continue
+      echo "E2E| consent dialog seen: $(echo "$TOP" | grep -oE '[a-z.]+providers\.media[a-z.]*/[A-Za-z.]+' | head -1)" >> "$OUT/consent.txt"
       X=$(adb exec-out uiautomator dump /dev/tty 2>/dev/null </dev/null)
-      echo "$X" | grep -q 'providers.media' || continue
+      if ! echo "$X" | grep -q 'providers.media'; then
+        echo "E2E| consent dialog: screen dump failed" >> "$OUT/consent.txt"
+        continue
+      fi
       B=$(echo "$X" | grep -oE 'text="(허용|Allow|ALLOW)"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]')
-      [ -z "$B" ] && continue
+      if [ -z "$B" ]; then
+        echo "E2E| consent dialog: no allow button ($(echo "$X" | grep -oE 'text="[^"]+"' | head -8 | tr '\n' ' '))" >> "$OUT/consent.txt"
+        continue
+      fi
       set -- $(echo "$B" | grep -oE '[0-9]+')
       adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)) </dev/null
       echo "E2E| consent dialog tapped" >> "$OUT/consent.txt"
@@ -140,10 +149,10 @@ adb logcat -c </dev/null
 SPEC=$(base64 -w0 /tmp/e2e/spec.json)
 cd "$ROOT/spike"
 flutter test integration_test/sort_test.dart -d "$DEV" \
-  --dart-define=E2E_SPEC="$SPEC" --dart-define=E2E_PROFILE="$PROFILE-$LANG_CODE" --dart-define=E2E_TAKE_RECEIVED=$([ "$TAKE" = 1 ] && echo true || echo false) --reporter expanded 2>&1 | tee "$OUT/test.txt"
+  --dart-define=E2E_SPEC="$SPEC" --dart-define=E2E_PROFILE="$PROFILE-$LANG_CODE" --dart-define=E2E_TAKE_RECEIVED=$([ "$TAKE" = 1 ] && echo true || echo false) --dart-define=E2E_CONSENT=$([ "$CONSENT" = 1 ] && echo true || echo false) --reporter expanded 2>&1 | tee "$OUT/test.txt"
 RC=${PIPESTATUS[0]}
 # 이어서: 직접 만든 폴더의 스탬프와 이름만 바꾸기(같은 기기, 정리 테스트가 끝난 뒤)
-flutter test integration_test/rename_test.dart -d "$DEV" --reporter expanded 2>&1 | tee "$OUT/rename.txt"
+flutter test integration_test/rename_test.dart -d "$DEV" --dart-define=E2E_CONSENT=$([ "$CONSENT" = 1 ] && echo true || echo false) --reporter expanded 2>&1 | tee "$OUT/rename.txt"
 RC2=${PIPESTATUS[0]}
 [ "$RC" = 0 ] && RC=$RC2
 kill $GRANT $SHOTS $TAPPER 2>/dev/null
@@ -159,7 +168,8 @@ find "$OUT/shots" -size 0 -delete
   echo
   echo '```'
   grep -h "E2E|" "$OUT/test.txt" "$OUT/rename.txt" "$OUT/logcat.txt" | sed 's/.*E2E| //' | awk '!seen[$0]++'
-  [ -s "$OUT/consent.txt" ] && echo "허용 창 누른 횟수: $(grep -c . "$OUT/consent.txt")"
+  grep -m3 -iE 'Background activity (launch|start) blocked|Abort background activity|BAL_BLOCK' "$OUT/logcat.txt" | sed 's/^/BAL: /' | cut -c1-200
+  [ -s "$OUT/consent.txt" ] && { echo "허용 창 누른 횟수: $(grep -c 'tapped' "$OUT/consent.txt")"; sed 's/.*E2E| //' "$OUT/consent.txt" | awk '!seen[$0]++' | head -20; }
   echo '```'
 } > "$OUT/summary.md"
 cat "$OUT/summary.md"

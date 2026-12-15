@@ -94,6 +94,9 @@ Future<void> _tapText(WidgetTester t, Finder f, String what) async {
   await t.pump();
 }
 
+/// 미디어 관리 권한 없이 돌리는지(run_e2e.sh 네 번째 인자).
+const _consent = bool.fromEnvironment('E2E_CONSENT');
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -112,7 +115,8 @@ void main() {
     while (true) {
       final ps = await PhotoManager.getPermissionState(requestOption: option);
       final mm = await AndroidStorage.canManageMedia();
-      if (ps.hasAccess && mm) break;
+      // E2E_CONSENT: 미디어 관리 권한 없이(허용 창이 뜨는 길로) 돌린다.
+      if (ps.hasAccess && (_consent ? !mm : mm)) break;
       if (DateTime.now().isAfter(permEnd)) fail('권한을 받지 못했어요: photos $ps, manage media $mm');
       await Future<void>.delayed(const Duration(seconds: 1));
     }
