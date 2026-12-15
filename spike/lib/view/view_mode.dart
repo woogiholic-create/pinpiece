@@ -10,6 +10,7 @@ import '../storage/folder_rules.dart';
 import '../store/app_store.dart';
 import '../ui/palette.dart';
 import 'asset_thumb.dart';
+import 'folder_stamps.dart';
 import 'map_style.dart';
 import 'photo_viewer.dart';
 import 'pin_map.dart';
@@ -78,10 +79,22 @@ class _Stamp {
   final String cc;
   final String country;
   final trips = <ViewTrip>[];
+
+  /// 사용자가 직접 정리한 폴더(이름으로 나라를 알아본 것). 스캔 기간 밖이어도 스탬프가 된다.
+  final folders = <FolderStamp>[];
   List<ViewPhoto> get photos => [for (final t in trips) ...t.photos];
-  List<String> get cities => {for (final t in trips) ...t.cities}.toList();
-  DateTime get start => trips.map((t) => t.start).reduce((a, b) => a.isBefore(b) ? a : b);
-  DateTime get end => trips.map((t) => t.end).reduce((a, b) => a.isAfter(b) ? a : b);
+  List<String> get cities => {
+        for (final t in trips) ...t.cities,
+        for (final f in folders)
+          if (f.city.isNotEmpty) f.city,
+      }.toList();
+  Iterable<DateTime> get _starts => [for (final t in trips) t.start, for (final f in folders) f.start];
+  Iterable<DateTime> get _ends => [for (final t in trips) t.end, for (final f in folders) f.end];
+  DateTime get start => _starts.reduce((a, b) => a.isBefore(b) ? a : b);
+  DateTime get end => _ends.reduce((a, b) => a.isAfter(b) ? a : b);
+
+  /// 모은 사진 수. 스캔한 사진과 폴더 사진이 겹치면 한 번만 센다.
+  int get count => {for (final p in photos) p.id, for (final f in folders) ...f.ids}.length;
 }
 
 /// 뷰모드: 세계지도와 정리 결과를 감상하는 화면.
@@ -95,6 +108,7 @@ class ViewMode extends StatefulWidget {
     required this.onOrganize,
     required this.onCoverChanged,
     required this.onRouteChanged,
+    this.folderStamps = const [],
     this.wide = false,
     this.tab = 0,
     this.onTab,
@@ -107,6 +121,9 @@ class ViewMode extends StatefulWidget {
   final VoidCallback onOrganize;
   final void Function(ViewTrip trip, String photoId) onCoverChanged;
   final ValueChanged<bool> onRouteChanged;
+
+  /// 직접 정리한 폴더로 얻은 스탬프(폴더 이름으로 나라를 알아본 것).
+  final List<FolderStamp> folderStamps;
 
   /// 태블릿·펼친 폴드: 탭은 위쪽 헤더가 고르고, 화면은 좌우 두 칸으로.
   final bool wide;
@@ -141,6 +158,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
   @override
   void didUpdateWidget(ViewMode old) {
     super.didUpdateWidget(old);
+    if (!identical(old.folderStamps, widget.folderStamps)) _loadExtras();
     if (!identical(old.trips, widget.trips)) {
       if (_country != null && !widget.trips.any((t) => t.cc == _country)) _country = null;
       _focusCity = null;
@@ -164,6 +182,10 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
       if (n != null && n.text.trim().isNotEmpty) _notes[ScopeKey.visit(t.visit)] = n.text.trim();
       final c = await s.setting('stamp_cover_${t.cc}');
       if (c != null) _stampCovers[t.cc] = c;
+    }
+    for (final f in widget.folderStamps) {
+      final c = await s.setting('stamp_cover_${f.cc}');
+      if (c != null) _stampCovers[f.cc] = c;
     }
     if (mounted) setState(() {});
   }
@@ -234,7 +256,21 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     for (final t in _trips) {
       (map[t.cc] ??= _Stamp(t.cc, t.country)).trips.add(t);
     }
-    return map.values.toList();
+    for (final f in widget.folderStamps.where((f) => _country == null || f.cc == _country)) {
+      (map[f.cc] ??= _Stamp(f.cc, f.country)).folders.add(f);
+    }
+    final list = map.values.toList();
+    switch (_sort) {
+      case ViewSort.date:
+        list.sort((a, b) => a.start.compareTo(b.start));
+      case ViewSort.recent:
+        list.sort((a, b) => b.start.compareTo(a.start));
+      case ViewSort.most:
+        list.sort((a, b) => b.count.compareTo(a.count));
+      case ViewSort.name:
+        list.sort((a, b) => a.country.compareTo(b.country));
+    }
+    return list;
   }
 
   List<MapPinData> _pinsOf(Iterable<_City> cities) => [
@@ -279,6 +315,11 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
   }
 
   void _openStamp(_Stamp s) {
+    // 폴더로만 얻은 스탬프는 지도에 찍을 위치가 없으니 그 폴더 사진을 연다.
+    if (s.trips.isEmpty) {
+      _openFolderStamp(s);
+      return;
+    }
     if (widget.wide) {
       widget.onTab?.call(0);
       setState(() {
@@ -293,6 +334,20 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     }
     _tabs.animateTo(0);
     _goCountry(s.cc);
+  }
+
+  Future<void> _openFolderStamp(_Stamp s) async {
+    final assets = <AssetEntity>[];
+    final captions = <String>[];
+    for (final f in s.folders) {
+      final n = await f.path.assetCountAsync;
+      for (final a in await f.path.getAssetListRange(start: 0, end: n > 500 ? 500 : n)) {
+        assets.add(a);
+        captions.add('${flagEmoji(s.cc)} ${f.name} · ${_ymd(a.createDateTime)}');
+      }
+    }
+    if (assets.isEmpty || !mounted) return;
+    await PhotoViewer.open(context, assets, captions, 0);
   }
 
   Future<void> _setSort(ViewSort? s) async {
@@ -376,10 +431,13 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    if (widget.trips.isEmpty) return _empty(l);
+    if (widget.trips.isEmpty && widget.folderStamps.isEmpty) return _empty(l);
     final countries = <String, String>{};
     for (final t in [...widget.trips]..sort((a, b) => a.start.compareTo(b.start))) {
       countries.putIfAbsent(t.cc, () => t.country);
+    }
+    for (final f in [...widget.folderStamps]..sort((a, b) => a.start.compareTo(b.start))) {
+      countries.putIfAbsent(f.cc, () => f.country);
     }
     if (widget.wide) return _wideBody(l, countries);
     return Column(children: [
@@ -990,11 +1048,15 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
 
   Widget _stampCard(_Stamp s, AppLocalizations l) {
     final photos = s.photos;
-    final coverId = _stampCovers[s.cc] ?? s.trips.first.coverId;
-    final cover = photos.where((p) => p.id == coverId).firstOrNull ?? photos.first;
+    final coverId = _stampCovers[s.cc] ?? s.trips.firstOrNull?.coverId;
+    final cover = photos.where((p) => p.id == coverId).firstOrNull?.asset ??
+        s.folders.where((f) => f.cover.id == coverId).firstOrNull?.cover ??
+        photos.firstOrNull?.asset ??
+        s.folders.first.cover;
     final city = s.cities.isEmpty ? s.country : s.cities.join(' · ');
     final dateLabel = '${s.start.year}.${s.start.month.toString().padLeft(2, '0')}';
     Future<void> changeCover() async {
+      if (photos.isEmpty) return; // 폴더로만 얻은 스탬프는 폴더 첫 사진이 대표
       final id = await _pickCover(photos, coverId, l);
       if (id == null) return;
       setState(() => _stampCovers[s.cc] = id);
@@ -1011,7 +1073,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
               onLongPress: changeCover,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(8),
-                child: AssetThumb(cover.asset, quality: 900),
+                child: AssetThumb(cover, quality: 900),
               ),
             ),
             // 오른쪽 위 소인(가운데를 누르면 대표 사진 바꾸기)
@@ -1070,7 +1132,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                 decoration: BoxDecoration(color: Pin.mintSoft, borderRadius: BorderRadius.circular(12)),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  child: Text(l.stampCollected(photos.length),
+                  child: Text(l.stampCollected(s.count),
                       style: const TextStyle(color: Pin.mint, fontSize: 12.5, fontWeight: FontWeight.w800)),
                 ),
               ),

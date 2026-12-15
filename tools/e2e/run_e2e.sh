@@ -90,6 +90,7 @@ echo "미디어 목록: $(grep -c 'Row:' "$OUT/media-before.txt")장"
   for _ in $(seq 1 1200); do
     if adb shell pm list packages </dev/null 2>/dev/null | grep -q "package:$PKG"; then
       adb shell pm grant $PKG android.permission.READ_MEDIA_IMAGES </dev/null >/dev/null 2>&1
+      adb shell pm grant $PKG android.permission.READ_MEDIA_VIDEO </dev/null >/dev/null 2>&1
       adb shell pm grant $PKG android.permission.READ_EXTERNAL_STORAGE </dev/null >/dev/null 2>&1
       adb shell pm grant $PKG android.permission.ACCESS_MEDIA_LOCATION </dev/null >/dev/null 2>&1
       adb shell appops set $PKG MANAGE_MEDIA allow </dev/null >/dev/null 2>&1
@@ -116,6 +117,10 @@ cd "$ROOT/spike"
 flutter test integration_test/sort_test.dart -d "$DEV" \
   --dart-define=E2E_SPEC="$SPEC" --dart-define=E2E_PROFILE="$PROFILE-$LANG_CODE" --dart-define=E2E_TAKE_RECEIVED=$([ "$TAKE" = 1 ] && echo true || echo false) --reporter expanded 2>&1 | tee "$OUT/test.txt"
 RC=${PIPESTATUS[0]}
+# 이어서: 직접 만든 폴더의 스탬프와 이름만 바꾸기(같은 기기, 정리 테스트가 끝난 뒤)
+flutter test integration_test/rename_test.dart -d "$DEV" --reporter expanded 2>&1 | tee "$OUT/rename.txt"
+RC2=${PIPESTATUS[0]}
+[ "$RC" = 0 ] && RC=$RC2
 kill $GRANT $SHOTS 2>/dev/null
 adb logcat -d </dev/null > "$OUT/logcat.txt"
 q > "$OUT/media-after.txt"
@@ -128,7 +133,7 @@ find "$OUT/shots" -size 0 -delete
   if [ "$RC" = 0 ]; then echo "결과: 통과"; else echo "결과: **실패**"; fi
   echo
   echo '```'
-  grep -h "E2E|" "$OUT/test.txt" "$OUT/logcat.txt" | sed 's/.*E2E| //' | awk '!seen[$0]++'
+  grep -h "E2E|" "$OUT/test.txt" "$OUT/rename.txt" "$OUT/logcat.txt" | sed 's/.*E2E| //' | awk '!seen[$0]++'
   echo '```'
 } > "$OUT/summary.md"
 cat "$OUT/summary.md"

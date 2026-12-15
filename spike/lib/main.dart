@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -33,6 +34,7 @@ import 'trip/trip_page.dart';
 import 'ui/gallery_preview.dart';
 import 'ui/palette.dart';
 import 'view/asset_thumb.dart';
+import 'view/folder_stamps.dart';
 import 'view/view_mode.dart';
 
 void main() => runApp(const SpikeApp());
@@ -177,6 +179,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   bool _includeHome = false; // 국내(집 나라) 사진도 정리
   bool _attachAirport = true; // 출국·귀국 때 국내 공항에서 찍은 사진도 그 여행에 넣기
   AirportIndex _airports = AirportIndex.empty;
+  List<FolderStamp> _folderStamps = const []; // 직접 정리한 폴더로 얻은 스탬프
   // 받은 사진도 여행 폴더에 넣을지(출처마다). 기본은 넣지 않음.
   bool _takeKakao = false;
   bool _takeQuickShare = false;
@@ -516,6 +519,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     setState(() => _includeHome = v);
     await _store?.setSetting('include_home', v ? '1' : '0');
     if (_scanned) await _regroup();
+    if (_scanned) unawaited(_loadFolderStamps());
   }
 
   /// 받은 사진(카톡·퀵쉐어)을 여행 폴더에 넣을지. 다시 스캔하지 않고 다시 묶는다.
@@ -709,9 +713,24 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     _home = home;
     _scanned = true;
     await _regroup();
+    unawaited(_loadFolderStamps());
     _addLog('scan ${_items.length} photos in ${sw.elapsedMilliseconds}ms, '
         'visits ${_visits.length}, suggestions ${_suggestions.length}, include home $_includeHome');
     setState(() => _busy = false);
+  }
+
+  /// 갤러리 폴더 이름으로 스탬프를 찾는다(폴더 이름만 읽음). 스캔 기간·앨범과 상관없이 모은다.
+  Future<void> _loadFolderStamps() async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    try {
+      final db = await CityDb.open();
+      final list = await loadFolderStamps(db: db, lang: _folderLang, home: _home, includeHome: _includeHome);
+      if (!mounted) return;
+      setState(() => _folderStamps = list);
+      _addLog('folder stamps ${list.length}');
+    } catch (e) {
+      _addLog('folder stamps failed: $e');
+    }
   }
 
   String? _localeCountry() {
@@ -1290,16 +1309,21 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         onOrganize: () => _setMode(UiMode.organize),
         onCoverChanged: _setCover,
         onRouteChanged: _setShowRoute,
+        folderStamps: _folderStamps,
         wide: wide,
         tab: _viewTab,
         onTab: _setViewTab,
       );
 
   /// 이미 정리한 폴더 이름 바꾸기(지금 폴더 구성과 폴더 이름 언어를 넘긴다).
-  Future<void> _openRename() => Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => RenameFoldersPage(pattern: _pattern, lang: _folderLang)),
-      );
+  Future<void> _openRename() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => RenameFoldersPage(pattern: _pattern, lang: _folderLang)),
+    );
+    // 이름이 바뀐 폴더도 스탬프에 바로 보이게.
+    if (_scanned) unawaited(_loadFolderStamps());
+  }
 
   void _setViewTab(int i) {
     setState(() => _viewTab = i);

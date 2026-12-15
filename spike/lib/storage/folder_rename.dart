@@ -200,8 +200,12 @@ String? nameOnlyTarget(
 
 /// 이름만 바꾸기로 읽은 결과.
 class NameRead {
-  const NameRead(this.name, {required this.place, required this.dateFromName});
+  const NameRead(this.name, {required this.place, required this.dateFromName, this.cc = '', this.city = ''});
   final String name;
+
+  /// 알아본 나라 코드(없으면 '')와 도시 이름(없으면 '').
+  final String cc;
+  final String city;
 
   /// 나라나 도시를 알아봤는가.
   final bool place;
@@ -291,5 +295,5 @@ NameRead? readFolderName(
   }
   if (out.isEmpty) return null;
   final name = sanitize(out.join('_'));
-  return name.isEmpty ? null : NameRead(name, place: place, dateFromName: bits.date != null);
+  return name.isEmpty ? null : NameRead(name, place: place, dateFromName: bits.date != null, cc: cc, city: city);
 }

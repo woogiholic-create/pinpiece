@@ -9,8 +9,10 @@ import '../geo/city_db.dart';
 import '../l10n/gen/app_localizations.dart';
 import '../ui/palette.dart';
 import '../view/asset_thumb.dart';
+import 'folder_name_reader.dart';
 import 'folder_rename.dart';
 import 'folder_rules.dart';
+import 'media_access.dart';
 import 'move_chunks.dart';
 import 'storage_channel.dart';
 
@@ -84,14 +86,19 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       setState(() => _folders = const []);
       return;
     }
-    final perm = await PhotoManager.requestPermissionExtend();
+    final perm = await PhotoManager.requestPermissionExtend(
+      requestOption: const PermissionRequestOption(
+        androidPermission: AndroidPermission(type: RequestType.image, mediaLocation: false),
+      ),
+    );
     if (!perm.hasAccess) {
       if (mounted) setState(() => _folders = const []);
       return;
     }
+    final type = await mediaTypeAllowed(ask: true);
     // 동영상도 함께 옮겨야 예전 폴더가 갤러리에 남지 않는다. 찍은 날 최신순으로 받아 처음·끝으로 기간을 안다.
     final paths = await PhotoManager.getAssetPathList(
-      type: RequestType.common,
+      type: type,
       hasAll: false,
       filterOption: FilterOptionGroup(orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)]),
     );
@@ -133,30 +140,9 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
   /// PinPiece 폴더와, 다른 폴더 중 날짜와 나라를 모두 읽은 폴더는 처음부터 골라 둔다.
   Future<void> _readNames(List<_Folder> list) async {
     final db = _db ??= await CityDb.open();
-    final codes = <String, String>{};
-    final names = <String, String>{};
-    for (final c in await db.countries(lang: widget.lang)) {
-      names[c.code] = c.name;
-      for (final n in c.all) {
-        codes[n.toLowerCase()] = c.code;
-      }
-    }
-    final phrases = <String>{
-      for (final f in list) ...namePhrases(splitFolderName(f.name).words),
-    }..removeWhere((p) => codes.containsKey(p) || countryAliases.containsKey(p));
-    final found = await db.citiesNamed(phrases, lang: widget.lang);
+    final reader = await FolderNameReader.load(db, widget.lang, list.map((f) => f.name));
     for (final f in list) {
-      final r = readFolderName(
-        widget.pattern,
-        f.name,
-        countryCodeOf: codes,
-        countryName: (cc) => names[cc] ?? cc,
-        citiesOf: (p) => [
-          for (final h in found[p] ?? const <({String cc, String name, int population})>[])
-            CityHit(cc: h.cc, name: h.name, population: h.population),
-        ],
-        photoDate: f.photoDate,
-      );
+      final r = reader.read(widget.pattern, f.name, photoDate: f.photoDate);
       f.quick = r?.name;
       // PinPiece 폴더는 바뀌면 고른다. 다른 폴더는 나라나 도시를 알아봤을 때 고른다
       // (날짜는 이름에 없으면 사진 찍은 날로 채운다).
