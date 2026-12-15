@@ -44,6 +44,16 @@ DateTime effectiveTime(LoosePhoto p) =>
         ? p.nameDate!
         : p.takenAt;
 
+/// 확인 화면에서 묶음을 처음부터 켜 둘지.
+/// 여행 기간 안이거나 여행 앞뒤 하루 안에 찍은 묶음은 켠다(동영상·위치 없는 사진이 빠지지 않게).
+/// 다만 내려받거나 받은 사진(카메라 폴더 밖)이 여행 앞뒤 하루에만 걸치면 꺼 둔다.
+/// 그날 내려받은 전단지 같은 그림이 여행 폴더로 들어가지 않게.
+bool looseOnByDefault(BatchReason reason, SuggestReason? detail, {required bool received, required bool hasOptions}) {
+  if (reason != BatchReason.matched || !hasOptions) return false;
+  if (received && detail == SuggestReason.edgeOfVisit) return false;
+  return true;
+}
+
 /// 묶음을 어떻게 맞췄는가.
 enum BatchReason {
   /// 묶음 사진 절반 넘게가 같은 여행·도시로 맞춰졌다.
