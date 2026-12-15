@@ -420,7 +420,7 @@ class _WorldMapPageState extends State<WorldMapPage> {
                             Expanded(
                               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                 Text(r.value.$1,
-                                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Pin.text)),
+                                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Pin.text)),
                                 const SizedBox(height: 8),
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(4),
@@ -436,7 +436,7 @@ class _WorldMapPageState extends State<WorldMapPage> {
                             const SizedBox(width: 14),
                             Text(l.previewCount(r.value.$2),
                                 style: TextStyle(color: Pin.accentDeep, fontWeight: FontWeight.w800, fontSize: 17)),
-                            const Icon(Icons.chevron_right, color: Pin.sub),
+                            Icon(Icons.chevron_right, color: Pin.sub),
                           ]),
                         ),
                       ),
@@ -460,9 +460,9 @@ class _Stat extends StatelessWidget {
           decoration: BoxDecoration(color: Pin.card, borderRadius: BorderRadius.circular(20)),
           child: Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.baseline,
               textBaseline: TextBaseline.alphabetic, children: [
-            Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Pin.text)),
+            Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Pin.text)),
             const SizedBox(width: 5),
-            Text(label, style: const TextStyle(color: Pin.sub, fontSize: 13)),
+            Text(label, style: TextStyle(color: Pin.sub, fontSize: 13)),
           ]),
         ),
       );

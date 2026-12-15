@@ -53,10 +53,10 @@ class GalleryTiles extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
             child: Row(children: [
-              const Icon(Icons.photo_library_outlined, size: 19, color: Pin.sub),
+              Icon(Icons.photo_library_outlined, size: 19, color: Pin.sub),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(title!, style: const TextStyle(color: Pin.text, fontSize: 14, fontWeight: FontWeight.w700)),
+                child: Text(title!, style: TextStyle(color: Pin.text, fontSize: 14, fontWeight: FontWeight.w700)),
               ),
             ]),
           ),
@@ -98,7 +98,7 @@ class FolderPathRows extends StatelessWidget {
                       style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                 ),
                 const SizedBox(width: 8),
-                Text('${e.count}', style: const TextStyle(color: Pin.sub, fontSize: 14)),
+                Text('${e.count}', style: TextStyle(color: Pin.sub, fontSize: 14)),
               ]),
             ),
           ),
@@ -118,7 +118,7 @@ class _Tile extends StatelessWidget {
         aspectRatio: 1.6,
         child: StampBox(
           padding: const EdgeInsets.all(9),
-          color: const Color(0xFFFCF7EE),
+          color: Pin.button2,
           hole: 3,
           pitch: 10,
           dashInset: 0,
@@ -134,7 +134,7 @@ class _Tile extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1.25)),
       const SizedBox(height: 2),
-      Text(count, style: const TextStyle(fontSize: 12.5, color: Pin.sub)),
+      Text(count, style: TextStyle(fontSize: 12.5, color: Pin.sub)),
     ]);
   }
 }

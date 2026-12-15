@@ -735,5 +735,13 @@
   "renameByGps": "From photo locations",
   "renameByName": "Guessed from folder name",
   "renamePickTitle": "Folders to rename",
-  "renamePickNone": "Pick folders"
+  "renamePickNone": "Pick folders",
+  "settingsLook": "Style",
+  "lookHint": "Changes the background and card look. The logo stays the same.",
+  "lookPaper": "Paper stamps",
+  "lookClean": "Clean (iPhone-like)",
+  "skinSystem": "Bright blue",
+  "skinMono": "Neutral gray",
+  "skinPhoto": "From photos",
+  "skinPhotoNone": "Couldn't find a color in your photos. Load photos, then try again."
 }

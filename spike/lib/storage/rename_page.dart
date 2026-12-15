@@ -223,7 +223,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       builder: (c) => AlertDialog(
         title: Text(l.renameEditTitle),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(f.name, style: const TextStyle(color: Pin.sub, fontSize: 13)),
+          Text(f.name, style: TextStyle(color: Pin.sub, fontSize: 13)),
           const SizedBox(height: 10),
           TextField(controller: ctrl, autofocus: true),
         ]),
@@ -335,7 +335,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
         content: left.isEmpty
             ? null
             : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(l.renameLeftHead, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
+                Text(l.renameLeftHead, style: TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
                 const SizedBox(height: 8),
                 for (final t in left) Text(t, style: const TextStyle(fontWeight: FontWeight.w700)),
               ]),
@@ -355,14 +355,14 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const CircularProgressIndicator(),
           const SizedBox(height: 14),
-          Text(l.renameLoading, style: const TextStyle(color: Pin.sub)),
+          Text(l.renameLoading, style: TextStyle(color: Pin.sub)),
         ]),
       );
     } else if (!Platform.isAndroid) {
       body = Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
-          child: Text(l.renameIosOnly, textAlign: TextAlign.center, style: const TextStyle(color: Pin.sub, fontSize: 15)),
+          child: Text(l.renameIosOnly, textAlign: TextAlign.center, style: TextStyle(color: Pin.sub, fontSize: 15)),
         ),
       );
     } else {
@@ -374,7 +374,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
               Text(l.renameHead, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5)),
               const SizedBox(height: 6),
               Text(l.renameGpsNote,
-                  style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.5)),
+                  style: TextStyle(color: Pin.sub, fontSize: 13, height: 1.5)),
             ]),
           ),
           if (_limited) ...[
@@ -382,7 +382,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
             Material(
               color: Pin.card,
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Pin.glassLine)),
+                  borderRadius: BorderRadius.circular(14), side: BorderSide(color: Pin.glassLine)),
               child: ListTile(
                 leading: const Icon(Icons.lock_outline),
                 title: Text(l.renameLimited, style: const TextStyle(fontSize: 13.5, height: 1.4)),
@@ -400,7 +400,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: body)),
       bottomNavigationBar: Platform.isAndroid
           ? Container(
-              decoration: const BoxDecoration(color: Pin.paper, border: Border(top: BorderSide(color: Pin.line))),
+              decoration: BoxDecoration(color: Pin.paper, border: Border(top: BorderSide(color: Pin.line))),
               child: SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
@@ -429,7 +429,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
           child: Column(children: [
             const CircularProgressIndicator(),
             const SizedBox(height: 12),
-            Text(l.renameReading, style: const TextStyle(color: Pin.sub)),
+            Text(l.renameReading, style: TextStyle(color: Pin.sub)),
           ]),
         ),
       ];
@@ -442,13 +442,13 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       if (named.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
-          child: Text(l.renameQuickTip, style: const TextStyle(color: Pin.sub, fontSize: 12.5, height: 1.4)),
+          child: Text(l.renameQuickTip, style: TextStyle(color: Pin.sub, fontSize: 12.5, height: 1.4)),
         ),
       for (final f in named) _quickRow(f, l),
       if (unread.isNotEmpty) ...[
         Padding(
           padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
-          child: Text(l.renameUnreadHint, style: const TextStyle(color: Pin.sub, fontSize: 12.5, height: 1.4)),
+          child: Text(l.renameUnreadHint, style: TextStyle(color: Pin.sub, fontSize: 12.5, height: 1.4)),
         ),
         for (final f in unread) _unreadRow(f, l),
       ],
@@ -460,7 +460,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
         child: Material(
           color: Pin.card,
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Pin.glassLine)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: Pin.glassLine)),
           child: InkWell(
             borderRadius: BorderRadius.circular(14),
             onTap: _busy ? null : () => _editQuick(f, l),
@@ -476,10 +476,10 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
                     Text([if (f.checking) l.renameChecking, l.previewCount(f.count), folderParent(f.rel)].join(' · '),
-                        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Pin.sub, fontSize: 12)),
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Pin.sub, fontSize: 12)),
                   ]),
                 ),
-                const Icon(Icons.edit_outlined, size: 20, color: Pin.sub),
+                Icon(Icons.edit_outlined, size: 20, color: Pin.sub),
               ]),
             ),
           ),
@@ -491,7 +491,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
         child: Material(
           color: Pin.card,
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Pin.glassLine)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: Pin.glassLine)),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(2, 6, 4, 6),
             child: Row(children: [
@@ -529,7 +529,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
               IconButton(
                 tooltip: l.renameEditTitle,
                 onPressed: _busy ? null : () => _editQuick(f, l),
-                icon: const Icon(Icons.edit_outlined, size: 20, color: Pin.sub),
+                icon: Icon(Icons.edit_outlined, size: 20, color: Pin.sub),
               ),
             ]),
           ),

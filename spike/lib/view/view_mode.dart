@@ -511,8 +511,8 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
             padding: const EdgeInsets.symmetric(vertical: 10),
             borderRadius: BorderRadius.circular(16),
             dropdownColor: Pin.card,
-            icon: const Icon(Icons.arrow_drop_down, color: Pin.text, size: 22),
-            style: const TextStyle(color: Pin.text, fontWeight: FontWeight.w700, fontSize: 13.5, fontFamily: 'Pretendard'),
+            icon: Icon(Icons.arrow_drop_down, color: Pin.text, size: 22),
+            style: TextStyle(color: Pin.text, fontWeight: FontWeight.w700, fontSize: 13.5, fontFamily: 'Pretendard'),
             items: [
               DropdownMenuItem(value: ViewSort.date, child: Text(l.sortDate)),
               DropdownMenuItem(value: ViewSort.recent, child: Text(l.sortRecent)),
@@ -546,7 +546,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(22, 10, 22, 14),
-              child: Text(l.mapZoomHint, maxLines: 3, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.5)),
+              child: Text(l.mapZoomHint, maxLines: 3, style: TextStyle(color: Pin.sub, fontSize: 13, height: 1.5)),
             ),
           ]);
         });
@@ -565,7 +565,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
       Expanded(
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SizedBox(width: leftW, child: left),
-          const VerticalDivider(width: 1, thickness: 1, color: Pin.line),
+          VerticalDivider(width: 1, thickness: 1, color: Pin.line),
           Expanded(child: right),
         ]),
       ),
@@ -600,7 +600,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
           _sortPill(l),
         ]),
       ),
-      const Divider(height: 1, indent: 20, endIndent: 20, color: Pin.line),
+      Divider(height: 1, indent: 20, endIndent: 20, color: Pin.line),
       Expanded(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
@@ -629,7 +629,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                 margin: EdgeInsets.zero,
                 child: Column(children: [
                   for (var i = 0; i < cities.length; i++) ...[
-                    if (i > 0) const Divider(height: 1, indent: 60, color: Pin.line),
+                    if (i > 0) Divider(height: 1, indent: 60, color: Pin.line),
                     _cityRow(cities[i], l),
                   ],
                 ]),
@@ -673,11 +673,11 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                     maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5)),
                 const SizedBox(height: 4),
-                Text(dates, style: const TextStyle(color: Pin.sub, fontSize: 13)),
-                Text(l.previewCount(t.photos.length), style: const TextStyle(color: Pin.sub, fontSize: 13)),
+                Text(dates, style: TextStyle(color: Pin.sub, fontSize: 13)),
+                Text(l.previewCount(t.photos.length), style: TextStyle(color: Pin.sub, fontSize: 13)),
               ]),
             ),
-            const Icon(Icons.chevron_right, color: Pin.sub),
+            Icon(Icons.chevron_right, color: Pin.sub),
           ]),
         ),
       ),
@@ -707,7 +707,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
             )
           else ...[
             Text(l.viewEmptySub,
-                textAlign: TextAlign.center, style: const TextStyle(color: Pin.sub, fontSize: 15, height: 1.55)),
+                textAlign: TextAlign.center, style: TextStyle(color: Pin.sub, fontSize: 15, height: 1.55)),
             const SizedBox(height: 28),
             Center(
               child: SizedBox(
@@ -752,7 +752,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
         _map(l, MediaQuery.of(context).size.height * 0.42, cities: cities, route: route),
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 10, 4, 12),
-          child: Text(l.mapZoomHint, style: const TextStyle(color: Pin.sub, fontSize: 12.5, height: 1.5)),
+          child: Text(l.mapZoomHint, style: TextStyle(color: Pin.sub, fontSize: 12.5, height: 1.5)),
         ),
         Row(children: [
           _stat('${l.mapCountries} $countryCount'),
@@ -761,7 +761,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
         ]),
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
-          child: Text(l.mapCityHint, style: const TextStyle(color: Pin.sub, fontSize: 13)),
+          child: Text(l.mapCityHint, style: TextStyle(color: Pin.sub, fontSize: 13)),
         ),
         if (shown != null) ...[
           _focusHeader(l, shown),
@@ -779,7 +779,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
         Card(
           child: Column(children: [
             for (var i = 0; i < cities.length; i++) ...[
-              if (i > 0) const Divider(height: 1, indent: 60, color: Pin.line),
+              if (i > 0) Divider(height: 1, indent: 60, color: Pin.line),
               _cityRow(cities[i], l),
             ],
           ]),
@@ -814,7 +814,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
           ])),
         ),
         IconButton(
-          icon: const Icon(Icons.close, color: Pin.sub),
+          icon: Icon(Icons.close, color: Pin.sub),
           onPressed: () {
             setState(() {
               _focusCity = null;
@@ -842,7 +842,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: on ? Pin.accentDeep : Pin.text)),
               GestureDetector(
                 onTap: () => _goCountry(c.cc),
-                child: Text(c.country, style: const TextStyle(fontSize: 13.5, color: Pin.sub)),
+                child: Text(c.country, style: TextStyle(fontSize: 13.5, color: Pin.sub)),
               ),
             ]),
           ),
@@ -931,7 +931,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     Widget branch(Widget child, {double indent = 0}) => Padding(
           padding: EdgeInsets.only(left: indent, top: 10),
           child: Row(children: [
-            const Text('└', style: TextStyle(color: Pin.edge, fontSize: 18, height: 1)),
+            Text('└', style: TextStyle(color: Pin.edge, fontSize: 18, height: 1)),
             const SizedBox(width: 8),
             Flexible(child: child),
           ]),
@@ -953,7 +953,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
                   const SizedBox(height: 3),
                   Text('$dates · ${nights == 0 ? l.dayTrip : l.nights(nights)} · ${l.previewCount(t.photos.length)}',
-                      style: const TextStyle(color: Pin.sub, fontSize: 13)),
+                      style: TextStyle(color: Pin.sub, fontSize: 13)),
                 ]),
               ),
             ]),
@@ -965,7 +965,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                 borderRadius: BorderRadius.circular(20),
                 onTap: () => _view(e.value, 0),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Flexible(child: tag('📁 ${e.key}', color: const Color(0xFFFCF8F1))),
+                  Flexible(child: tag('📁 ${e.key}', color: Pin.button2)),
                   const SizedBox(width: 8),
                   count(e.value.length),
                 ]),
@@ -974,7 +974,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
             ),
           if (t.folders.isNotEmpty) ...[
             const SizedBox(height: 14),
-            Text(l.galleryFolder, style: const TextStyle(color: Pin.sub, fontSize: 12.5)),
+            Text(l.galleryFolder, style: TextStyle(color: Pin.sub, fontSize: 12.5)),
             const SizedBox(height: 4),
             for (final f in _merged(t.folders).entries.take(4))
               Padding(
@@ -1030,7 +1030,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-          child: Text(l.stampHint, style: const TextStyle(color: Pin.sub, fontSize: 13)),
+          child: Text(l.stampHint, style: TextStyle(color: Pin.sub, fontSize: 13)),
         ),
         GridView.builder(
           shrinkWrap: true,
@@ -1091,7 +1091,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                 child: GestureDetector(
                   onTap: changeCover,
                   child: Container(
-                    decoration: const BoxDecoration(color: Color(0xE6FBF6EE), shape: BoxShape.circle),
+                    decoration: BoxDecoration(color: Pin.paper.withValues(alpha: 0.9), shape: BoxShape.circle),
                     child: Postmark(
                       size: 78,
                       date: dateLabel,
@@ -1106,14 +1106,14 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
               bottom: 10,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: const Color(0xF2FBF6EE),
+                  color: Pin.paper.withValues(alpha: 0.95),
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: Pin.glassLine),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
                   child: Text('${flagEmoji(s.cc)} ${s.country}',
-                      style: const TextStyle(color: Pin.text, fontWeight: FontWeight.w800, fontSize: 13)),
+                      style: TextStyle(color: Pin.text, fontWeight: FontWeight.w800, fontSize: 13)),
                 ),
               ),
             ),
@@ -1131,7 +1131,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
                   const SizedBox(height: 4),
-                  Text('${_ymd(s.start)} ~ ${_ymd(s.end)}', style: const TextStyle(color: Pin.sub, fontSize: 13)),
+                  Text('${_ymd(s.start)} ~ ${_ymd(s.end)}', style: TextStyle(color: Pin.sub, fontSize: 13)),
                 ]),
               ),
               DecoratedBox(
@@ -1178,14 +1178,14 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                     top: 8,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: const Color(0xF2FBF6EE),
+                        color: Pin.paper.withValues(alpha: 0.95),
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: Pin.glassLine),
                       ),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         child: Text('${flagEmoji(p.cc)} ${p.city ?? p.country}',
-                            style: const TextStyle(color: Pin.text, fontWeight: FontWeight.w800, fontSize: 12)),
+                            style: TextStyle(color: Pin.text, fontWeight: FontWeight.w800, fontSize: 12)),
                       ),
                     ),
                   ),
@@ -1199,7 +1199,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                   const SizedBox(height: 2),
                   Row(children: [
                     Expanded(
-                      child: Text(_ymd(p.takenAt), style: const TextStyle(color: Pin.sub, fontSize: 12)),
+                      child: Text(_ymd(p.takenAt), style: TextStyle(color: Pin.sub, fontSize: 12)),
                     ),
                     DecoratedBox(
                       decoration: BoxDecoration(color: Pin.mintSoft, borderRadius: BorderRadius.circular(8)),

@@ -172,7 +172,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
               onTap: () => Navigator.pop(c, k),
             ),
           ListTile(
-            leading: const Icon(Icons.block_rounded, color: Pin.sub),
+            leading: Icon(Icons.block_rounded, color: Pin.sub),
             title: Text(l.looseDontAdd),
             onTap: () => Navigator.pop(c, false),
           ),
@@ -206,7 +206,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
   }
 
   Widget _bottom(AppLocalizations l) => Container(
-        decoration: const BoxDecoration(color: Pin.paper, border: Border(top: BorderSide(color: Pin.line))),
+        decoration: BoxDecoration(color: Pin.paper, border: Border(top: BorderSide(color: Pin.line))),
         child: SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -219,7 +219,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
               if (_onCount > 0)
                 TextButton(
                   onPressed: () => Navigator.pop(context, <LooseEntry>[]),
-                  child: Text(l.looseSkipAll, style: const TextStyle(color: Pin.sub)),
+                  child: Text(l.looseSkipAll, style: TextStyle(color: Pin.sub)),
                 ),
             ]),
           ),
@@ -281,7 +281,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
                 )),
           ),
           const SizedBox(width: 2),
-          const Icon(Icons.expand_more_rounded, size: 16, color: Pin.sub),
+          Icon(Icons.expand_more_rounded, size: 16, color: Pin.sub),
         ]),
       ),
     );
@@ -302,7 +302,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
                 const SizedBox(height: 8),
                 _placeChip(x, l),
                 const SizedBox(height: 3),
-                Text(_reason(x, l), style: const TextStyle(color: Pin.sub, fontSize: 11.5)),
+                Text(_reason(x, l), style: TextStyle(color: Pin.sub, fontSize: 11.5)),
               ]),
             ),
             Checkbox(
@@ -331,7 +331,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
             Text(l.looseHeadBatches(_photoCount, _e.length),
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, height: 1.4)),
             const SizedBox(height: 6),
-            Text(l.looseHintBatches, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.5)),
+            Text(l.looseHintBatches, style: TextStyle(color: Pin.sub, fontSize: 13, height: 1.5)),
           ]),
         ),
         const SizedBox(height: 10),
@@ -363,7 +363,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
               childrenPadding: EdgeInsets.zero,
               title: Text(l.looseUnknownHead(unknown.fold(0, (n, x) => n + x.count), unknown.length),
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-              subtitle: Text(l.looseUnknownHint, style: const TextStyle(color: Pin.sub, fontSize: 12)),
+              subtitle: Text(l.looseUnknownHint, style: TextStyle(color: Pin.sub, fontSize: 12)),
               children: [for (final x in unknown) _card(x, l)],
             ),
           ),
@@ -391,7 +391,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            Expanded(child: Text(l.loosePos(_i + 1, _e.length), style: const TextStyle(color: Pin.sub, fontSize: 13))),
+            Expanded(child: Text(l.loosePos(_i + 1, _e.length), style: TextStyle(color: Pin.sub, fontSize: 13))),
             if (rest > 1)
               TextButton(
                 onPressed: () {
@@ -423,7 +423,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
           const SizedBox(height: 12),
           Text('${_when(x)} · ${l.loosePhotosN(x.count)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
           const SizedBox(height: 2),
-          Text(_reason(x, l), style: const TextStyle(color: Pin.sub, fontSize: 12.5)),
+          Text(_reason(x, l), style: TextStyle(color: Pin.sub, fontSize: 12.5)),
           const SizedBox(height: 10),
           Text(p == null ? l.looseAskWhere : l.looseAskBatch, style: const TextStyle(fontSize: 14)),
           const SizedBox(height: 6),

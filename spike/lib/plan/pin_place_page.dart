@@ -99,14 +99,14 @@ class _PinPlacePageState extends State<PinPlacePage> {
           ),
         ),
         Container(
-          decoration: const BoxDecoration(color: Pin.paper, border: Border(top: BorderSide(color: Pin.line))),
+          decoration: BoxDecoration(color: Pin.paper, border: Border(top: BorderSide(color: Pin.line))),
           child: SafeArea(
             top: false,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 if (widget.title.isNotEmpty)
-                  Text(widget.title, style: const TextStyle(color: Pin.sub, fontSize: 12.5)),
+                  Text(widget.title, style: TextStyle(color: Pin.sub, fontSize: 12.5)),
                 const SizedBox(height: 4),
                 Text(
                   _looking

@@ -39,7 +39,7 @@ class _AssetThumbState extends State<AssetThumb> {
   Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
         future: _f,
         builder: (c, s) => s.data == null
-            ? const ColoredBox(color: Pin.cardHi)
+            ? ColoredBox(color: Pin.cardHi)
             : Image.memory(s.data!, fit: widget.fit, gaplessPlayback: true),
       );
 }

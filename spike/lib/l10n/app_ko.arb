@@ -330,5 +330,13 @@
   "renameByGps": "사진 위치로 확인",
   "renameByName": "폴더 이름으로 추측",
   "renamePickTitle": "이름 바꿀 폴더",
-  "renamePickNone": "폴더를 골라 주세요"
+  "renamePickNone": "폴더를 골라 주세요",
+  "settingsLook": "스타일",
+  "lookHint": "바탕과 카드 모양이 바뀌어요. 로고는 그대로예요.",
+  "lookPaper": "종이 우표",
+  "lookClean": "깔끔(아이폰 느낌)",
+  "skinSystem": "선명한 파랑",
+  "skinMono": "무채색",
+  "skinPhoto": "사진색",
+  "skinPhotoNone": "사진에서 색을 찾지 못했어요. 사진을 불러온 뒤 다시 눌러 주세요."
 }

@@ -35,6 +35,7 @@ import 'trip/trip_mode.dart';
 import 'trip/trip_page.dart';
 import 'ui/gallery_preview.dart';
 import 'ui/palette.dart';
+import 'ui/photo_color.dart';
 import 'view/asset_thumb.dart';
 import 'view/folder_stamps.dart';
 import 'view/view_mode.dart';
@@ -46,15 +47,48 @@ const appBuild = String.fromEnvironment('APP_BUILD', defaultValue: 'dev');
 
 void main() => runApp(const SpikeApp());
 
-class SpikeApp extends StatelessWidget {
+class SpikeApp extends StatefulWidget {
   const SpikeApp({super.key});
 
   @override
+  State<SpikeApp> createState() => _SpikeAppState();
+}
+
+class _SpikeAppState extends State<SpikeApp> {
+  final _looks = Listenable.merge([skinNotifier, lookNotifier]);
+
+  @override
+  void initState() {
+    super.initState();
+    _looks.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    _looks.removeListener(_changed);
+    super.dispose();
+  }
+
+  /// 스타일·색이 바뀌면 열려 있는 화면까지 모두 다시 그린다(바뀌지 않는 위젯도 새 색으로).
+  void _changed() {
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      void rebuild(Element e) {
+        e.markNeedsBuild();
+        e.visitChildren(rebuild);
+      }
+
+      (context as Element).visitChildren(rebuild);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    // 고른 스킨 색이 바뀌면 앱 전체 색(버튼·칩·탭·스위치)이 함께 바뀐다.
-    return ValueListenableBuilder<Skin>(
-      valueListenable: skinNotifier,
-      builder: (context, skin, _) => MaterialApp(
+    // 고른 스타일·색이 바뀌면 앱 전체 색(바탕·카드·버튼·칩·탭·스위치)이 함께 바뀐다.
+    final skin = skinNotifier.value;
+    return Builder(
+      builder: (context) => MaterialApp(
       onGenerateTitle: (c) => AppLocalizations.of(c).appTitle,
       localizationsDelegates: const [
         AppLocalizations.delegate,
@@ -231,7 +265,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   Future<void> _init() async {
     final s = await AppStore.open();
     _store = s;
-    skinNotifier.value = skinById(await s.setting('skin'));
+    lookNotifier.value = lookById(await s.setting('look'));
+    skinNotifier.value = skinFromSetting(await s.setting('skin'), await s.setting('skin_photo'));
     // 한 번 고른 폴더와 폴더 규칙은 기억해서 다시 묻지 않는다.
     _pickedSaved = await s.setting('picked_folder');
     final kept = await _organizer.restorePicked(_pickedSaved);
@@ -1214,10 +1249,34 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                 child: Text(l.settingsTitle,
                     style: Theme.of(c).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
               ),
+              _section(c, l.settingsLook),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+                child: Text(l.lookHint, style: TextStyle(color: Pin.sub, fontSize: 13)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                child: Row(children: [
+                  for (final k in looks) ...[
+                    Expanded(
+                      child: _LookCard(
+                        look: k,
+                        label: _lookName(k, l),
+                        selected: k.id == Pin.look.id,
+                        onTap: () async {
+                          await _setLook(k);
+                          setSheet(() {});
+                        },
+                      ),
+                    ),
+                    if (k != looks.last) const SizedBox(width: 10),
+                  ],
+                ]),
+              ),
               _section(c, l.settingsSkin),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
-                child: Text(l.skinHint, style: const TextStyle(color: Pin.sub, fontSize: 13)),
+                child: Text(l.skinHint, style: TextStyle(color: Pin.sub, fontSize: 13)),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -1232,6 +1291,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                         setSheet(() {});
                       },
                     ),
+                  // 사진색: 내 여행 사진에서 뽑은 색. 누를 때마다 다시 뽑는다.
+                  _SkinSwatch(
+                    skin: Pin.skin.id == 'photo' ? Pin.skin : const Skin('photo', Color(0xFFB0B0B0), Color(0xFF6E6E73), Color(0xFFEDEDED)),
+                    label: l.skinPhoto,
+                    selected: Pin.skin.id == 'photo',
+                    icon: Icons.photo_outlined,
+                    onTap: () async {
+                      final ok = await _usePhotoColor();
+                      if (!ok && c.mounted) {
+                        ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(l.skinPhotoNone)));
+                      }
+                      setSheet(() {});
+                    },
+                  ),
                 ]),
               ),
               _section(c, l.settingsFolders),
@@ -1430,11 +1503,44 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     await _store?.setSetting('skin', k.id);
   }
 
+  Future<void> _setLook(Look k) async {
+    lookNotifier.value = k;
+    setState(() {});
+    await _store?.setSetting('look', k.id);
+  }
+
+  /// '사진색': 여행 사진(없으면 최근 사진) 몇 장의 작은 미리보기에서 가장 많이 보이는 선명한 색을 고른다.
+  /// 사진은 기기 안에서만 읽는다. 못 찾으면 false.
+  Future<bool> _usePhotoColor() async {
+    var assets = [for (final s in _items) if (s.place != null && !s.screenshot) s.asset];
+    if (assets.isEmpty) {
+      if (!await _ensurePhotoPermission()) return false;
+      final all = await PhotoManager.getAssetPathList(type: RequestType.image, onlyAll: true);
+      if (all.isEmpty) return false;
+      assets = await all.first.getAssetListRange(start: 0, end: 24);
+    }
+    if (assets.length > 24) {
+      final step = assets.length / 24;
+      assets = [for (var i = 0; i < 24; i++) assets[(i * step).floor()]];
+    }
+    final c = await dominantPhotoColor(assets);
+    _addLog('photo color: ${c == null ? 'none' : 'found'} from ${assets.length}');
+    if (c == null) return false;
+    await _store?.setSetting('skin_photo', c.toARGB32().toRadixString(16));
+    await _setSkin(photoSkin(c));
+    return true;
+  }
+
+  String _lookName(Look k, AppLocalizations l) => k.id == 'clean' ? l.lookClean : l.lookPaper;
+
   String _skinName(Skin k, AppLocalizations l) => switch (k.id) {
         'green' => l.skinGreen,
         'blue' => l.skinBlue,
         'lavender' => l.skinLavender,
         'peach' => l.skinPeach,
+        'system' => l.skinSystem,
+        'mono' => l.skinMono,
+        'photo' => l.skinPhoto,
         _ => l.skinPink,
       };
 
@@ -1551,7 +1657,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   /// 아래 큰 "이대로 정리 실행" 버튼 줄.
   Widget _runBar(AppLocalizations l, {EdgeInsets padding = const EdgeInsets.fromLTRB(16, 10, 16, 12)}) => Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: Pin.paper,
           border: Border(top: BorderSide(color: Pin.line)),
         ),
@@ -1579,7 +1685,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           Container(
             height: 78,
             padding: const EdgeInsets.symmetric(horizontal: 24),
-            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Pin.line))),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Pin.line))),
             child: Row(children: [
               const _Logo(size: 38),
               const SizedBox(width: 16),
@@ -1589,7 +1695,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                     scrollDirection: Axis.horizontal,
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
                       for (var i = 0; i < tabs.length; i++) ...[
-                        if (i > 0) const SizedBox(height: 20, child: VerticalDivider(width: 2, color: Pin.line)),
+                        if (i > 0) SizedBox(height: 20, child: VerticalDivider(width: 2, color: Pin.line)),
                         _TopTab(
                           label: tabs[i],
                           selected: _mode == UiMode.view && _viewTab == i,
@@ -1713,7 +1819,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           ],
         ),
       ),
-      const VerticalDivider(width: 1, thickness: 1, color: Pin.line),
+      VerticalDivider(width: 1, thickness: 1, color: Pin.line),
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(child: right),
@@ -1770,7 +1876,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
               const SizedBox(height: 2),
-              Text(sub, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.4)),
+              Text(sub, style: TextStyle(color: Pin.sub, fontSize: 13, height: 1.4)),
             ]),
           ),
         ]),
@@ -1832,7 +1938,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
               Text(l.tripsFound(_visits.length), style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 2),
               Text(l.tripsFoundSub(countries.length, cities.length, withGps),
-                  style: const TextStyle(color: Pin.sub, fontSize: 13)),
+                  style: TextStyle(color: Pin.sub, fontSize: 13)),
             ]),
           ),
           TextButton(onPressed: () => _setMode(UiMode.view), child: Text(l.seeInView)),
@@ -1879,7 +1985,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 8, 4, 18),
-          child: Text(l.tripHint, style: const TextStyle(color: Pin.sub, fontSize: 15, height: 1.55)),
+          child: Text(l.tripHint, style: TextStyle(color: Pin.sub, fontSize: 15, height: 1.55)),
         ),
         if (t == null)
           Card(
@@ -1888,7 +1994,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
               child: Column(children: [
                 const Text('🧳', style: TextStyle(fontSize: 48)),
                 const SizedBox(height: 10),
-                Text(l.tripEmpty, textAlign: TextAlign.center, style: const TextStyle(color: Pin.sub, height: 1.5)),
+                Text(l.tripEmpty, textAlign: TextAlign.center, style: TextStyle(color: Pin.sub, height: 1.5)),
                 const SizedBox(height: 16),
                 FilledButton.icon(
                   style: FilledButton.styleFrom(minimumSize: const Size(220, 52)),
@@ -1928,7 +2034,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: const TextStyle(color: Pin.sub, fontSize: 12.5)),
+            Text(title, style: TextStyle(color: Pin.sub, fontSize: 12.5)),
             const SizedBox(height: 2),
             Text(value, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
           ]),
@@ -1948,12 +2054,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
             style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800, height: 1.4, fontSize: 21)),
         const SizedBox(height: 8),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 2),
             child: Icon(Icons.verified_user_outlined, size: 15, color: Pin.sub),
           ),
           const SizedBox(width: 6),
-          Expanded(child: Text(l.heroPrivacy, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.5))),
+          Expanded(child: Text(l.heroPrivacy, style: TextStyle(color: Pin.sub, fontSize: 13, height: 1.5))),
         ]),
         const SizedBox(height: 16),
         PinButton(icon: Icons.photo_album_outlined, label: l.pickAlbum, onPressed: _busy ? null : _pickAlbums),
@@ -1991,13 +2097,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           Row(children: [
             Expanded(
               child: Text(info.isEmpty ? l.albumsAll : info.first,
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Pin.sub, fontSize: 12.5)),
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Pin.sub, fontSize: 12.5)),
             ),
             if (_pickedPhotos != null)
               IconButton(
                 tooltip: l.photosClear,
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.close, size: 18, color: Pin.sub),
+                icon: Icon(Icons.close, size: 18, color: Pin.sub),
                 onPressed: _busy ? null : _clearPickedPhotos,
               ),
             if (_scanned)
@@ -2052,7 +2158,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                   height: 112,
                   child: StampBox(
                     padding: const EdgeInsets.all(12),
-                    color: const Color(0xFFFCF7EE),
+                    color: Pin.button2,
                     hole: 4,
                     pitch: 12,
                     dashInset: 0,
@@ -2070,12 +2176,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
               top: 82,
               child: Transform.rotate(
                 angle: 0.18,
-                child: const SizedBox(
+                child: SizedBox(
                   width: 46,
                   height: 54,
                   child: StampBox(
                     padding: EdgeInsets.all(7),
-                    color: Color(0xFFFCF7EE),
+                    color: Pin.button2,
                     hole: 2.5,
                     pitch: 8,
                     dashInset: 0,
@@ -2113,7 +2219,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final sample = entries.isEmpty ? '' : entries.first.segments.join('/');
     return Material(
       color: Pin.card,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: const BorderSide(color: Pin.glassLine)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: Pin.glassLine)),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
         onTap: () => _openRules(l),
@@ -2132,7 +2238,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                 ],
               ]),
             ),
-            const Icon(Icons.chevron_right, color: Pin.sub),
+            Icon(Icons.chevron_right, color: Pin.sub),
           ]),
         ),
       ),
@@ -2148,7 +2254,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(l.sampleTitle, style: Theme.of(c).textTheme.titleLarge),
             const SizedBox(height: 4),
-            Text(l.sampleSub, style: const TextStyle(color: Pin.sub, fontSize: 13)),
+            Text(l.sampleSub, style: TextStyle(color: Pin.sub, fontSize: 13)),
             const SizedBox(height: 14),
             GalleryPreview(
               entries: planFolders(_pattern, exampleVisits(lang: _folderLang), citySub: _citySub),
@@ -2183,7 +2289,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
               style: OutlinedButton.styleFrom(
                 backgroundColor: Pin.cardHi,
                 foregroundColor: Pin.text,
-                side: const BorderSide(color: Pin.edge),
+                side: BorderSide(color: Pin.edge),
                 visualDensity: VisualDensity.compact,
               ),
               icon: const Icon(Icons.refresh_rounded, size: 17),
@@ -2197,7 +2303,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
             ),
           ]),
           const SizedBox(height: 6),
-          Text(l.styleBuildHint, style: const TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
+          Text(l.styleBuildHint, style: TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
           const SizedBox(height: 14),
           Wrap(spacing: 8, runSpacing: 10, children: [
             for (final p in FolderPart.values)
@@ -2267,7 +2373,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                 ],
               ),
               bottomNavigationBar: Container(
-                decoration: const BoxDecoration(color: Pin.paper, border: Border(top: BorderSide(color: Pin.line))),
+                decoration: BoxDecoration(color: Pin.paper, border: Border(top: BorderSide(color: Pin.line))),
                 child: SafeArea(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
@@ -2307,14 +2413,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           top: 10,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: const Color(0xEEFBF6EE),
+              color: Pin.paper.withValues(alpha: 0.93),
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: Pin.glassLine),
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
               child: Text(l.photoCountBadge(total),
-                  style: const TextStyle(color: Pin.text, fontWeight: FontWeight.w700, fontSize: 12)),
+                  style: TextStyle(color: Pin.text, fontWeight: FontWeight.w700, fontSize: 12)),
             ),
           ),
         ),
@@ -2531,11 +2637,12 @@ class _ModeDot extends StatelessWidget {
 
 /// 설정의 스킨 색 고르기 한 칸: 우표 모양 색 견본 + 이름.
 class _SkinSwatch extends StatelessWidget {
-  const _SkinSwatch({required this.skin, required this.label, required this.selected, required this.onTap});
+  const _SkinSwatch({required this.skin, required this.label, required this.selected, required this.onTap, this.icon});
   final Skin skin;
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final IconData? icon; // 고르지 않았을 때 가운데 그림(사진색)
 
   @override
   Widget build(BuildContext context) => GestureDetector(
@@ -2548,13 +2655,15 @@ class _SkinSwatch extends StatelessWidget {
               height: 58,
               child: StampBox(
                 padding: const EdgeInsets.all(7),
-                color: selected ? skin.soft : const Color(0xFFFCF7EE),
+                color: selected ? skin.soft : Pin.button2,
                 hole: 3,
                 pitch: 9,
                 dashInset: 0,
                 child: DecoratedBox(
                   decoration: BoxDecoration(color: skin.main, borderRadius: BorderRadius.circular(8)),
-                  child: selected ? const Icon(Icons.check_rounded, color: Colors.white, size: 22) : null,
+                  child: selected
+                      ? const Icon(Icons.check_rounded, color: Colors.white, size: 22)
+                      : (icon == null ? null : Icon(icon, color: Colors.white, size: 22)),
                 ),
               ),
             ),
@@ -2568,6 +2677,60 @@ class _SkinSwatch extends StatelessWidget {
                   fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
                   color: selected ? skin.deep : Pin.text,
                 )),
+          ]),
+        ),
+      );
+}
+
+/// 스타일 고르기 카드: 바탕·카드 색과 버튼 모양을 작게 보여 준다.
+class _LookCard extends StatelessWidget {
+  const _LookCard({required this.look, required this.label, required this.selected, required this.onTap});
+  final Look look;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: look.paper,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: selected ? Pin.accent : look.edge, width: selected ? 2.4 : 1),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Container(
+              height: 46,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: look.card,
+                borderRadius: BorderRadius.circular(look.flat ? 10 : 6),
+                border: look.flat ? null : Border.all(color: look.glassLine),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Container(width: 46, height: 7, color: look.text.withValues(alpha: 0.8)),
+                const SizedBox(height: 5),
+                Container(width: 70, height: 5, color: look.sub.withValues(alpha: 0.6)),
+              ]),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              height: 18,
+              decoration: BoxDecoration(color: Pin.accent, borderRadius: BorderRadius.circular(look.flat ? 6 : 9)),
+            ),
+            const SizedBox(height: 8),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              if (selected) ...[Icon(Icons.check_circle, size: 16, color: Pin.accentDeep), const SizedBox(width: 4)],
+              Flexible(
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 13, fontWeight: selected ? FontWeight.w800 : FontWeight.w600, color: look.text)),
+              ),
+            ]),
           ]),
         ),
       );

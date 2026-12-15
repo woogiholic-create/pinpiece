@@ -17,38 +17,122 @@ class Skin {
   final Color soft;
 }
 
-/// 고를 수 있는 파스텔 스킨. 첫 번째(파스텔 핑크)가 기본.
+/// 고를 수 있는 색. 첫 번째(파스텔 핑크)가 기본. '사진색'은 [photoSkin] 으로 사진에서 만든다.
 const skins = [
   Skin('pink', Color(0xFFE8998D), Color(0xFFC46E61), Color(0xFFF8DED7)),
   Skin('green', Color(0xFF8DC4A2), Color(0xFF55946D), Color(0xFFDCEEE2)),
   Skin('blue', Color(0xFF8DB7DB), Color(0xFF5687B4), Color(0xFFDDE9F5)),
   Skin('lavender', Color(0xFFB8A7DE), Color(0xFF8670BE), Color(0xFFE9E2F6)),
   Skin('peach', Color(0xFFF1B27C), Color(0xFFBF7F42), Color(0xFFFBE6D2)),
+  Skin('system', Color(0xFF0A7AFF), Color(0xFF0062CC), Color(0xFFE6F0FF)), // 선명한 파랑(아이폰 기본색 느낌)
+  Skin('mono', Color(0xFF48484A), Color(0xFF1C1C1E), Color(0xFFE5E5EA)), // 무채색
 ];
 
 Skin skinById(String? id) => skins.firstWhere((s) => s.id == id, orElse: () => skins.first);
+
+/// 사진에서 뽑은 색으로 만든 스킨. 너무 옅거나 진하지 않게 밝기·채도를 맞춘다.
+Skin photoSkin(Color c) {
+  final h = HSLColor.fromColor(c);
+  final sat = h.saturation.clamp(0.35, 0.75).toDouble();
+  return Skin(
+    'photo',
+    h.withSaturation(sat).withLightness(0.55).toColor(),
+    h.withSaturation(sat).withLightness(0.36).toColor(),
+    h.withSaturation((sat * 0.8).clamp(0.3, 0.7).toDouble()).withLightness(0.92).toColor(),
+  );
+}
+
+/// 저장한 값으로 스킨을 고른다. 'photo' 면 저장한 사진색(ARGB 16진수)으로 만든다.
+Skin skinFromSetting(String? id, String? photoHex) {
+  if (id == 'photo') {
+    final v = int.tryParse(photoHex ?? '', radix: 16);
+    if (v != null) return photoSkin(Color(v));
+  }
+  return skinById(id);
+}
+
+/// 화면 스타일: 바탕·카드·글자 색과 꾸밈(우표 톱니·점선)을 함께 바꾼다. 색(스킨)과 따로 고른다.
+class Look {
+  const Look(this.id,
+      {required this.paper,
+      required this.navy,
+      required this.card,
+      required this.cardHi,
+      required this.line,
+      required this.glassLine,
+      required this.edge,
+      required this.text,
+      required this.sub,
+      required this.button2,
+      required this.flat});
+  final String id;
+  final Color paper, navy, card, cardHi, line, glassLine, edge, text, sub;
+
+  /// 보조 버튼·고르지 않은 칩 바탕
+  final Color button2;
+
+  /// true: 꾸밈 없는 깔끔한 카드(우표 톱니·점선 없음, 흰 카드 + 회색 바탕).
+  final bool flat;
+}
+
+/// 고를 수 있는 스타일. 첫 번째(종이·우표)가 기본.
+const looks = [
+  Look('paper',
+      paper: Color(0xFFFBF6EE),
+      navy: Color(0xFFF3EADC),
+      card: Color(0xFFF8F0E3),
+      cardHi: Color(0xFFEFE3CF),
+      line: Color(0xFFE6D8C2),
+      glassLine: Color(0xFFDCC9AC),
+      edge: Color(0xFFD5C0A0),
+      text: Color(0xFF3F3129),
+      sub: Color(0xFF8C7A69),
+      button2: Color(0xFFFCF8F1),
+      flat: false),
+  // 깔끔: 아이폰 설정 화면처럼 옅은 회색 바탕에 흰 카드, 검은 글자.
+  Look('clean',
+      paper: Color(0xFFF2F2F7),
+      navy: Color(0xFFF2F2F7),
+      card: Color(0xFFFFFFFF),
+      cardHi: Color(0xFFE9E9EE),
+      line: Color(0xFFE5E5EA),
+      glassLine: Color(0xFFE5E5EA),
+      edge: Color(0xFFD1D1D6),
+      text: Color(0xFF1C1C1E),
+      sub: Color(0xFF8E8E93),
+      button2: Color(0xFFFFFFFF),
+      flat: true),
+];
+
+Look lookById(String? id) => looks.firstWhere((s) => s.id == id, orElse: () => looks.first);
+
+/// 지금 스타일. 바뀌면 앱 전체 테마를 다시 만든다.
+final lookNotifier = ValueNotifier<Look>(looks.first);
 
 /// 지금 스킨. 바뀌면 앱 전체 테마를 다시 만든다.
 final skinNotifier = ValueNotifier<Skin>(skins.first);
 
 /// PinPiece 색. 크림색 종이 바탕 + 갈색 글자 + 스킨 강조색.
 class Pin {
-  static const paper = Color(0xFFFBF6EE); // 바탕
-  static const navy = Color(0xFFF3EADC); // 카드 안쪽 칸(예전 이름을 그대로 씀)
-  static const bar = paper;
-  static const navBar = paper;
-  static const card = Color(0xFFF8F0E3); // 카드
-  static const cardHi = Color(0xFFEFE3CF); // 베이지 칩·선택 안 된 것
-  static const line = Color(0xFFE6D8C2); // 얇은 줄
-  static const glassLine = Color(0xFFDCC9AC); // 카드 테두리
-  static const edge = Color(0xFFD5C0A0); // 점선·우표 테두리
+  static Look get look => lookNotifier.value;
+  static Color get paper => look.paper; // 바탕
+  static Color get navy => look.navy; // 카드 안쪽 칸(예전 이름을 그대로 씀)
+  static Color get bar => paper;
+  static Color get navBar => paper;
+  static Color get card => look.card; // 카드
+  static Color get cardHi => look.cardHi; // 베이지 칩·선택 안 된 것
+  static Color get line => look.line; // 얇은 줄
+  static Color get glassLine => look.glassLine; // 카드 테두리
+  static Color get edge => look.edge; // 점선·우표 테두리
+  static Color get button2 => look.button2; // 보조 버튼 바탕
+  static bool get flat => look.flat; // 깔끔 스타일(꾸밈 없음)
   static const yellow = Color(0xFFE6B45A); // 폴더 그림
   static const mint = Color(0xFF5C9E7C); // 민트 글자
   static const mintSoft = Color(0xFFD5ECDF); // 민트 배지 바탕
   static const mintChip = Color(0xFF9CCBAF); // 국기 칩
   static const blueChip = Color(0xFF93BCDD); // 나라 칩
-  static const text = Color(0xFF3F3129); // 갈색 글자
-  static const sub = Color(0xFF8C7A69);
+  static Color get text => look.text; // 글자
+  static Color get sub => look.sub;
 
   static Skin get skin => skinNotifier.value;
   static Color get accent => skin.main;
@@ -56,12 +140,18 @@ class Pin {
   static Color get accentSoft => skin.soft;
 
   /// 크림색 카드(테두리 + 옅은 그림자).
-  static BoxDecoration glass({double radius = 20}) => BoxDecoration(
-        color: card,
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: glassLine),
-        boxShadow: const [BoxShadow(color: Color(0x18785532), blurRadius: 14, offset: Offset(0, 5))],
-      );
+  static BoxDecoration glass({double radius = 20}) => flat
+      ? BoxDecoration(
+          color: card,
+          borderRadius: BorderRadius.circular(radius),
+          boxShadow: const [BoxShadow(color: Color(0x0F000000), blurRadius: 10, offset: Offset(0, 2))],
+        )
+      : BoxDecoration(
+          color: card,
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: glassLine),
+          boxShadow: const [BoxShadow(color: Color(0x18785532), blurRadius: 14, offset: Offset(0, 5))],
+        );
 }
 
 // ───────────────────────── 그리기 도구 ─────────────────────────
@@ -109,10 +199,11 @@ class StampPainter extends CustomPainter {
     this.hole = 5,
     this.pitch = 15,
     this.dashInset = 11,
-    this.dashColor = Pin.edge,
-    this.border = Pin.line,
+    Color? dashColor,
+    Color? border,
     this.shadow = true,
-  });
+  })  : dashColor = dashColor ?? Pin.edge,
+        border = border ?? Pin.line;
   final Color fill, dashColor, border;
   final double hole, pitch;
 
@@ -167,7 +258,7 @@ class StampBox extends StatelessWidget {
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(22),
-    this.color = Pin.card,
+    this.color,
     this.hole = 5,
     this.pitch = 15,
     this.dashInset = 11,
@@ -175,15 +266,25 @@ class StampBox extends StatelessWidget {
   });
   final Widget child;
   final EdgeInsets padding;
-  final Color color;
+  final Color? color; // 없으면 카드 색
   final double hole, pitch, dashInset;
   final bool shadow;
 
   @override
-  Widget build(BuildContext context) => CustomPaint(
-        painter: StampPainter(fill: color, hole: hole, pitch: pitch, dashInset: dashInset, shadow: shadow),
+  Widget build(BuildContext context) {
+    final fill = color ?? Pin.card;
+    // 깔끔 스타일: 톱니·점선 없이 둥근 카드.
+    if (Pin.flat) {
+      return Container(
+        decoration: Pin.glass(radius: hole >= 5 ? 22 : 12).copyWith(color: fill, boxShadow: shadow ? null : const []),
         child: Padding(padding: padding, child: child),
       );
+    }
+    return CustomPaint(
+      painter: StampPainter(fill: fill, hole: hole, pitch: pitch, dashInset: dashInset, shadow: shadow),
+      child: Padding(padding: padding, child: child),
+    );
+  }
 }
 
 /// 크림 카드 + 안쪽 점선(폴더 구성·폴더 미리보기 카드).
@@ -193,20 +294,22 @@ class DashedCard extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.fromLTRB(20, 18, 20, 18),
     this.radius = 20,
-    this.color = Pin.card,
+    this.color,
   });
   final Widget child;
   final EdgeInsets padding;
   final double radius;
-  final Color color;
+  final Color? color; // 없으면 카드 색
 
   @override
   Widget build(BuildContext context) => Container(
-        decoration: Pin.glass(radius: radius).copyWith(color: color),
-        child: CustomPaint(
-          foregroundPainter: DashedRRectPainter(color: Pin.edge, radius: radius - 6, inset: 7, width: 1),
-          child: Padding(padding: padding, child: child),
-        ),
+        decoration: Pin.glass(radius: radius).copyWith(color: color ?? Pin.card),
+        child: Pin.flat
+            ? Padding(padding: padding, child: child)
+            : CustomPaint(
+                foregroundPainter: DashedRRectPainter(color: Pin.edge, radius: radius - 6, inset: 7, width: 1),
+                child: Padding(padding: padding, child: child),
+              ),
       );
 }
 
@@ -228,22 +331,28 @@ class PinButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final on = onPressed != null;
     final c = Pin.accent;
+    final flat = Pin.flat;
+    final r = flat ? 14.0 : 18.0;
     return Opacity(
       opacity: on ? 1 : 0.5,
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: c,
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: on ? [BoxShadow(color: c.withValues(alpha: 0.4), blurRadius: 14, offset: const Offset(0, 6))] : null,
+          borderRadius: BorderRadius.circular(r),
+          boxShadow: on && !flat
+              ? [BoxShadow(color: c.withValues(alpha: 0.4), blurRadius: 14, offset: const Offset(0, 6))]
+              : null,
         ),
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(r),
             onTap: onPressed,
             child: CustomPaint(
-              foregroundPainter: DashedRRectPainter(
-                  color: Colors.white.withValues(alpha: 0.6), radius: 13, inset: 6, dash: 6, gap: 4, width: 1.2),
+              foregroundPainter: flat
+                  ? null
+                  : DashedRRectPainter(
+                      color: Colors.white.withValues(alpha: 0.6), radius: 13, inset: 6, dash: 6, gap: 4, width: 1.2),
               child: SizedBox(
                 height: height,
                 child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -255,7 +364,8 @@ class PinButton extends StatelessWidget {
                     child: Text(label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16.5)),
+                        style: TextStyle(
+                            color: Colors.white, fontWeight: flat ? FontWeight.w700 : FontWeight.w800, fontSize: 16.5)),
                   ),
                 ]),
               ),
@@ -278,29 +388,33 @@ class DashedButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final on = onPressed != null;
+    // 깔끔 스타일: 테두리·점선 없이 옅은 강조색 바탕 + 강조색 글자.
+    final flat = Pin.flat;
+    final fg = flat ? Pin.accentDeep : Pin.text;
     return Opacity(
       opacity: on ? 1 : 0.5,
       child: Material(
-        color: const Color(0xFFFCF8F1),
+        color: flat ? Pin.accentSoft : Pin.button2,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16), side: const BorderSide(color: Pin.edge, width: 1.2)),
+            borderRadius: BorderRadius.circular(flat ? 14 : 16),
+            side: flat ? BorderSide.none : BorderSide(color: Pin.edge, width: 1.2)),
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(flat ? 14 : 16),
           onTap: onPressed,
           child: CustomPaint(
-            foregroundPainter: DashedRRectPainter(color: Pin.edge, radius: 11, inset: 5, width: 1),
+            foregroundPainter: flat ? null : DashedRRectPainter(color: Pin.edge, radius: 11, inset: 5, width: 1),
             child: SizedBox(
               height: height,
               child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                 if (icon != null) ...[
-                  Icon(icon, color: Pin.text, size: 21),
+                  Icon(icon, color: fg, size: 21),
                   const SizedBox(width: 8),
                 ],
                 Flexible(
                   child: Text(label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Pin.text, fontWeight: FontWeight.w800, fontSize: 15.5)),
+                      style: TextStyle(color: fg, fontWeight: flat ? FontWeight.w700 : FontWeight.w800, fontSize: 15.5)),
                 ),
               ]),
             ),
@@ -337,8 +451,8 @@ class PillChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = color ?? Pin.accent;
-    final fill = selected ? c : (outline ? const Color(0xFFFCF8F1) : Pin.cardHi);
-    final border = selected ? c : (outline ? c.withValues(alpha: 0.75) : Pin.edge);
+    final fill = selected ? c : (outline ? Pin.button2 : Pin.cardHi);
+    final border = selected ? c : (outline ? (Pin.flat ? Pin.edge : c.withValues(alpha: 0.75)) : Pin.edge);
     return Material(
       color: fill,
       shape: StadiumBorder(side: BorderSide(color: border, width: 1.3)),
@@ -558,21 +672,21 @@ ThemeData pinTheme([Skin? skin]) {
     onSurface: Pin.text,
     onSurfaceVariant: Pin.sub,
     surfaceContainerLowest: Pin.paper,
-    surfaceContainerLow: const Color(0xFFF9F2E7),
+    surfaceContainerLow: Pin.flat ? Pin.card : const Color(0xFFF9F2E7),
     surfaceContainer: Pin.card,
     surfaceContainerHigh: Pin.cardHi,
-    surfaceContainerHighest: const Color(0xFFE9DCC6),
+    surfaceContainerHighest: Pin.flat ? Pin.cardHi : const Color(0xFFE9DCC6),
     outline: Pin.edge,
     outlineVariant: Pin.line,
     inverseSurface: Pin.text,
     onInverseSurface: Pin.paper,
     inversePrimary: s.soft,
-    shadow: const Color(0xFF5A4030),
+    shadow: Pin.flat ? Colors.black : const Color(0xFF5A4030),
     scrim: Colors.black,
   );
   // 글꼴은 Pretendard(빌드할 때 받아 넣는다). 없으면 기본 글꼴로 보인다.
   const font = 'Pretendard';
-  const textTheme = TextTheme(
+  final textTheme = TextTheme(
     headlineMedium: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -0.6, height: 1.3),
     headlineSmall: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, letterSpacing: -0.5, height: 1.3),
     titleLarge: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -0.4, height: 1.35),
@@ -586,7 +700,7 @@ ThemeData pinTheme([Skin? skin]) {
     labelSmall: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
   );
   final base = ThemeData(
-    dividerTheme: const DividerThemeData(color: Pin.line, thickness: 1),
+    dividerTheme: DividerThemeData(color: Pin.line, thickness: 1),
     colorScheme: scheme,
     useMaterial3: true,
     brightness: Brightness.light,
@@ -604,7 +718,7 @@ ThemeData pinTheme([Skin? skin]) {
       surfaceTintColor: Colors.transparent,
       scrolledUnderElevation: 0,
       centerTitle: false,
-      iconTheme: const IconThemeData(color: Pin.text),
+      iconTheme: IconThemeData(color: Pin.text),
       titleTextStyle: base.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800, color: Pin.text),
     ),
     cardTheme: CardThemeData(
@@ -613,7 +727,7 @@ ThemeData pinTheme([Skin? skin]) {
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        side: const BorderSide(color: Pin.glassLine),
+        side: BorderSide(color: Pin.glassLine),
       ),
       margin: const EdgeInsets.symmetric(vertical: 6),
     ),
@@ -621,11 +735,11 @@ ThemeData pinTheme([Skin? skin]) {
     chipTheme: base.chipTheme.copyWith(
       backgroundColor: Pin.cardHi,
       selectedColor: s.main,
-      labelStyle: const TextStyle(color: Pin.text, fontWeight: FontWeight.w600),
+      labelStyle: TextStyle(color: Pin.text, fontWeight: FontWeight.w600),
       secondaryLabelStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
       checkmarkColor: Colors.white,
-      shape: const StadiumBorder(side: BorderSide(color: Pin.edge)),
-      side: const BorderSide(color: Pin.edge),
+      shape: StadiumBorder(side: BorderSide(color: Pin.edge)),
+      side: BorderSide(color: Pin.edge),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -639,8 +753,8 @@ ThemeData pinTheme([Skin? skin]) {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: Pin.text,
-        backgroundColor: const Color(0xFFFCF8F1),
-        side: const BorderSide(color: Pin.edge, width: 1.2),
+        backgroundColor: Pin.button2,
+        side: BorderSide(color: Pin.edge, width: 1.2),
         shape: pill,
         textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
       ),
@@ -650,15 +764,15 @@ ThemeData pinTheme([Skin? skin]) {
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
-        side: const WidgetStatePropertyAll(BorderSide(color: Pin.edge)),
+        side: WidgetStatePropertyAll(BorderSide(color: Pin.edge)),
         backgroundColor: WidgetStateProperty.resolveWith(
-            (st) => st.contains(WidgetState.selected) ? s.main : const Color(0xFFFCF8F1)),
+            (st) => st.contains(WidgetState.selected) ? s.main : Pin.button2),
         foregroundColor: WidgetStateProperty.resolveWith(
             (st) => st.contains(WidgetState.selected) ? Colors.white : Pin.text),
       ),
     ),
     switchTheme: SwitchThemeData(
-      thumbColor: const WidgetStatePropertyAll(Color(0xFFFFFCF7)),
+      thumbColor: WidgetStatePropertyAll(Pin.flat ? Colors.white : const Color(0xFFFFFCF7)),
       trackColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected) ? s.main : Pin.cardHi),
       trackOutlineColor: WidgetStateProperty.resolveWith(
           (st) => st.contains(WidgetState.selected) ? s.main : Pin.edge),
@@ -681,13 +795,13 @@ ThemeData pinTheme([Skin? skin]) {
       inactiveTrackColor: Pin.cardHi,
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: s.main, linearTrackColor: Pin.cardHi),
-    snackBarTheme: const SnackBarThemeData(
+    snackBarTheme: SnackBarThemeData(
       backgroundColor: Pin.text,
       contentTextStyle: TextStyle(color: Pin.paper),
       behavior: SnackBarBehavior.floating,
     ),
-    dialogTheme: const DialogThemeData(backgroundColor: Pin.paper, surfaceTintColor: Colors.transparent),
-    bottomSheetTheme: const BottomSheetThemeData(
+    dialogTheme: DialogThemeData(backgroundColor: Pin.paper, surfaceTintColor: Colors.transparent),
+    bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: Pin.paper,
       surfaceTintColor: Colors.transparent,
       showDragHandle: true,
