@@ -117,6 +117,7 @@ class ViewMode extends StatefulWidget {
     this.wide = false,
     this.tab = 0,
     this.onTab,
+    this.tabsOutside = false,
   });
 
   final List<ViewTrip> trips;
@@ -134,6 +135,9 @@ class ViewMode extends StatefulWidget {
   final bool wide;
   final int tab;
   final ValueChanged<int>? onTab;
+
+  /// 폰: 아래 탭 바(홈·지도·폴더·스탬프)가 [tab]을 고른다. 이 화면 안의 위쪽 탭 줄은 숨긴다.
+  final bool tabsOutside;
 
   @override
   State<ViewMode> createState() => _ViewModeState();
@@ -338,7 +342,11 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
       });
       return;
     }
-    _tabs.animateTo(0);
+    if (widget.tabsOutside) {
+      widget.onTab?.call(0);
+    } else {
+      _tabs.animateTo(0);
+    }
     _goCountry(s.cc);
   }
 
@@ -468,6 +476,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
           child: _sortPill(l),
         ),
       ),
+      if (!widget.tabsOutside)
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: TabBar(
@@ -485,7 +494,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
       ),
       if (widget.busy) const LinearProgressIndicator(minHeight: 2),
       Expanded(
-        child: IndexedStack(index: _tabs.index, children: [
+        child: IndexedStack(index: widget.tabsOutside ? widget.tab.clamp(0, 3) : _tabs.index, children: [
           _mapTab(l),
           _foldersTab(l),
           _stampsTab(l),

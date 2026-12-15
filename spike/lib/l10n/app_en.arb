@@ -743,5 +743,20 @@
   "skinSystem": "Bright blue",
   "skinMono": "Neutral gray",
   "skinPhoto": "From photos",
-  "skinPhotoNone": "Couldn't find a color in your photos. Load photos, then try again."
+  "skinPhotoNone": "Couldn't find a color in your photos. Load photos, then try again.",
+  "navHome": "Home",
+  "navMap": "Map",
+  "navFolders": "Folders",
+  "navStamps": "Stamps",
+  "homeTagline": "All your trips at a glance",
+  "homeOrganizeTitle": "Sort photos",
+  "homeOrganizeSub": "Folder names → photos to sort → sorted folders",
+  "homeStart": "Start",
+  "homeCountries": "Countries",
+  "homeCities": "Cities",
+  "homePhotos": "Photos",
+  "homeRecent": "Recent trips",
+  "homeSeeAll": "See all",
+  "homeTripSub": "Collects photos by city as you shoot",
+  "renameShort": "Rename"
 }

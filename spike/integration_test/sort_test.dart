@@ -161,7 +161,16 @@ void main() {
       await _settle(t);
       _noUiError(t, 'view tab $i');
     }
-    _report('ui ok: modes and view tabs');
+    // 아래 탭 바: 홈·지도·폴더·스탬프를 차례로 눌러 본다(홈에는 정리 시작 카드가 있어야 한다).
+    for (final tab in NavTab.values) {
+      api.goTab(tab);
+      await _settle(t);
+      _noUiError(t, 'nav tab ${tab.name}');
+    }
+    api.goTab(NavTab.home);
+    await _settle(t);
+    expect(find.byKey(const ValueKey('home-start')), findsOneWidget, reason: '홈에 사진 정리하기 카드가 보임');
+    _report('ui ok: modes, view tabs and nav tabs');
 
     // 4) 정리: 정리 모드 → 위치 없는 사진 확인(처음 표시 그대로) → 앱 폴더로 옮기기 → 이대로 정리.
     await api.setMode(UiMode.organize);

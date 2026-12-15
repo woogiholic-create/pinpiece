@@ -338,5 +338,20 @@
   "skinSystem": "선명한 파랑",
   "skinMono": "무채색",
   "skinPhoto": "사진색",
-  "skinPhotoNone": "사진에서 색을 찾지 못했어요. 사진을 불러온 뒤 다시 눌러 주세요."
+  "skinPhotoNone": "사진에서 색을 찾지 못했어요. 사진을 불러온 뒤 다시 눌러 주세요.",
+  "navHome": "홈",
+  "navMap": "지도",
+  "navFolders": "폴더",
+  "navStamps": "스탬프",
+  "homeTagline": "다녀온 곳을 한눈에",
+  "homeOrganizeTitle": "사진 정리하기",
+  "homeOrganizeSub": "폴더 이름 → 정리할 사진 → 정리된 폴더",
+  "homeStart": "시작하기",
+  "homeCountries": "나라",
+  "homeCities": "도시",
+  "homePhotos": "사진",
+  "homeRecent": "최근 여행",
+  "homeSeeAll": "모두 보기",
+  "homeTripSub": "찍는 대로 도시별로 모아 둘게요",
+  "renameShort": "이름 바꾸기"
 }

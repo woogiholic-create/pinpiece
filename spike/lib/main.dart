@@ -129,6 +129,9 @@ class Scanned {
 /// 화면 위 오른쪽 아이콘 3개로 바꾸는 모드. 마지막 모드를 기억한다.
 enum UiMode { view, organize, trip }
 
+/// 아래 탭 바: 홈·지도·폴더·스탬프. 정리와 여행 모드는 홈에서 들어가는 따로 화면이다.
+enum NavTab { home, map, folders, stamps }
+
 class ScanPage extends StatefulWidget {
   const ScanPage({super.key});
 
@@ -156,6 +159,7 @@ abstract class ScanPageTestApi {
   Future<void> openPlan();
   Future<void> setMode(UiMode m);
   void setViewTab(int i);
+  void goTab(NavTab t);
   Future<void> setTakeReceived(ReceivedSource src, bool v);
 }
 
@@ -181,6 +185,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   @override
   void setViewTab(int i) => _setViewTab(i);
   @override
+  void goTab(NavTab t) => _goTab(t);
+  @override
   Future<void> setTakeReceived(ReceivedSource src, bool v) => _setTakeReceived(src, v);
 
   final _log = <String>[];
@@ -197,7 +203,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   static final _defaultPattern = FolderPattern.standard.copyWith(countryParent: false);
   FolderPattern _pattern = _defaultPattern;
   UiMode _mode = UiMode.view;
-  int _viewTab = 0; // 넓은 화면 위쪽 탭(지도 앨범·폴더 미리보기·나라 스탬프·사진 목록)
+  int _viewTab = 0; // 뷰 안의 화면(0 지도 앨범·1 폴더 미리보기·2 나라 스탬프·3 사진 목록)
+  NavTab _tab = NavTab.home; // 아래 탭 바에서 고른 탭
+  final _viewKey = GlobalKey(); // 탭을 오가도 지도·정렬 상태가 남게 뷰 화면 하나를 계속 쓴다.
   bool _citySub = false; // 설정 > 분류 깊이: 나라 > 도시
   bool _showRoute = false; // 설정 > 지도에 이동 경로(기본 끔)
   LooseConfirm _looseConfirm = LooseConfirm.batch; // 위치 없는 사진 확인 방식
@@ -212,7 +220,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   bool _collecting = false;
   bool _devTrip = false; // 개발자 메뉴: 여행자 모드(시험 중) 켜기. 끄면 모드 버튼도 숨고 저절로 모으지도 않는다.
 
-  List<UiMode> get _modes => [UiMode.view, UiMode.organize, if (_devTrip) UiMode.trip];
   DateTime? _customStart;
   DateTime? _customEnd;
   bool _scanned = false;
@@ -274,7 +281,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final style = await s.setting('folder_style');
     final rule = await s.setting('folder_rule');
     final depth = await s.setting('folder_depth');
-    final mode = await s.setting('ui_mode');
     final devTrip = await s.setting('dev_trip') == '1';
     final citySub = await s.setting('city_subfolder') == '1';
     final route = await s.setting('show_route') == '1';
@@ -300,7 +306,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
               FolderStyle.values.firstWhere((f) => f.name == style, orElse: () => legacyStyle(rule, depth)).pattern)
           .copyWith(countryParent: false);
       _devTrip = devTrip;
-      _mode = _modes.firstWhere((m) => m.name == mode, orElse: () => UiMode.view);
+      // 아래 탭 배치부터는 늘 홈에서 시작한다(정리·여행은 홈에서 들어가는 화면).
       _citySub = citySub;
       _showRoute = route;
       _looseConfirm = looseConfirm == 'each' ? LooseConfirm.each : LooseConfirm.batch;
@@ -1565,61 +1571,383 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final labels = {UiMode.view: l.modeView, UiMode.organize: l.modeOrganize, UiMode.trip: l.modeTrip};
-    // 태블릿·펼친 폴드(짧은 변이 600dp 이상)는 좌우 두 칸. 폰(접은 폴드 포함)은 아래 그대로.
-    if (MediaQuery.sizeOf(context).shortestSide >= 600) return _wideScaffold(l, labels);
+    // 태블릿·펼친 폴드(짧은 변이 600dp 이상)는 위쪽 헤더에 같은 네 탭. 폰(접은 폴드 포함)은 아래 탭 바.
+    final wide = MediaQuery.sizeOf(context).shortestSide >= 600;
+    return PopScope(
+      // 정리·여행 화면에서 뒤로 가면 홈으로, 홈이 아닌 탭에서 뒤로 가면 홈 탭으로.
+      canPop: _mode == UiMode.view && _tab == NavTab.home,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _goHome();
+      },
+      child: wide ? _wideScaffold(l) : _phoneScaffold(l),
+    );
+  }
+
+  void _goHome() {
+    if (_mode != UiMode.view) {
+      _setMode(UiMode.view);
+    } else {
+      setState(() => _tab = NavTab.home);
+    }
+  }
+
+  void _goTab(NavTab t) {
+    setState(() {
+      _tab = t;
+      switch (t) {
+        case NavTab.map:
+          _viewTab = 0;
+        case NavTab.stamps:
+          _viewTab = 2;
+        case NavTab.folders:
+          if (_viewTab != 1 && _viewTab != 3) _viewTab = 1;
+        case NavTab.home:
+          break;
+      }
+    });
+    if (_mode != UiMode.view) _setMode(UiMode.view);
+  }
+
+  String _tabTitle(AppLocalizations l) => switch (_tab) {
+        NavTab.home => l.navHome,
+        NavTab.map => l.navMap,
+        NavTab.folders => l.navFolders,
+        NavTab.stamps => l.navStamps,
+      };
+
+  Widget _settingsDot(AppLocalizations l) => _ModeDot(
+        icon: Icons.settings_outlined,
+        tooltip: l.settingsTitle,
+        selected: false,
+        framed: true,
+        onTap: () => _openSettings(l),
+      );
+
+  Widget _phoneScaffold(AppLocalizations l) {
+    // 정리·여행: 뒤로 가기 단추가 있는 따로 화면(아래 탭 바 없이).
+    if (_mode != UiMode.view) {
+      return Scaffold(
+        appBar: AppBar(
+          toolbarHeight: 60,
+          leading: IconButton(icon: const Icon(Icons.arrow_back), tooltip: l.navHome, onPressed: _goHome),
+          titleSpacing: 0,
+          title: Text(_mode == UiMode.organize ? l.homeOrganizeTitle : l.tripTitle,
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Pin.text)),
+          actions: [_settingsDot(l), const SizedBox(width: 12)],
+        ),
+        body: _mode == UiMode.organize ? _organizeBody(l) : _tripBody(l),
+        bottomNavigationBar: _mode == UiMode.organize ? _runBar(l) : null,
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
         toolbarHeight: 68,
-        title: const _Logo(),
-        actions: [
-          // 위쪽 오른편: 둥근 알약 안의 모드 아이콘(고른 것은 동그랗게 강조) + 설정.
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: Pin.card,
-              borderRadius: BorderRadius.circular(30),
-              border: Border.all(color: Pin.glassLine),
-            ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              for (final m in _modes)
-                _ModeDot(
-                  icon: _modeIcons[m]!,
-                  tooltip: labels[m]!,
-                  selected: m == _mode,
-                  onTap: () => _setMode(m),
-                ),
-            ]),
-          ),
-          const SizedBox(width: 6),
-          _ModeDot(
-            icon: Icons.settings_outlined,
-            tooltip: l.settingsTitle,
-            selected: false,
-            framed: true,
-            onTap: () => _openSettings(l),
-          ),
-          const SizedBox(width: 12),
-        ],
+        // 홈은 로고, 나머지 탭은 큰 제목.
+        title: _tab == NavTab.home
+            ? const _Logo()
+            : Text(_tabTitle(l),
+                style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -0.5, color: Pin.text)),
+        actions: [_settingsDot(l), const SizedBox(width: 12)],
       ),
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 220),
-        child: KeyedSubtree(
-          key: ValueKey(_mode),
-          child: switch (_mode) {
-            UiMode.view => _viewMode(),
-            UiMode.organize => _organizeBody(l),
-            UiMode.trip => _tripBody(l),
-          },
-        ),
-      ),
-      // 아래 탭 바는 두지 않는다(모드는 위쪽 아이콘으로 바꾼다). 정리 모드에서만 아래에 실행 버튼.
-      bottomNavigationBar: _mode == UiMode.organize ? _runBar(l) : null,
+      body: _tabBody(l),
+      bottomNavigationBar: _navBar(l),
     );
   }
 
+  /// 홈과 뷰 화면을 같이 쌓아 두어, 탭을 오가도 지도와 목록 상태가 남는다.
+  Widget _tabBody(AppLocalizations l, {bool wide = false}) => IndexedStack(
+        sizing: StackFit.expand,
+        index: _tab == NavTab.home ? 0 : 1,
+        children: [
+          wide
+              ? Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: _homeBody(l)))
+              : _homeBody(l),
+          Column(children: [
+            if (_tab == NavTab.folders) _folderBar(l),
+            Expanded(child: _viewMode(wide: wide)),
+          ]),
+        ],
+      );
+
+  /// 폴더 탭 위쪽: 폴더 미리보기 / 사진 목록 고르기 + 이미 정리된 폴더 이름 바꾸기.
+  Widget _folderBar(AppLocalizations l) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 12, 2),
+        child: Row(children: [
+          Expanded(
+            child: SegmentedButton<int>(
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment(value: 1, label: FittedBox(child: Text(l.tabFolders))),
+                ButtonSegment(value: 3, label: FittedBox(child: Text(l.tabPhotos))),
+              ],
+              selected: {_viewTab == 3 ? 3 : 1},
+              onSelectionChanged: (v) => setState(() => _viewTab = v.first),
+            ),
+          ),
+          const SizedBox(width: 6),
+          TextButton.icon(
+            onPressed: _busy ? null : _pickRenameFolders,
+            icon: const Icon(Icons.drive_file_rename_outline, size: 20),
+            label: Text(l.renameShort),
+          ),
+        ]),
+      );
+
+  Widget _navBar(AppLocalizations l) {
+    NavigationDestination d(IconData o, IconData f, String label) => NavigationDestination(
+          icon: Icon(o, color: Pin.sub),
+          selectedIcon: Icon(f, color: Pin.accentDeep),
+          label: label,
+        );
+    return NavigationBarTheme(
+      data: NavigationBarThemeData(
+        labelTextStyle: WidgetStateProperty.resolveWith((st) => TextStyle(
+            fontSize: 12,
+            fontWeight: st.contains(WidgetState.selected) ? FontWeight.w800 : FontWeight.w500,
+            color: st.contains(WidgetState.selected) ? Pin.accentDeep : Pin.sub)),
+      ),
+      child: Container(
+        decoration: BoxDecoration(border: Border(top: BorderSide(color: Pin.line))),
+        child: NavigationBar(
+          height: 66,
+          backgroundColor: Pin.paper,
+          surfaceTintColor: Colors.transparent,
+          indicatorColor: Pin.accentSoft,
+          selectedIndex: _tab.index,
+          onDestinationSelected: (i) => _goTab(NavTab.values[i]),
+          destinations: [
+            d(Icons.home_outlined, Icons.home_rounded, l.navHome),
+            d(Icons.map_outlined, Icons.map, l.navMap),
+            d(Icons.folder_outlined, Icons.folder, l.navFolders),
+            d(Icons.approval_outlined, Icons.approval, l.navStamps),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---------- 홈 ----------
+
+  Widget _homeBody(AppLocalizations l) {
+    final trips = _viewTrips;
+    final countries = {for (final t in trips) t.cc, for (final f in _folderStamps) f.cc};
+    final cities = {
+      for (final t in trips)
+        for (final c in t.cities) '${t.cc}/$c',
+      for (final f in _folderStamps)
+        if (f.city.isNotEmpty) '${f.cc}/${f.city}',
+    };
+    final photos = {
+      for (final t in trips)
+        for (final p in t.photos) p.id,
+      for (final f in _folderStamps) ...f.ids,
+    };
+    final recent = [...trips]..sort((a, b) => b.start.compareTo(a.start));
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      children: [
+        Text(l.homeTagline, style: TextStyle(fontSize: 15, color: Pin.sub)),
+        const SizedBox(height: 14),
+        _startCard(l),
+        if (_busy) ...[
+          const SizedBox(height: 10),
+          const LinearProgressIndicator(minHeight: 3),
+        ],
+        const SizedBox(height: 14),
+        Row(children: [
+          Expanded(child: _statBox('${countries.length}', l.homeCountries)),
+          const SizedBox(width: 10),
+          Expanded(child: _statBox('${cities.length}', l.homeCities)),
+          const SizedBox(width: 10),
+          Expanded(child: _statBox(_count(photos.length), l.homePhotos)),
+        ]),
+        const SizedBox(height: 22),
+        Row(children: [
+          Expanded(child: Text(l.homeRecent, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Pin.text))),
+          if (recent.isNotEmpty)
+            TextButton(onPressed: () => _goTab(NavTab.folders), child: Text(l.homeSeeAll)),
+        ]),
+        const SizedBox(height: 8),
+        if (recent.isEmpty)
+          _homeEmpty(l)
+        else
+          SizedBox(
+            height: 196,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: recent.length.clamp(0, 8),
+              separatorBuilder: (_, __) => const SizedBox(width: 10),
+              itemBuilder: (_, i) => _recentCard(recent[i], l),
+            ),
+          ),
+        if (_devTrip) ...[
+          const SizedBox(height: 22),
+          Text(l.tripTitle, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Pin.text)),
+          const SizedBox(height: 10),
+          _homeTile(
+            icon: Icons.luggage_outlined,
+            title: l.tripTitle,
+            sub: l.homeTripSub,
+            onTap: () => _setMode(UiMode.trip),
+          ),
+        ],
+      ],
+    );
+  }
+
+  static String _count(int n) {
+    final s = '$n';
+    final b = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) b.write(',');
+      b.write(s[i]);
+    }
+    return b.toString();
+  }
+
+  /// 홈 맨 위 큰 카드: 정리 3단계로 들어가는 곳.
+  Widget _startCard(AppLocalizations l) => Material(
+        color: Pin.accentDeep,
+        borderRadius: BorderRadius.circular(22),
+        child: InkWell(
+          key: const ValueKey('home-start'),
+          borderRadius: BorderRadius.circular(22),
+          onTap: () => _setMode(UiMode.organize),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 16, 18),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(l.homeOrganizeTitle,
+                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white)),
+                  const SizedBox(height: 6),
+                  Text(l.homeOrganizeSub,
+                      style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.85))),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 9),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+                    child: Text(l.homeStart,
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Pin.accentDeep)),
+                  ),
+                ]),
+              ),
+              const SizedBox(width: 8),
+              const Icon(Icons.drive_folder_upload_outlined, size: 52, color: Colors.white),
+            ]),
+          ),
+        ),
+      );
+
+  Widget _homeCardBox({required Widget child, EdgeInsets padding = const EdgeInsets.all(12)}) => Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: Pin.card,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Pin.glassLine),
+        ),
+        child: child,
+      );
+
+  Widget _statBox(String n, String label) => _homeCardBox(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+        child: Column(children: [
+          FittedBox(child: Text(n, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Pin.text))),
+          const SizedBox(height: 2),
+          Text(label, style: TextStyle(fontSize: 13, color: Pin.sub)),
+        ]),
+      );
+
+  Widget _recentCard(ViewTrip t, AppLocalizations l) {
+    final cover = t.photos.firstWhere((p) => p.id == t.coverId, orElse: () => t.photos.first);
+    final cities = t.cities;
+    return SizedBox(
+      width: 168,
+      child: Material(
+        color: Pin.card,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _goTab(NavTab.folders),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Pin.glassLine),
+            ),
+            padding: const EdgeInsets.all(8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(height: 112, width: double.infinity, child: AssetThumb(cover.asset, quality: 300)),
+              ),
+              const SizedBox(height: 8),
+              Text(l.tripCardTitle('${t.start.year}', t.country),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Pin.text)),
+              const SizedBox(height: 2),
+              Text(cities.isEmpty ? l.previewCount(t.photos.length) : cities.take(3).join(' · '),
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: Pin.sub)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _homeEmpty(AppLocalizations l) => _homeCardBox(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(_busy ? l.viewLoading : l.viewEmptyTitle,
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Pin.text)),
+          if (!_busy) ...[
+            const SizedBox(height: 6),
+            Text(l.viewEmptySub, style: TextStyle(fontSize: 13.5, height: 1.4, color: Pin.sub)),
+          ],
+        ]),
+      );
+
+  Widget _homeTile({required IconData icon, required String title, required String sub, required VoidCallback onTap}) =>
+      Material(
+        color: Pin.card,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Pin.glassLine),
+            ),
+            child: Row(children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(color: Pin.accentSoft, borderRadius: BorderRadius.circular(12)),
+                child: Icon(icon, color: Pin.accentDeep),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Pin.text)),
+                  const SizedBox(height: 3),
+                  Text(sub, style: TextStyle(fontSize: 13, color: Pin.sub)),
+                ]),
+              ),
+              Icon(Icons.chevron_right, color: Pin.sub),
+            ]),
+          ),
+        ),
+      );
+
   Widget _viewMode({bool wide = false}) => ViewMode(
+        key: _viewKey,
+        tabsOutside: !wide,
         trips: _viewTrips,
         store: _store,
         showRoute: _showRoute,
@@ -1650,8 +1978,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     if (_scanned) unawaited(_loadFolderStamps());
   }
 
+  /// 뷰 안의 화면을 고른다(0 지도 앨범·1 폴더 미리보기·2 나라 스탬프·3 사진 목록). 아래 탭도 같이 맞춘다.
   void _setViewTab(int i) {
-    setState(() => _viewTab = i);
+    setState(() {
+      _viewTab = i;
+      _tab = switch (i) { 0 => NavTab.map, 2 => NavTab.stamps, _ => NavTab.folders };
+    });
     if (_mode != UiMode.view) _setMode(UiMode.view);
   }
 
@@ -1675,9 +2007,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   // ---------- 넓은 화면(태블릿·펼친 폴드) ----------
 
-  /// 위쪽 한 줄 헤더(로고 · 가운데 탭 · 오른쪽 아이콘 묶음) + 아래 좌우 두 칸.
-  Widget _wideScaffold(AppLocalizations l, Map<UiMode, String> labels) {
-    final tabs = [l.tabMap, l.tabFolders, l.tabStamps, l.tabPhotos];
+  /// 위쪽 한 줄 헤더(로고 · 가운데 홈·지도·폴더·스탬프 탭 · 설정) + 아래 화면.
+  /// 정리·여행 화면에서는 가운데 탭 대신 뒤로 가기와 제목.
+  Widget _wideScaffold(AppLocalizations l) {
+    final tabs = [l.navHome, l.navMap, l.navFolders, l.navStamps];
+    final sub = _mode != UiMode.view;
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -1687,49 +2021,35 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
             padding: const EdgeInsets.symmetric(horizontal: 24),
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Pin.line))),
             child: Row(children: [
-              const _Logo(size: 38),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Center(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      for (var i = 0; i < tabs.length; i++) ...[
-                        if (i > 0) SizedBox(height: 20, child: VerticalDivider(width: 2, color: Pin.line)),
-                        _TopTab(
-                          label: tabs[i],
-                          selected: _mode == UiMode.view && _viewTab == i,
-                          onTap: () => _setViewTab(i),
-                        ),
-                      ],
-                    ]),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Container(
-                padding: const EdgeInsets.all(5),
-                decoration: BoxDecoration(
-                  color: Pin.card,
-                  borderRadius: BorderRadius.circular(32),
-                  border: Border.all(color: Pin.glassLine),
-                ),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  for (final m in _modes)
-                    _ModeDot(
-                      icon: _modeIcons[m]!,
-                      tooltip: labels[m]!,
-                      selected: m == _mode,
-                      onTap: () => _setMode(m),
+              if (sub) ...[
+                IconButton(icon: const Icon(Icons.arrow_back), tooltip: l.navHome, onPressed: _goHome),
+                const SizedBox(width: 4),
+                Text(_mode == UiMode.organize ? l.homeOrganizeTitle : l.tripTitle,
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Pin.text)),
+                const Spacer(),
+              ] else ...[
+                const _Logo(size: 38),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        for (var i = 0; i < tabs.length; i++) ...[
+                          if (i > 0) SizedBox(height: 20, child: VerticalDivider(width: 2, color: Pin.line)),
+                          _TopTab(
+                            label: tabs[i],
+                            selected: _tab.index == i,
+                            onTap: () => _goTab(NavTab.values[i]),
+                          ),
+                        ],
+                      ]),
                     ),
-                  _ModeDot(
-                    icon: Icons.settings_outlined,
-                    tooltip: l.settingsTitle,
-                    selected: false,
-                    onTap: () => _openSettings(l),
                   ),
-                ]),
-              ),
+                ),
+                const SizedBox(width: 16),
+              ],
+              _settingsDot(l),
             ]),
           ),
           Expanded(
@@ -1738,7 +2058,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
               child: KeyedSubtree(
                 key: ValueKey(_mode),
                 child: switch (_mode) {
-                  UiMode.view => _viewMode(wide: true),
+                  UiMode.view => _tabBody(l, wide: true),
                   UiMode.organize => _organizeWide(l),
                   UiMode.trip => Center(
                       child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: _tripBody(l)),
@@ -1829,11 +2149,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     ]);
   }
 
-  static const _modeIcons = {
-    UiMode.view: Icons.map_outlined,
-    UiMode.organize: Icons.create_new_folder_outlined,
-    UiMode.trip: Icons.luggage_outlined,
-  };
 
   /// 정리 모드: 사진 고르기와 폴더 이름만. 지도는 없다.
   Widget _organizeBody(AppLocalizations l) {
@@ -1941,7 +2256,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                   style: TextStyle(color: Pin.sub, fontSize: 13)),
             ]),
           ),
-          TextButton(onPressed: () => _setMode(UiMode.view), child: Text(l.seeInView)),
+          TextButton(onPressed: () => _goTab(NavTab.map), child: Text(l.seeInView)),
         ]),
       ),
     );
