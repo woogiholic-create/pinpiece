@@ -184,6 +184,23 @@ fi
   done
 ) &
 DOCTAP=$!
+# 3-3) 에뮬레이터의 시스템 UI가 느려서 "응답하지 않음" 창이 뜨면 "대기"를 눌러 닫는다(앱 문제가 아니라 에뮬레이터 부하).
+: > "$OUT/anr.txt"
+(
+  while true; do
+    sleep 4
+    adb shell dumpsys window windows </dev/null 2>/dev/null | grep -q 'Application Not Responding' || continue
+    adb shell "uiautomator dump /data/local/tmp/pp_anr.xml >/dev/null 2>&1" </dev/null
+    X=$(adb shell cat /data/local/tmp/pp_anr.xml </dev/null 2>/dev/null)
+    adb shell rm -f /data/local/tmp/pp_anr.xml </dev/null >/dev/null 2>&1
+    B=$(echo "$X" | grep -oE 'text="(대기|Wait|WAIT)"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1)
+    [ -z "$B" ] && continue
+    set -- $(echo "$B" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | grep -oE '[0-9]+')
+    adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)) </dev/null
+    echo "E2E| not-responding dialog: tapped wait ($(echo "$X" | grep -oE 'text="[^"]*응답[^"]*"|text="[^"]*isn.t responding[^"]*"' | head -1))" >> "$OUT/anr.txt"
+  done
+) &
+ANRTAP=$!
 adb logcat -c </dev/null
 
 # 4) 테스트
@@ -216,7 +233,7 @@ adb shell content query --uri content://media/external/file --projection _displa
 flutter test integration_test/rename_test.dart -d "$DEV" --dart-define=E2E_CONSENT=$([ "$CONSENT" = 1 ] && echo true || echo false) --reporter expanded 2>&1 | tee "$OUT/rename.txt"
 RC2=${PIPESTATUS[0]}
 [ "$RC" = 0 ] && RC=$RC2
-kill $GRANT $SHOTS $TAPPER $DOCTAP 2>/dev/null
+kill $GRANT $SHOTS $TAPPER $DOCTAP $ANRTAP 2>/dev/null
 adb logcat -d </dev/null > "$OUT/logcat.txt"
 q > "$OUT/media-after.txt"
 find "$OUT/shots" -size 0 -delete
@@ -231,6 +248,7 @@ find "$OUT/shots" -size 0 -delete
   grep -h "E2E|" "$OUT/test.txt" "$OUT/rename.txt" "$OUT/logcat.txt" | sed 's/.*E2E| //' | awk '!seen[$0]++'
   grep -m3 -iE 'Background activity (launch|start) blocked|Abort background activity|BAL_BLOCK' "$OUT/logcat.txt" | sed 's/^/BAL: /' | cut -c1-200
   [ -s "$OUT/folder-access.txt" ] && { echo "폴더 접근 창 누른 횟수: $(grep -c 'tapped' "$OUT/folder-access.txt")"; sed 's/.*E2E| //' "$OUT/folder-access.txt" | awk '!seen[$0]++' | head -12; }
+  [ -s "$OUT/anr.txt" ] && { echo "응답 없음 창 닫은 횟수: $(grep -c 'tapped' "$OUT/anr.txt")"; sed 's/.*E2E| //' "$OUT/anr.txt" | awk '!seen[$0]++' | head -3; }
   [ -s "$OUT/consent.txt" ] && { echo "허용 창 누른 횟수: $(grep -c 'tapped' "$OUT/consent.txt")"; sed 's/.*E2E| //' "$OUT/consent.txt" | awk '!seen[$0]++' | head -20; }
   echo '```'
 } > "$OUT/summary.md"
