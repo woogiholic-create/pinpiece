@@ -23,6 +23,21 @@ bool looksReceived({String? relativePath, String? title}) {
   return !rel.startsWith('dcim/');
 }
 
+/// 다른 사람에게서 받은 사진의 출처. 설정에서 출처마다 여행 폴더에 넣을지 고른다.
+enum ReceivedSource { kakao, quickShare }
+
+/// 파일 이름·폴더로 출처를 짐작한다(안드로이드). 모르면 null.
+/// 카카오톡: KakaoTalk_ 이름이나 KakaoTalk 폴더. 퀵쉐어: 삼성 'Download/Quick Share', 'Nearby Share' 폴더.
+/// 구글 퀵쉐어처럼 Download 에 바로 저장되는 사진은 내려받은 사진과 구별할 수 없다.
+ReceivedSource? receivedSource({String? relativePath, String? title}) {
+  final name = (title ?? '').toLowerCase();
+  final rel = (relativePath ?? '').toLowerCase();
+  if (name.startsWith('kakaotalk_') || rel.contains('kakaotalk')) return ReceivedSource.kakao;
+  final flat = rel.replaceAll(RegExp(r'[\s_-]'), '');
+  if (flat.contains('quickshare') || flat.contains('nearbyshare')) return ReceivedSource.quickShare;
+  return null;
+}
+
 /// 받은 사진과 [suggestForLoosePhotos] 에 쓰는 날짜: 파일 이름 날짜가 하루 넘게 다르면 이름 쪽.
 DateTime effectiveTime(LoosePhoto p) =>
     p.nameDate != null && p.nameDate!.difference(p.takenAt).abs() > const Duration(days: 1)

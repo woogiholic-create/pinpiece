@@ -13,19 +13,51 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # screen: phone / tablet / fold, lang: en(집 미국) / ko(한국어·서울 시간대, 집 한국),
+        # take: 1 이면 설정 "받은 사진도 여행 폴더에 넣기"(카톡·퀵쉐어)를 켜고 돌린다(기본은 끔).
         include:
+          - name: phone-android12
+            api: 31
+            screen: phone
+            lang: en
+            take: 0
           - name: phone-android13
             api: 33
-            profile: phone
+            screen: phone
+            lang: en
+            take: 0
           - name: tablet-android13
             api: 33
-            profile: tablet
-          - name: phone-android15
+            screen: tablet
+            lang: en
+            take: 0
+          - name: fold-android14-received-on
+            api: 34
+            screen: fold
+            lang: en
+            take: 1
+          - name: korean-android14
+            api: 34
+            screen: phone
+            lang: ko
+            take: 0
+          - name: phone-android15-received-on
             api: 35
-            profile: phone
+            screen: phone
+            lang: en
+            take: 1
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
+
+      # 에뮬레이터 이미지가 커서 기본 러너 디스크가 모자란다. 쓰지 않는 도구를 지운다.
+      - name: 디스크 비우기
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/share/miniconda /usr/local/julia* \
+            /usr/local/lib/node_modules /opt/microsoft /opt/google/chrome /usr/lib/firefox
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
 
       - name: 에뮬레이터 가속(KVM) 켜기
         run: |
@@ -65,6 +97,8 @@ jobs:
         run: |
           pip install --quiet pillow
           if [ -d geonames ]; then python3 tools/make_apk.py --geonames geonames --no-build; else python3 tools/make_apk.py --no-build; fi
+          rm -rf geonames
+          df -h /
 
       - name: 에뮬레이터에서 테스트
         uses: reactivecircus/android-emulator-runner@v2
@@ -74,9 +108,9 @@ jobs:
           arch: x86_64
           ram-size: 4096M
           disk-size: 6000M
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ matrix.lang == 'ko' && '-change-locale ko-KR -timezone Asia/Seoul' || '' }}
           disable-animations: true
-          script: bash tools/e2e/run_e2e.sh ${{ matrix.profile }}
+          script: bash tools/e2e/run_e2e.sh ${{ matrix.screen }} ${{ matrix.lang }} ${{ matrix.take }}
 
       - uses: actions/upload-artifact@v4
         if: always()

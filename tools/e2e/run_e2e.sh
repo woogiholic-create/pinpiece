@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # 에뮬레이터에서 PinPiece 자동 테스트를 돌린다. .github/workflows/e2e.yml 이 부른다.
-# 사용법: bash tools/e2e/run_e2e.sh <phone|fold|tablet>
+# 사용법: bash tools/e2e/run_e2e.sh <phone|fold|tablet> [en|ko] [0|1]
+#   두 번째: 기기 언어(ko 면 한국어·서울 시간대, 집 나라 한국). 세 번째: 1 이면 설정 "받은 사진도 여행 폴더에 넣기" 켬.
 # 결과: e2e-out/ (test.txt, 사진별 결과 summary.md, 화면 캡처 shots/, logcat.txt)
 set -uo pipefail
 PROFILE="${1:-phone}"
+LANG_CODE="${2:-en}"
+TAKE="${3:-0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/e2e-out"
 PKG=dev.pinpiece.spike
@@ -23,13 +26,30 @@ case "$PROFILE" in
 esac
 adb shell wm size </dev/null
 
+# 한국어 환경: 에뮬레이터 옵션(-change-locale)이 안 먹었으면 root 로 바꾸고 화면 시스템을 다시 띄운다.
+if [ "$LANG_CODE" = ko ]; then
+  loc=$(adb shell getprop persist.sys.locale </dev/null | tr -d '\r')
+  if [ "$loc" != ko-KR ]; then
+    adb root </dev/null; sleep 3; adb wait-for-device
+    adb shell "setprop persist.sys.locale ko-KR; setprop persist.sys.timezone Asia/Seoul; stop; sleep 2; start" </dev/null
+    sleep 40
+    for _ in $(seq 1 60); do adb shell pm path android </dev/null >/dev/null 2>&1 && break; sleep 2; done
+  fi
+  adb shell "setprop persist.sys.timezone Asia/Seoul" </dev/null 2>/dev/null || true
+  echo "언어 $(adb shell getprop persist.sys.locale </dev/null | tr -d '\r'), 시간대 $(adb shell date +%Z </dev/null | tr -d '\r')"
+  GEN_ARGS=(--lang ko --home KR)
+else
+  GEN_ARGS=()
+fi
+[ "$TAKE" = 1 ] && GEN_ARGS+=(--take-received)
+
 # 1) 시험 사진 만들어 넣기
 rm -rf /tmp/e2e
-python3 "$ROOT/tools/e2e/make_test_photos.py" --out /tmp/e2e || exit 1
+python3 "$ROOT/tools/e2e/make_test_photos.py" --out /tmp/e2e "${GEN_ARGS[@]}" || exit 1
 mapfile -t FILES < <(cd /tmp/e2e/files && find . -type f | sed 's|^\./||' | sort)
 for f in "${FILES[@]}"; do
   d=$(dirname "$f")
-  adb shell mkdir -p "/sdcard/$d" </dev/null
+  adb shell mkdir -p "'/sdcard/$d'" </dev/null
   adb push "/tmp/e2e/files/$f" "/sdcard/$d/" </dev/null >/dev/null
 done
 sleep 3
@@ -38,7 +58,7 @@ n=$(q | grep -c "Row:" || true)
 if [ "$n" -lt "${#FILES[@]}" ]; then
   echo "미디어 목록에 $n/${#FILES[@]}장. 스캔을 요청해요."
   for f in "${FILES[@]}"; do
-    adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/$f" </dev/null >/dev/null
+    adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/${f// /%20}" </dev/null >/dev/null
   done
   adb shell content call --uri content://media --method scan_volume --arg external_primary </dev/null >/dev/null 2>&1 || true
   sleep 8
@@ -75,7 +95,7 @@ adb logcat -c </dev/null
 SPEC=$(base64 -w0 /tmp/e2e/spec.json)
 cd "$ROOT/spike"
 flutter test integration_test/sort_test.dart -d "$DEV" \
-  --dart-define=E2E_SPEC="$SPEC" --dart-define=E2E_PROFILE="$PROFILE" --reporter expanded 2>&1 | tee "$OUT/test.txt"
+  --dart-define=E2E_SPEC="$SPEC" --dart-define=E2E_PROFILE="$PROFILE-$LANG_CODE" --dart-define=E2E_TAKE_RECEIVED=$([ "$TAKE" = 1 ] && echo true || echo false) --reporter expanded 2>&1 | tee "$OUT/test.txt"
 RC=${PIPESTATUS[0]}
 kill $GRANT $SHOTS 2>/dev/null
 adb logcat -d </dev/null > "$OUT/logcat.txt"
@@ -84,7 +104,7 @@ find "$OUT/shots" -size 0 -delete
 
 # 5) 요약
 {
-  echo "## PinPiece 자동 테스트: $PROFILE (API $SDK)"
+  echo "## PinPiece 자동 테스트: $PROFILE, $LANG_CODE, 받은 사진 넣기 $([ "$TAKE" = 1 ] && echo 켬 || echo 끔) (API $SDK)"
   echo
   if [ "$RC" = 0 ]; then echo "결과: 통과"; else echo "결과: **실패**"; fi
   echo

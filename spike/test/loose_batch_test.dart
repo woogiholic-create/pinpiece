@@ -66,4 +66,13 @@ void main() {
     expect(looksReceived(relativePath: 'DCIM/Camera/', title: 'a.jpg'), isFalse);
     expect(looksReceived(title: 'IMG_1.HEIC'), isFalse);
   });
+
+  test('received source: KakaoTalk and Quick Share', () {
+    expect(receivedSource(relativePath: 'Pictures/KakaoTalk/', title: 'a.jpg'), ReceivedSource.kakao);
+    expect(receivedSource(relativePath: 'DCIM/', title: 'KakaoTalk_20261203_1.jpg'), ReceivedSource.kakao);
+    expect(receivedSource(relativePath: 'Download/Quick Share/', title: 'IMG_1.jpg'), ReceivedSource.quickShare);
+    expect(receivedSource(relativePath: 'Download/Nearby Share/', title: 'IMG_1.jpg'), ReceivedSource.quickShare);
+    expect(receivedSource(relativePath: 'Download/', title: 'flyer.jpg'), isNull);
+    expect(receivedSource(relativePath: 'DCIM/Camera/', title: 'IMG_1.jpg'), isNull);
+  });
 }

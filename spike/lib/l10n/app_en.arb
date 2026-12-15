@@ -633,5 +633,9 @@
         "type": "int"
       }
     }
-  }
+  },
+  "takeReceivedHead": "Put received photos in trip folders",
+  "takeReceivedHint": "When off, those photos stay where they are, even with a location. AirDrop photos on iPhone can't be told apart, so they're sorted like any photo.",
+  "takeKakao": "Photos received in KakaoTalk",
+  "takeQuickShare": "Photos received by Quick Share"
 }

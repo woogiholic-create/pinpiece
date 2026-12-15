@@ -12,6 +12,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:spike/clues/batches.dart';
+import 'package:spike/l10n/gen/app_localizations.dart';
 import 'package:spike/main.dart';
 import 'package:spike/plan/loose_review_page.dart';
 import 'package:spike/plan/plan_page.dart';
@@ -19,6 +21,8 @@ import 'package:spike/storage/storage_channel.dart';
 
 const _spec = String.fromEnvironment('E2E_SPEC');
 const _profile = String.fromEnvironment('E2E_PROFILE', defaultValue: 'phone');
+// 설정 "받은 사진도 여행 폴더에 넣기"(카톡·퀵쉐어)를 켜고 돌릴지. 기본은 꺼진 채(앱 기본값).
+const _takeReceived = bool.fromEnvironment('E2E_TAKE_RECEIVED');
 
 class _Case {
   _Case(Map<String, dynamic> j)
@@ -74,7 +78,7 @@ void main() {
     final cases = [
       for (final j in jsonDecode(utf8.decode(base64.decode(_spec))) as List) _Case(j as Map<String, dynamic>),
     ];
-    _report('profile $_profile, photos ${cases.length}');
+    _report('profile $_profile, take received $_takeReceived, photos ${cases.length}');
 
     // 1) 권한: 실행 스크립트가 설치 직후 adb 로 준다(사람이 누르는 창 없이). 받을 때까지 기다린다.
     const option = PermissionRequestOption(
@@ -102,6 +106,14 @@ void main() {
       await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 2), what: '스캔');
     }
     _noUiError(t, '첫 화면');
+    if (_takeReceived) {
+      for (final src in ReceivedSource.values) {
+        await api.setTakeReceived(src, true);
+      }
+      await _settle(t);
+    }
+    final l = AppLocalizations.of(t.element(find.byType(ScanPage)));
+    _report('locale ${l.localeName}');
     final names = api.idsByName;
     _report('scanned ${names.length} photos, visits ${api.visitCount}, root ${api.appFolder}');
     for (final line in api.log.take(12).toList().reversed) {
@@ -134,10 +146,13 @@ void main() {
     await _settle(t);
     _noUiError(t, '위치 없는 사진 확인 화면');
     if (find.byType(LooseReviewPage).evaluate().isNotEmpty) {
-      final add = find.textContaining(RegExp(r'^Add \d+ and continue$'));
-      final skip = find.text('Continue without them');
+      // "n장 넣고 계속" 버튼(언어마다 글이 달라 앱 문구에서 앞뒤를 떼어 찾는다)
+      final parts = l.looseApplyN(987654).split('987654');
+      final add = find.textContaining(
+          RegExp('^${RegExp.escape(parts.first)}\\d+${RegExp.escape(parts.last)}\$'));
+      final skip = find.text(l.looseSkipAll);
       final w = add.evaluate().isNotEmpty ? add.evaluate().first.widget : null;
-      final label = w is Text ? w.data : (w is RichText ? w.text.toPlainText() : 'Continue without them');
+      final label = w is Text ? w.data : (w is RichText ? w.text.toPlainText() : l.looseSkipAll);
       _report('loose review: $label');
       await _tapText(t, add.evaluate().isNotEmpty ? add : skip, '위치 없는 사진 확인');
     }
@@ -145,8 +160,8 @@ void main() {
         timeout: const Duration(seconds: 30), what: '정리 미리보기');
     await _settle(t);
     _noUiError(t, '정리 미리보기');
-    await _tapText(t, find.text('Move to app folder'), '앱 폴더로 옮기기');
-    await _tapText(t, find.text('Organize like this'), '이대로 정리');
+    await _tapText(t, find.text(l.moveToAppFolder), '앱 폴더로 옮기기');
+    await _tapText(t, find.text(l.planRun), '이대로 정리');
     await _wait(t, () => find.byType(PlanPage).evaluate().isEmpty,
         timeout: const Duration(minutes: 3), what: '정리 끝');
     await _settle(t);

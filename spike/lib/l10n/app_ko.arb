@@ -283,5 +283,9 @@
   "pinLooking": "도시를 찾는 중…",
   "pinNoCity": "근처에 도시가 없어요. 도시 가까이를 눌러 주세요.",
   "pinUse": "여기로 정하기",
-  "pinFor": "사진 {n}장의 장소"
+  "pinFor": "사진 {n}장의 장소",
+  "takeReceivedHead": "받은 사진도 여행 폴더에 넣기",
+  "takeReceivedHint": "끄면 그 사진은 위치가 있어도 정리하지 않고 그대로 둬요. 아이폰 에어드롭은 사진만으로 구별할 수 없어 일반 사진처럼 정리돼요.",
+  "takeKakao": "카카오톡으로 받은 사진",
+  "takeQuickShare": "퀵쉐어로 받은 사진"
 }

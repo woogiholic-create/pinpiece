@@ -63,7 +63,7 @@ class SpikeApp extends StatelessWidget {
 
 class Scanned {
   Scanned(this.asset, this.takenAt, this.place, this.nameDate,
-      {this.lat, this.lon, this.name = '', this.received = false, this.screenshot = false});
+      {this.lat, this.lon, this.name = '', this.received = false, this.screenshot = false, this.source});
   final AssetEntity asset;
   final String name; // 파일 이름
   final DateTime takenAt;
@@ -77,6 +77,9 @@ class Scanned {
 
   /// 화면 캡처. 위치 없는 사진을 여행에 맞출 때 뺀다.
   final bool screenshot;
+
+  /// 카톡·퀵쉐어로 받은 사진이면 그 출처. 설정에서 끄면 위치가 있어도 정리하지 않는다.
+  final ReceivedSource? source;
 }
 
 /// 화면 위 오른쪽 아이콘 3개로 바꾸는 모드. 마지막 모드를 기억한다.
@@ -109,6 +112,7 @@ abstract class ScanPageTestApi {
   Future<void> openPlan();
   Future<void> setMode(UiMode m);
   void setViewTab(int i);
+  Future<void> setTakeReceived(ReceivedSource src, bool v);
 }
 
 class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver implements ScanPageTestApi {
@@ -132,6 +136,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   Future<void> setMode(UiMode m) => _setMode(m);
   @override
   void setViewTab(int i) => _setViewTab(i);
+  @override
+  Future<void> setTakeReceived(ReceivedSource src, bool v) => _setTakeReceived(src, v);
 
   final _log = <String>[];
   late final _organizer = Organizer(onPicked: (v) async => _store?.setSetting('picked_folder', v));
@@ -168,6 +174,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   bool _scanned = false;
   bool _limited = false; // 사진 접근이 '일부만 허용'
   bool _includeHome = false; // 국내(집 나라) 사진도 정리
+  // 받은 사진도 여행 폴더에 넣을지(출처마다). 기본은 넣지 않음.
+  bool _takeKakao = false;
+  bool _takeQuickShare = false;
+
+  bool _skipped(Scanned s) => switch (s.source) {
+        ReceivedSource.kakao => !_takeKakao,
+        ReceivedSource.quickShare => !_takeQuickShare,
+        null => false,
+      };
   String? _home;
   List<PhotoPoint> _points = [];
   String? _pickedSaved; // 저장해 둔 고른 폴더(권한이 사라졌는지 보려고)
@@ -219,6 +234,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     _trips = TripStore(s);
     final trip = await _trips!.load();
     final includeHome = await s.setting('include_home') == '1';
+    final takeKakao = await s.setting('take_kakao') == '1';
+    final takeQuickShare = await s.setting('take_quickshare') == '1';
     final manage = Platform.isAndroid && await AndroidStorage.canManageMedia();
     if (!mounted) return;
     setState(() {
@@ -244,6 +261,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       _trip = trip;
       _manageMedia = manage;
       _includeHome = includeHome;
+      _takeKakao = takeKakao;
+      _takeQuickShare = takeQuickShare;
     });
     // none: 아직 고른 적 없음, kept: 기억함, lost: 저장은 됐지만 권한이 사라짐(앱 재설치 등)
     final picked = _pickedSaved == null ? 'none' : (kept ? 'kept' : 'lost');
@@ -482,13 +501,29 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     if (_scanned) await _regroup();
   }
 
+  /// 받은 사진(카톡·퀵쉐어)을 여행 폴더에 넣을지. 다시 스캔하지 않고 다시 묶는다.
+  Future<void> _setTakeReceived(ReceivedSource src, bool v) async {
+    setState(() {
+      if (src == ReceivedSource.kakao) {
+        _takeKakao = v;
+      } else {
+        _takeQuickShare = v;
+      }
+    });
+    await _store?.setSetting(src == ReceivedSource.kakao ? 'take_kakao' : 'take_quickshare', v ? '1' : '0');
+    if (_scanned) await _regroup();
+  }
+
   /// 스캔한 사진으로 방문을 다시 묶는다(국내 포함을 바꿀 때 다시 스캔하지 않도록).
   Future<void> _regroup() async {
     _index = null;
     // 사진을 직접 골랐으면 국내 사진이라도 정리한다(고른 뜻이 있으니까).
-    _visits = groupVisits(_points, homeCountry: _home, includeHome: _includeHome || _pickedPhotos != null);
+    // 설정에서 뺀 받은 사진(카톡·퀵쉐어)은 위치가 있어도 여행에 넣지 않는다.
+    final skip = {for (final s in _items) if (_skipped(s)) s.asset.id};
+    _visits = groupVisits(skip.isEmpty ? _points : [for (final p in _points) if (!skip.contains(p.id)) p],
+        homeCountry: _home, includeHome: _includeHome || _pickedPhotos != null);
     // 화면 캡처는 날짜가 여행 중이어도 여행 폴더에 넣자고 하지 않는다.
-    final looseScans = _items.where((s) => s.place == null && !s.screenshot).toList();
+    final looseScans = _items.where((s) => s.place == null && !s.screenshot && !skip.contains(s.asset.id)).toList();
     final loose = [
       for (final s in looseScans) LoosePhoto(id: s.asset.id, takenAt: s.takenAt, nameDate: s.nameDate),
     ];
@@ -561,6 +596,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           lon: place == null ? null : lon,
           name: title,
           received: place == null && looksReceived(relativePath: rel, title: title),
+          source: receivedSource(relativePath: rel, title: title),
           screenshot: place == null &&
               looksScreenshot(relativePath: rel, title: title, isIos: Platform.isIOS, iosSubtype: a.subtype)));
     }
@@ -1004,6 +1040,24 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                         setSheet(() {});
                       },
               ),
+              // 받은 사진: 출처마다 여행 폴더에 넣을지(기본 끔)
+              ListTile(
+                leading: const Icon(Icons.move_to_inbox_outlined),
+                title: Text(l.takeReceivedHead),
+                subtitle: Text(l.takeReceivedHint),
+              ),
+              for (final src in ReceivedSource.values)
+                SwitchListTile(
+                  contentPadding: const EdgeInsetsDirectional.only(start: 72, end: 16),
+                  title: Text(src == ReceivedSource.kakao ? l.takeKakao : l.takeQuickShare),
+                  value: src == ReceivedSource.kakao ? _takeKakao : _takeQuickShare,
+                  onChanged: _busy
+                      ? null
+                      : (v) async {
+                          await _setTakeReceived(src, v);
+                          setSheet(() {});
+                        },
+                ),
               // 위치 없는 사진(카톡·다른 폰에서 받은 사진 등)을 날짜로 맞춘 뒤 확인하는 방식
               ListTile(
                 leading: const Icon(Icons.event_note_outlined),
