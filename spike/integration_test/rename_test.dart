@@ -138,7 +138,10 @@ void main() {
     final btn = find.byType(PinButton);
     await _wait(t, () => btn.evaluate().isNotEmpty && t.widget<PinButton>(btn).onPressed != null,
         timeout: const Duration(minutes: 2), what: '이름 바꾸기 버튼');
-    _report('button: ${t.widget<PinButton>(btn).label}');
+    final btnLabel = t.widget<PinButton>(btn).label;
+    _report('button: $btnLabel');
+    // 버튼에 적힌 폴더 수(영어 환경에서는 앱이 만든 영어 폴더도 한국어 양식으로 함께 바뀐다).
+    final picked = int.parse(RegExp(r'\d+').firstMatch(btnLabel)!.group(0)!);
     await t.tap(btn);
     await t.pump();
     // 다 바뀌면 목록을 다시 읽는다. 옛 경로에 사진이 남지 않을 때까지 기다린다.
@@ -157,9 +160,9 @@ void main() {
     }
     // 다 바꾼 뒤에는 결과 창(몇 개 바뀌었는지, 그대로 남은 폴더)이 뜬다.
     final ko = await AppLocalizations.delegate.load(const Locale('ko'));
-    await _wait(t, () => find.text(ko.renameDone(3)).evaluate().isNotEmpty,
+    await _wait(t, () => find.text(ko.renameDone(picked)).evaluate().isNotEmpty,
         timeout: const Duration(seconds: 30), what: '이름 바꾸기 결과 창');
-    _report('result dialog: ${ko.renameDone(3)}, left ${find.text(ko.renameLeftHead).evaluate().length}');
+    _report('result dialog: ${ko.renameDone(picked)}, left ${find.text(ko.renameLeftHead).evaluate().length}');
     await t.tap(find.text(ko.renameResultOk));
     await t.pump();
     for (final r in rels.sublist(0, 2)) {

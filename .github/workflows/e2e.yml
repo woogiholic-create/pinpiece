@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: '이 환경만 돌리기(예: korean-android17). 비우면 모두'
+        description: '이 환경만 돌리기(예: korean-android17, 여러 개는 쉼표로). 비우면 모두'
         required: false
         default: ''
 
@@ -29,7 +29,8 @@ jobs:
           m = json.loads(os.environ["ALL"])
           only = os.environ.get("ONLY", "").strip()
           if only:
-              m["include"] = [x for x in m["include"] if x["name"] == only]
+              names = {n.strip() for n in only.split(",")}
+              m["include"] = [x for x in m["include"] if x["name"] in names]
           print("matrix=" + json.dumps(m, ensure_ascii=False))
           PY
 
