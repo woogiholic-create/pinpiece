@@ -11,6 +11,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'clues/batches.dart';
 import 'clues/filename_date.dart';
 import 'clues/suggest.dart';
+import 'geo/airports.dart';
 import 'geo/city_db.dart';
 import 'geo/visits.dart';
 import 'plan/folder_plan.dart';
@@ -174,6 +175,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   bool _scanned = false;
   bool _limited = false; // 사진 접근이 '일부만 허용'
   bool _includeHome = false; // 국내(집 나라) 사진도 정리
+  bool _attachAirport = true; // 출국·귀국 때 국내 공항에서 찍은 사진도 그 여행에 넣기
+  AirportIndex _airports = AirportIndex.empty;
   // 받은 사진도 여행 폴더에 넣을지(출처마다). 기본은 넣지 않음.
   bool _takeKakao = false;
   bool _takeQuickShare = false;
@@ -234,6 +237,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     _trips = TripStore(s);
     final trip = await _trips!.load();
     final includeHome = await s.setting('include_home') == '1';
+    final attachAirport = await s.setting('attach_airport') != '0';
     final takeKakao = await s.setting('take_kakao') == '1';
     final takeQuickShare = await s.setting('take_quickshare') == '1';
     final manage = Platform.isAndroid && await AndroidStorage.canManageMedia();
@@ -261,6 +265,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       _trip = trip;
       _manageMedia = manage;
       _includeHome = includeHome;
+      _attachAirport = attachAirport;
       _takeKakao = takeKakao;
       _takeQuickShare = takeQuickShare;
     });
@@ -481,7 +486,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   List<PhotoPoint> _buildPoints() => [
         for (final s in _items)
-          PhotoPoint(id: s.asset.id, takenAt: s.takenAt, countryCode: s.place?.countryCode, city: s.place?.cityName),
+          PhotoPoint(
+            id: s.asset.id,
+            takenAt: s.takenAt,
+            countryCode: s.place?.countryCode,
+            city: s.place?.cityName,
+            airport: s.lat != null && s.lon != null && _airports.near(s.lat!, s.lon!) != null,
+          ),
       ];
 
   Future<void> _refreshManageMedia() async {
@@ -493,6 +504,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   /// '일부만 허용'에서 설정으로 보내 전체 허용을 고르게 한다. 돌아오면 다시 스캔하면 된다.
   Future<void> _allowAllPhotos() async {
     await PhotoManager.openSetting();
+  }
+
+  Future<void> _setAttachAirport(bool v) async {
+    setState(() => _attachAirport = v);
+    await _store?.setSetting('attach_airport', v ? '1' : '0');
+    if (_scanned) await _regroup();
   }
 
   Future<void> _setIncludeHome(bool v) async {
@@ -521,7 +538,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     // 설정에서 뺀 받은 사진(카톡·퀵쉐어)은 위치가 있어도 여행에 넣지 않는다.
     final skip = {for (final s in _items) if (_skipped(s)) s.asset.id};
     _visits = groupVisits(skip.isEmpty ? _points : [for (final p in _points) if (!skip.contains(p.id)) p],
-        homeCountry: _home, includeHome: _includeHome || _pickedPhotos != null);
+        homeCountry: _home, includeHome: _includeHome || _pickedPhotos != null, attachAirport: _attachAirport);
     // 화면 캡처는 날짜가 여행 중이어도 여행 폴더에 넣자고 하지 않는다.
     final looseScans = _items.where((s) => s.place == null && !s.screenshot && !skip.contains(s.asset.id)).toList();
     final loose = [
@@ -586,6 +603,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final sw = Stopwatch()..start();
     final db = await CityDb.open();
     final lang = _folderLang;
+    if (_airports.isEmpty) _airports = AirportIndex(await db.airports());
     _addLog('city db open ${sw.elapsedMilliseconds}ms');
     final picked = _pickedPhotos;
     // 사진을 직접 골랐으면 기간과 앨범은 보지 않는다.
@@ -1050,6 +1068,18 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                     ? null
                     : (v) async {
                         await _setIncludeHome(v);
+                        setSheet(() {});
+                      },
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.flight_takeoff),
+                title: Text(l.attachAirport),
+                subtitle: Text(l.attachAirportHint),
+                value: _attachAirport,
+                onChanged: _busy
+                    ? null
+                    : (v) async {
+                        await _setAttachAirport(v);
                         setSheet(() {});
                       },
               ),

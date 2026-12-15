@@ -5,6 +5,7 @@
   cities1000.txt      인구 1000명 이상 도시
   alternateNamesV2.txt 다국어 이름 (alternateNamesV2.zip 압축 해제)
   countryInfo.txt     나라 정보
+  airports.csv        (선택) 공항 위치, https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airports.csv (퍼블릭 도메인)
 
 사용:
   python3 build_city_db.py --dump DIR --out ../spike/assets/cities.sqlite [--langs ko,en,ja,zh]
@@ -78,6 +79,27 @@ def load_alt_names(path, wanted_ids, langs):
     return {k: v[1] for k, v in best.items()}
 
 
+def load_airports(path):
+    """OurAirports airports.csv → (iata, lat, lon, 나라, 크기). 정기 노선이 있는 large/medium 공항만."""
+    if not os.path.exists(path):
+        print("airports.csv 없음: 공항 표는 비워 둠")
+        return []
+    out = []
+    with open(path, encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            if r.get("type") not in ("large_airport", "medium_airport"):
+                continue
+            if r.get("scheduled_service") != "yes" or not r.get("iata_code"):
+                continue
+            try:
+                lat, lon = float(r["latitude_deg"]), float(r["longitude_deg"])
+            except (KeyError, ValueError):
+                continue
+            out.append((r["iata_code"], lat, lon, r.get("iso_country", ""), "large" if r["type"] == "large_airport" else "medium"))
+    print(f"공항 {len(out)}곳")
+    return out
+
+
 def build(dump_dir, out_path, langs):
     countries = load_countries(os.path.join(dump_dir, "countryInfo.txt"))
     cities = load_cities(os.path.join(dump_dir, "cities1000.txt"))
@@ -108,6 +130,12 @@ def build(dump_dir, out_path, langs):
             + [alt.get((gid, l)) for l in other],
         )
     db.execute("CREATE INDEX city_latlon ON city (lat, lon)")
+    # 출국·귀국 때 공항에서 찍은 사진을 여행에 묶으려고 쓰는 공항 위치(OurAirports, 퍼블릭 도메인).
+    # 정기 노선이 있는 큰·중간 공항만. 파일이 없으면 빈 표(앱은 공항 묶기를 건너뛴다).
+    db.execute("CREATE TABLE airport (iata TEXT, lat REAL NOT NULL, lon REAL NOT NULL, country_code TEXT, size TEXT)")
+    for a in load_airports(os.path.join(dump_dir, "airports.csv")):
+        db.execute("INSERT INTO airport (iata, lat, lon, country_code, size) VALUES (?, ?, ?, ?, ?)", a)
+    db.execute("CREATE INDEX airport_latlon ON airport (lat, lon)")
     db.commit()
     db.execute("VACUUM")
     db.close()

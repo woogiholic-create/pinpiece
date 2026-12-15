@@ -11,15 +11,19 @@ import '../ui/palette.dart';
 import '../view/asset_thumb.dart';
 import 'folder_rename.dart';
 import 'folder_rules.dart';
+import 'move_chunks.dart';
 import 'storage_channel.dart';
 
 /// 갤러리에 이미 있는 폴더 하나.
 class _Folder {
-  _Folder(this.path, this.rel, this.count, this.cover);
+  _Folder(this.path, this.rel, this.count, this.cover, {this.photoDate});
   final AssetPathEntity path;
   final String rel; // 'Pictures/여행사진/26.12_스위스/'
-  final int count;
+  final int count; // 사진과 동영상
   final AssetEntity cover;
+
+  /// 폴더 사진·동영상의 찍은 날(가장 이른~늦은)로 만든 날짜. 이름에 년·월이 없을 때 쓴다.
+  final String? photoDate;
   String get name => folderLeaf(rel);
   bool get app => isAppFolder(rel);
 
@@ -61,6 +65,9 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
   bool _busy = false;
   CityDb? _db;
 
+  /// 시스템 확인 요청 한 번에 보내는 사진 수.
+  static const _chunk = 400;
+
   /// true: 이름만 바꾸기(사진 위치를 읽지 않음, 검토 없이 한 번에). false: 사진 위치로 새 이름 만들기.
   bool _nameOnly = true;
   bool _quickReady = false;
@@ -82,7 +89,12 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       if (mounted) setState(() => _folders = const []);
       return;
     }
-    final paths = await PhotoManager.getAssetPathList(type: RequestType.image, hasAll: false);
+    // 동영상도 함께 옮겨야 예전 폴더가 갤러리에 남지 않는다. 찍은 날 최신순으로 받아 처음·끝으로 기간을 안다.
+    final paths = await PhotoManager.getAssetPathList(
+      type: RequestType.common,
+      hasAll: false,
+      filterOption: FilterOptionGroup(orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)]),
+    );
     final list = <_Folder>[];
     for (final p in paths) {
       final n = await p.assetCountAsync;
@@ -91,7 +103,13 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       if (first.isEmpty) continue;
       final rel = first.first.relativePath;
       if (rel == null || rel.isEmpty) continue;
-      list.add(_Folder(p, rel.endsWith('/') ? rel : '$rel/', n, first.first));
+      final last = n > 1 ? await p.getAssetListRange(start: n - 1, end: n) : first;
+      final newest = first.first.createDateTime;
+      final oldest = last.isEmpty ? newest : last.first.createDateTime;
+      final date = newest.year < 1990
+          ? null
+          : visitLabel(oldest.isBefore(newest) ? oldest : newest, oldest.isBefore(newest) ? newest : oldest);
+      list.add(_Folder(p, rel.endsWith('/') ? rel : '$rel/', n, first.first, photoDate: date));
     }
     list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     if (!mounted) return;
@@ -128,7 +146,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
     }..removeWhere((p) => codes.containsKey(p) || countryAliases.containsKey(p));
     final found = await db.citiesNamed(phrases, lang: widget.lang);
     for (final f in list) {
-      f.quick = nameOnlyTarget(
+      final r = readFolderName(
         widget.pattern,
         f.name,
         countryCodeOf: codes,
@@ -137,16 +155,12 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
           for (final h in found[p] ?? const <({String cc, String name, int population})>[])
             CityHit(cc: h.cc, name: h.name, population: h.population),
         ],
+        photoDate: f.photoDate,
       );
-      if (f.app) {
-        f.quickOn = f.quickChanges;
-      } else {
-        final b = splitFolderName(f.name);
-        // 다른 폴더는 날짜와 나라(국기 또는 나라 이름)를 모두 읽었을 때만 고른다.
-        final hasCountry = b.flagCc.isNotEmpty ||
-            b.words.any((w) => codes.containsKey(w.toLowerCase()) || countryAliases.containsKey(w.toLowerCase()));
-        f.quickOn = f.quickChanges && b.date != null && hasCountry;
-      }
+      f.quick = r?.name;
+      // PinPiece 폴더는 바뀌면 고른다. 다른 폴더는 나라나 도시를 알아봤을 때 고른다
+      // (날짜는 이름에 없으면 사진 찍은 날로 채운다).
+      f.quickOn = f.quickChanges && (f.app || (r?.place ?? false));
     }
     if (mounted) setState(() => _quickReady = true);
   }
@@ -251,12 +265,24 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
     setState(() => _busy = true);
     String msg;
     try {
-      final groups = <String, List<String>>{};
+      // 사진은 id, 동영상은 'v'+id. 한 번에 너무 많이 보내면 시스템 요청이 실패하므로 나눠 보낸다.
+      final pairs = <(String, String)>[];
       for (final f in sel) {
+        final to = renamedPath(f.rel, _to(f));
         final all = await f.path.getAssetListRange(start: 0, end: f.count);
-        (groups[renamedPath(f.rel, _to(f))] ??= []).addAll(all.map((a) => a.id));
+        for (final a in all) {
+          pairs.add((to, a.type == AssetType.video ? 'v${a.id}' : a.id));
+        }
       }
-      final n = await AndroidStorage.moveGroups(groups);
+      int? n = 0;
+      for (final chunk in chunkMoves(pairs, _chunk)) {
+        final r = await AndroidStorage.moveGroups(chunk);
+        if (r == null) {
+          n = n == 0 ? null : n; // 처음부터 거절하면 아무것도 안 바뀜
+          break;
+        }
+        n = n! + r;
+      }
       msg = n == null ? l.renameDeclined : l.renameDone(sel.length);
       if (n != null) {
         setState(() => _folders = null);

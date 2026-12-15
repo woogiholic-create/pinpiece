@@ -80,21 +80,22 @@ class MainActivity : FlutterActivity() {
                     result.success(writeTextToTree(tree, segments, name, text)?.toString())
                 }
                 "moveInMediaStore" -> {
-                    val ids = call.argument<List<String>>("ids")!!.map { it.toLong() }
+                    val uris = call.argument<List<String>>("ids")!!.map { mediaUri(it) }
                     val rel = call.argument<String>("relativePath")!!
-                    withConsent(ids, result, trash = false) { moveAll(ids, rel) }
+                    withConsent(uris, result, trash = false) { moveAll(uris, rel) }
                 }
                 "moveGroups" -> {
-                    // 폴더 이름 바꾸기: 여러 폴더의 사진을 각자 새 경로로. 확인 창은 한 번만.
+                    // 폴더 이름 바꾸기: 여러 폴더의 사진·동영상을 각자 새 경로로. 확인 창은 한 번만.
+                    // 동영상 id 는 앞에 "v" 가 붙어 온다.
                     val groups = call.argument<Map<String, List<String>>>("groups")!!
-                        .mapValues { e -> e.value.map { it.toLong() } }
+                        .mapValues { e -> e.value.map { mediaUri(it) } }
                     val all = groups.values.flatten()
                     withConsent(all, result, trash = false) { groups.entries.sumOf { moveAll(it.value, it.key) } }
                 }
                 "trash" -> {
-                    val ids = call.argument<List<String>>("ids")!!.map { it.toLong() }
+                    val uris = call.argument<List<String>>("ids")!!.map { mediaUri(it) }
                     // "미디어 관리" 권한이 있어도 직접 바꾸면 거부된다. 요청을 거치되, 권한이 있으면 시스템이 창을 띄우지 않는다.
-                    withConsent(ids, result, trash = true) { ids.size }
+                    withConsent(uris, result, trash = true) { uris.size }
                 }
                 else -> result.notImplemented()
             }
@@ -116,7 +117,7 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Android 11+ 에서 다른 앱 사진을 바꾸거나 휴지통에 넣기 전에 시스템 확인 창을 띄운다. */
-    private fun withConsent(ids: List<Long>, result: MethodChannel.Result, trash: Boolean, action: () -> Any?) {
+    private fun withConsent(uris: List<Uri>, result: MethodChannel.Result, trash: Boolean, action: () -> Any?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             // Android 10 은 RecoverableSecurityException 경로가 필요하다. 확인용 앱에서는 그대로 시도.
             result.success(action())
@@ -124,7 +125,6 @@ class MainActivity : FlutterActivity() {
         }
         // "미디어 관리" 권한이 있으면 아래 요청이 확인 창 없이 바로 허락된다(직접 바꾸면 거부됨).
         if (!claim(result)) return
-        val uris = ids.map { imageUri(it) }
         val pi: PendingIntent = if (trash) {
             MediaStore.createTrashRequest(contentResolver, uris, true)
         } else {
@@ -172,6 +172,11 @@ class MainActivity : FlutterActivity() {
 
     private fun imageUri(id: Long): Uri =
         ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+
+    /** "123" 은 사진, "v123" 은 동영상. */
+    private fun mediaUri(key: String): Uri =
+        if (key.startsWith("v")) ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, key.substring(1).toLong())
+        else imageUri(key.toLong())
 
     /** 위치 정보를 지우지 않은 원본. ACCESS_MEDIA_LOCATION 이 없으면 복사본에서 GPS 가 빠진다. */
     private fun originalUri(id: Long): Uri {
@@ -222,12 +227,19 @@ class MainActivity : FlutterActivity() {
     }
 
     /** 경로만 바꿔 이동. 다른 앱 사진은 withConsent 로 허락받은 뒤에 불린다. */
-    private fun moveAll(ids: List<Long>, relativePath: String): Int {
+    private fun moveAll(uris: List<Uri>, relativePath: String): Int {
         var moved = 0
-        for (id in ids) {
+        var firstError: Exception? = null
+        for (uri in uris) {
             val v = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath) }
-            moved += contentResolver.update(imageUri(id), v, null, null)
+            // 한 장이 실패해도(지워졌거나 잠긴 파일) 나머지는 옮긴다. 하나도 못 옮겼을 때만 오류.
+            try {
+                moved += contentResolver.update(uri, v, null, null)
+            } catch (e: Exception) {
+                if (firstError == null) firstError = e
+            }
         }
+        if (moved == 0 && firstError != null) throw firstError
         return moved
     }
 

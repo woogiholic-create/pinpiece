@@ -157,10 +157,27 @@ NameBits splitFolderName(String leaf) {
   return NameBits(date: date, flagCc: flag, words: words);
 }
 
+/// 여행이라는 뜻만 있는 말. 나라·도시를 알아보면 새 이름에서 뺀다('일본 여행' → 일본).
+const tripWords = {'여행', '여행기', '투어', 'trip', 'travel', 'tour', 'journey'};
+
+/// '일본여행'처럼 붙여 쓴 여행 말을 떼어 낸 앞부분. 붙어 있지 않으면 null.
+String? stripTripSuffix(String word) {
+  final w = word.toLowerCase();
+  for (final t in const ['여행기', '여행', '투어', 'trip', 'travel', 'tour']) {
+    if (w.length > t.length && w.endsWith(t)) return w.substring(0, w.length - t.length).replaceAll(RegExp(r'[-_.]+$'), '');
+  }
+  return null;
+}
+
+final _yearRe = RegExp(r'^(?:19|20)\d{2}년?$');
+
 /// 나라·도시를 찾아볼 말 묶음(붙은 말 3개까지). 'New_York' 처럼 '_' 로 나뉜 이름도 찾도록.
+/// '일본여행'은 '일본'으로도 찾는다.
 List<String> namePhrases(List<String> words) => [
       for (var i = 0; i < words.length; i++)
         for (var w = 1; w <= 3 && i + w <= words.length; w++) words.sublist(i, i + w).join(' ').toLowerCase(),
+      for (final w in words)
+        if (stripTripSuffix(w) case final s? when s.isNotEmpty) s,
     ];
 
 /// 이름만 바꾸기: 지금 이름을 읽어 지금 양식으로 다시 쓴 이름. 날짜도 나라도 못 읽으면 null(그대로 둔다).
@@ -168,19 +185,49 @@ List<String> namePhrases(List<String> words) => [
 /// - [countryName]: 나라 코드 → 폴더 이름 언어로 쓴 나라 이름
 /// - [citiesOf]: 소문자 이름 → 그 이름의 도시들
 /// 알아본 조각(날짜·국기·나라·도시)은 양식을 따르고, 못 알아본 말(예: 신혼여행)은 끝에 그대로 붙인다.
+/// [photoDate]: 이름에 년·월이 없을 때 쓸 날짜(폴더 사진들의 찍은 날로 만든 것, 예: 23.05). 위치는 읽지 않는다.
 String? nameOnlyTarget(
   FolderPattern pattern,
   String leaf, {
   required Map<String, String> countryCodeOf,
   required String Function(String cc) countryName,
   required List<CityHit> Function(String phrase) citiesOf,
+  String? photoDate,
+}) =>
+    readFolderName(pattern, leaf,
+            countryCodeOf: countryCodeOf, countryName: countryName, citiesOf: citiesOf, photoDate: photoDate)
+        ?.name;
+
+/// 이름만 바꾸기로 읽은 결과.
+class NameRead {
+  const NameRead(this.name, {required this.place, required this.dateFromName});
+  final String name;
+
+  /// 나라나 도시를 알아봤는가.
+  final bool place;
+
+  /// 날짜를 폴더 이름에서 읽었는가(아니면 사진 날짜로 채움).
+  final bool dateFromName;
+}
+
+NameRead? readFolderName(
+  FolderPattern pattern,
+  String leaf, {
+  required Map<String, String> countryCodeOf,
+  required String Function(String cc) countryName,
+  required List<CityHit> Function(String phrase) citiesOf,
+  String? photoDate,
 }) {
   final bits = splitFolderName(leaf);
-  final words = bits.words;
+  String? codeOf(String p) => countryCodeOf[p] ?? countryAliases[p];
+  bool known(String p) => codeOf(p) != null || citiesOf(p).isNotEmpty;
+  // '일본여행' → '일본'(나라·도시일 때만. '신혼여행'은 그대로)
+  final words = [
+    for (final w in bits.words)
+      if (stripTripSuffix(w) case final s? when s.isNotEmpty && known(s)) s else w,
+  ];
   final used = List<bool>.filled(words.length, false);
   var cc = bits.flagCc;
-
-  String? codeOf(String p) => countryCodeOf[p] ?? countryAliases[p];
 
   // 1) 나라: 긴 묶음부터.
   for (var i = 0; i < words.length; i++) {
@@ -214,12 +261,22 @@ String? nameOnlyTarget(
     }
   }
 
-  if (bits.date == null && cc.isEmpty) return null;
+  final place = cc.isNotEmpty;
+  // 년도만 있는 이름('2023 오사카')은 사진 날짜로 월까지 채우고 년도 말은 뺀다.
+  final date = bits.date ?? (place ? photoDate : null);
+  if (date == null && !place) return null;
+  if (place) {
+    for (var i = 0; i < words.length; i++) {
+      if (used[i]) continue;
+      final w = words[i].toLowerCase();
+      if (tripWords.contains(w) || (date != null && bits.date == null && _yearRe.hasMatch(w))) used[i] = true;
+    }
+  }
   final country = cc.isEmpty ? '' : countryName(cc);
   final out = <String>[
     for (final p in pattern.parts)
       switch (p) {
-        FolderPart.date => bits.date ?? '',
+        FolderPart.date => date ?? '',
         FolderPart.flag => flagEmoji(cc),
         FolderPart.country => country,
         FolderPart.city => city,
@@ -229,10 +286,10 @@ String? nameOnlyTarget(
   ].where((b) => b.isNotEmpty).toList();
   // 양식이 도시만 쓰는데 도시를 못 찾았으면 나라라도.
   if (!pattern.parts.contains(FolderPart.country) && city.isEmpty && country.isNotEmpty) {
-    final at = pattern.parts.contains(FolderPart.date) && bits.date != null ? 1 : 0;
+    final at = pattern.parts.contains(FolderPart.date) && date != null ? 1 : 0;
     out.insert(at, country);
   }
   if (out.isEmpty) return null;
   final name = sanitize(out.join('_'));
-  return name.isEmpty ? null : name;
+  return name.isEmpty ? null : NameRead(name, place: place, dateFromName: bits.date != null);
 }

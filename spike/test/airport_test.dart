@@ -1,0 +1,95 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:spike/geo/airports.dart';
+import 'package:spike/geo/visits.dart';
+
+PhotoPoint _p(String id, String t, String cc, {String? city, bool airport = false}) =>
+    PhotoPoint(id: id, takenAt: DateTime.parse(t), countryCode: cc, city: city ?? cc, airport: airport);
+
+void main() {
+  group('공항 근처 판정', () {
+    final idx = AirportIndex(const [
+      Airport('ICN', 37.4691, 126.4510, large: true),
+      Airport('CJU', 33.5121, 126.4925, large: true),
+      Airport('YNY', 38.0613, 128.6690),
+    ]);
+    test('인천공항 터미널 안은 공항', () => expect(idx.near(37.4492, 126.4508)?.iata, 'ICN'));
+    test('서울 시내는 공항 아님', () => expect(idx.near(37.5665, 126.9780), isNull));
+    test('중간 공항은 3km 안만', () {
+      expect(idx.near(38.07, 128.67)?.iata, 'YNY');
+      expect(idx.near(38.11, 128.67), isNull);
+    });
+    test('표가 비면 언제나 아님', () => expect(AirportIndex.empty.near(37.4691, 126.4510), isNull));
+  });
+
+  group('출국·귀국 공항 사진 붙이기', () {
+    final photos = [
+      _p('home', '2026-05-09T20:00', 'KR', city: '서울'),
+      _p('icn1', '2026-05-10T07:30', 'KR', city: '인천', airport: true),
+      _p('icn2', '2026-05-10T08:10', 'KR', city: '인천', airport: true),
+      _p('jp1', '2026-05-10T13:00', 'JP', city: '오사카'),
+      _p('jp2', '2026-05-13T18:00', 'JP', city: '교토'),
+      _p('icn3', '2026-05-13T22:40', 'KR', city: '인천', airport: true),
+      _p('home2', '2026-05-14T09:00', 'KR', city: '서울'),
+    ];
+
+    test('끄면 예전처럼 해외 사진만', () {
+      final v = groupVisits(photos, homeCountry: 'KR');
+      expect(v.single.photos.map((p) => p.id), ['jp1', 'jp2']);
+    });
+
+    test('켜면 앞뒤 공항 사진이 같은 여행에 들어가고 날짜는 그대로', () {
+      final v = groupVisits(photos, homeCountry: 'KR', attachAirport: true).single;
+      expect(v.photos.map((p) => p.id).toSet(), {'jp1', 'jp2', 'icn1', 'icn2', 'icn3'});
+      expect(v.start, DateTime.parse('2026-05-10T13:00'));
+      expect(v.end, DateTime.parse('2026-05-13T18:00'));
+      expect(v.photos.first.id, 'jp1', reason: '표지는 여행지 사진');
+      expect(v.airportPhotos.every((p) => p.city == null), isTrue, reason: '도시 폴더 대신 여행 폴더로');
+      expect(v.cities, {'오사카', '교토'});
+    });
+
+    test('공항이 아닌 국내 사진이 사이에 있으면 붙이지 않는다', () {
+      final v = groupVisits([
+        _p('icn', '2026-05-10T06:00', 'KR', airport: true),
+        _p('cafe', '2026-05-10T09:00', 'KR'),
+        _p('jp', '2026-05-10T13:00', 'JP'),
+      ], homeCountry: 'KR', attachAirport: true).single;
+      expect(v.photos.map((p) => p.id), ['jp']);
+    });
+
+    test('24시간보다 멀면 붙이지 않는다', () {
+      final v = groupVisits([
+        _p('icn', '2026-05-08T10:00', 'KR', airport: true),
+        _p('jp', '2026-05-10T13:00', 'JP'),
+      ], homeCountry: 'KR', attachAirport: true).single;
+      expect(v.photos.map((p) => p.id), ['jp']);
+    });
+
+    test('국내 사진도 정리할 때 공항 사진은 국내 묶음에서 빠진다', () {
+      final v = groupVisits(photos, homeCountry: 'KR', includeHome: true, attachAirport: true);
+      final kr = v.where((x) => x.countryCode == 'KR').expand((x) => x.photos).map((p) => p.id).toSet();
+      final jp = v.firstWhere((x) => x.countryCode == 'JP').photos.map((p) => p.id).toSet();
+      expect(kr, {'home', 'home2'});
+      expect(jp, {'jp1', 'jp2', 'icn1', 'icn2', 'icn3'});
+    });
+
+    test('귀국하자마자 다시 출국하면 시간이 가까운 여행에 붙는다', () {
+      final v = groupVisits([
+        _p('jp', '2026-05-10T10:00', 'JP'),
+        _p('icnBack', '2026-05-10T15:00', 'KR', airport: true),
+        _p('icnOut', '2026-05-11T06:00', 'KR', airport: true),
+        _p('th', '2026-05-11T12:00', 'TH'),
+      ], homeCountry: 'KR', attachAirport: true);
+      expect(v.firstWhere((x) => x.countryCode == 'JP').photos.map((p) => p.id), ['jp', 'icnBack']);
+      expect(v.firstWhere((x) => x.countryCode == 'TH').photos.map((p) => p.id), ['th', 'icnOut']);
+    });
+
+    test('공항 사진도 집 사진이라 같은 나라 두 여행을 하나로 합치지 않는다', () {
+      final v = groupVisits([
+        _p('jp1', '2026-05-01T10:00', 'JP'),
+        _p('icn', '2026-05-01T20:00', 'KR', airport: true),
+        _p('jp2', '2026-05-06T10:00', 'JP'),
+      ], homeCountry: 'KR', includeHome: true, attachAirport: true);
+      expect(v.where((x) => x.countryCode == 'JP').length, 2);
+    });
+  });
+}

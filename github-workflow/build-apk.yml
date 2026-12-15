@@ -51,6 +51,7 @@ jobs:
           curl -fsSL -O $base/cities1000.zip
           curl -fsSL -O $base/alternateNamesV2.zip
           curl -fsSL -O $base/countryInfo.txt
+          curl -fsSL -o airports.csv https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airports.csv || echo "공항 목록을 못 받아 공항 묶기 없이 빌드"
           unzip -o -q cities1000.zip
           unzip -o -q alternateNamesV2.zip alternateNamesV2.txt
 

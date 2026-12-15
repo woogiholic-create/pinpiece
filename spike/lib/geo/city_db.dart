@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import 'airports.dart';
+
 /// 한 지점에 대한 판정 결과.
 class Place {
   const Place({
@@ -29,7 +31,7 @@ class CityDb {
   final Database _db;
 
   /// assets 안의 DB 를 앱 DB 폴더로 한 번 복사한 뒤 읽기 전용으로 연다.
-  static Future<CityDb> open({String bundledVersion = '1'}) async {
+  static Future<CityDb> open({String bundledVersion = '2'}) async {
     final dir = await getDatabasesPath();
     final path = p.join(dir, 'cities.sqlite');
     final versionFile = File('$path.version');
@@ -110,6 +112,20 @@ class CityDb {
       }
     }
     return out;
+  }
+
+  /// 공항 표. 예전 DB(공항 표가 없음)면 빈 목록.
+  Future<List<Airport>> airports() async {
+    try {
+      final rows = await _db.rawQuery('SELECT iata, lat, lon, size FROM airport');
+      return [
+        for (final r in rows)
+          Airport((r['iata'] as String?) ?? '', (r['lat'] as num).toDouble(), (r['lon'] as num).toDouble(),
+              large: r['size'] == 'large'),
+      ];
+    } catch (_) {
+      return const [];
+    }
   }
 
   /// 가장 가까운 인구 1천 명 이상 도시. 범위를 넓혀 가며 찾는다.
