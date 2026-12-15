@@ -126,14 +126,33 @@ if [ "$CONSENT" = 1 ]; then
       TOP=$(adb shell dumpsys activity activities </dev/null 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity')
       echo "$TOP" | grep -q 'providers.media' || continue
       echo "E2E| consent dialog seen: $(echo "$TOP" | grep -oE '[a-z.]+providers\.media[a-z.]*/[A-Za-z.]+' | head -1)" >> "$OUT/consent.txt"
-      X=$(adb exec-out uiautomator dump /dev/tty 2>/dev/null </dev/null)
-      if ! echo "$X" | grep -q 'providers.media'; then
-        echo "E2E| consent dialog: screen dump failed" >> "$OUT/consent.txt"
-        continue
+      # 화면 구조 읽기: 파일로 덤프(실패하면 이유를 남긴다).
+      ERR=$(adb shell "uiautomator dump /data/local/tmp/pp_ui.xml 2>&1" </dev/null | tr -d '\r' | tail -1)
+      X=$(adb shell cat /data/local/tmp/pp_ui.xml </dev/null 2>/dev/null)
+      adb shell rm -f /data/local/tmp/pp_ui.xml </dev/null >/dev/null 2>&1
+      B=""
+      if echo "$X" | grep -q 'providers.media'; then
+        B=$(echo "$X" | grep -oE 'text="(허용|Allow|ALLOW)"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]')
+        [ -z "$B" ] && echo "E2E| consent dialog: no allow button ($(echo "$X" | grep -oE 'text="[^"]+"' | head -8 | tr '\n' ' '))" >> "$OUT/consent.txt"
+      else
+        echo "E2E| consent dialog: screen dump failed ($ERR)" >> "$OUT/consent.txt"
       fi
-      B=$(echo "$X" | grep -oE 'text="(허용|Allow|ALLOW)"[^>]*bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]')
       if [ -z "$B" ]; then
-        echo "E2E| consent dialog: no allow button ($(echo "$X" | grep -oE 'text="[^"]+"' | head -8 | tr '\n' ' '))" >> "$OUT/consent.txt"
+        # 덤프가 안 되면: 화면을 한 번 찍어 두고(진단용), 창 위치로 오른쪽 아래 "허용" 버튼 자리를 누른다.
+        if [ ! -s "$OUT/consent-shot.b64" ]; then
+          adb exec-out screencap -p </dev/null 2>/dev/null | base64 -w0 > "$OUT/consent-shot.b64"
+        fi
+        F=$(adb shell dumpsys window windows </dev/null 2>/dev/null | tr -d '\r' | awk '/Window\{.*PermissionActivity/{f=1} f&&/mFrame=|frame=/{print; exit}' | grep -oE '\[-?[0-9]+,-?[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1)
+        D=$(adb shell wm density </dev/null | tr -d '\r' | grep -oE '[0-9]+' | tail -1)
+        if [ -n "$F" ] && [ -n "$D" ]; then
+          set -- $(echo "$F" | grep -oE '[0-9]+')
+          TX=$(( $3 - 52 * D / 160 )); TY=$(( $4 - 28 * D / 160 ))
+          adb shell input tap $TX $TY </dev/null
+          echo "E2E| consent dialog tapped by position ($TX,$TY in $F, density $D)" >> "$OUT/consent.txt"
+          sleep 3
+        else
+          echo "E2E| consent dialog: no window frame" >> "$OUT/consent.txt"
+        fi
         continue
       fi
       set -- $(echo "$B" | grep -oE '[0-9]+')
@@ -174,4 +193,6 @@ find "$OUT/shots" -size 0 -delete
 } > "$OUT/summary.md"
 cat "$OUT/summary.md"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+# 허용 창 화면(덤프가 안 됐을 때 한 번 찍은 것)을 로그에 남긴다. 합성 시험 화면이라 개인 정보 없음.
+[ -s "$OUT/consent-shot.b64" ] && fold -w 60000 "$OUT/consent-shot.b64" | sed 's/^/CONSENT_SHOT /'
 exit "$RC"

@@ -130,7 +130,8 @@ jobs:
           profile: ${{ matrix.profile }}
           ram-size: 3072M
           disk-size: 6000M
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ matrix.lang == 'ko' && '-change-locale ko-KR -timezone Asia/Seoul' || '' }}
+          # 안드로이드 14 는 -change-locale 이 부팅 직후 재시작을 일으켜 에뮬레이터가 끊긴다. 언어는 run_e2e.sh 가 바꾼다.
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ matrix.lang == 'ko' && matrix.api != '34' && '-change-locale ko-KR -timezone Asia/Seoul' || '' }}
           disable-animations: true
           emulator-boot-timeout: 900
           script: bash tools/e2e/run_e2e.sh ${{ matrix.screen }} ${{ matrix.lang }} ${{ matrix.take }} ${{ matrix.consent || '0' }}
