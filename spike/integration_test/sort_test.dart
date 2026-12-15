@@ -20,6 +20,8 @@ import 'package:spike/plan/loose_review_page.dart';
 import 'package:spike/plan/plan_page.dart';
 import 'package:spike/storage/storage_channel.dart';
 
+import 'e2e_jpeg.dart';
+
 const _spec = String.fromEnvironment('E2E_SPEC');
 const _profile = String.fromEnvironment('E2E_PROFILE', defaultValue: 'phone');
 // 설정 "받은 사진도 여행 폴더에 넣기"(카톡·퀵쉐어)를 켜고 돌릴지. 기본은 꺼진 채(앱 기본값).
@@ -274,6 +276,42 @@ void main() {
       if (!ok) failed.add('${c.name}: 기대 $want, 결과 ${at ?? '사진 없음'}');
     }
     _report('summary ${cases.length - failed.length}/${cases.length} passed');
+
+    // 6) 앱 밖에서 갤러리가 바뀐 뒤 앱으로 돌아오면 다시 읽는다. 갤러리 앱이 사진을 넣은 것처럼
+    //    사진 한 장을 새로 저장하고, 앱이 뒤로 갔다가 돌아온 것처럼 알린다.
+    const resumeName = 'e2e_resume_0.jpg';
+    final when = DateTime.now().subtract(const Duration(hours: 1));
+    await PhotoManager.editor.saveImage(e2eJpeg(when),
+        filename: resumeName, relativePath: 'DCIM/Camera', creationDate: when);
+    final dirtyEnd = DateTime.now().add(const Duration(seconds: 20));
+    while (!api.galleryDirty && DateTime.now().isBefore(dirtyEnd)) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await t.pump();
+    }
+    final seenBefore = api.idsByName.containsKey(resumeName);
+    _report('gallery change noticed ${api.galleryDirty}, read before return $seenBefore');
+    // 뒤로 간 동안은 화면을 그리지 않으므로 사이에 pump 하지 않는다.
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pump();
+    var resumeOk = true;
+    try {
+      await _wait(t, () => api.idsByName.containsKey(resumeName) && !api.busy,
+          timeout: const Duration(minutes: 2), what: '돌아온 뒤 다시 읽기');
+    } catch (_) {
+      resumeOk = false;
+    }
+    final rescanned = api.log.any((l) => l.contains('gallery changed, rescanning'));
+    _report('after return: read new photo ${api.idsByName.containsKey(resumeName)}, rescanned $rescanned');
+    if (!api.galleryDirty && !seenBefore && resumeOk && rescanned) {
+      _report('gallery refresh ok');
+    } else {
+      failed.add('갤러리 바뀜 반영: 돌아오기 전 $seenBefore, 다시 읽음 $rescanned, 새 사진 ${api.idsByName.containsKey(resumeName)}');
+    }
     expect(failed, isEmpty, reason: failed.join('\n'));
   });
 }

@@ -161,6 +161,9 @@ abstract class ScanPageTestApi {
   void setViewTab(int i);
   void goTab(NavTab t);
   Future<void> setTakeReceived(ReceivedSource src, bool v);
+
+  /// 갤러리가 바뀌었다는 알림을 받아 두었는지(앱으로 돌아오면 다시 읽음).
+  bool get galleryDirty;
 }
 
 class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver implements ScanPageTestApi {
@@ -188,6 +191,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   void goTab(NavTab t) => _goTab(t);
   @override
   Future<void> setTakeReceived(ReceivedSource src, bool v) => _setTakeReceived(src, v);
+  @override
+  bool get galleryDirty => _galleryDirty;
 
   final _log = <String>[];
   late final _organizer = Organizer(onPicked: (v) async => _store?.setSetting('picked_folder', v))..log = _addLog;
@@ -251,13 +256,50 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     super.initState();
     ScanPage.testApi = this;
     WidgetsBinding.instance.addObserver(this);
+    _watchGallery();
     _init();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (_watching) {
+      PhotoManager.removeChangeCallback(_onGalleryChange);
+      unawaited(PhotoManager.stopChangeNotify().catchError((_) => false));
+    }
     super.dispose();
+  }
+
+  // 갤러리 바뀜 알림: 사용자가 갤러리 앱에서 사진을 넣거나 빼거나 옮기면 표시만 해 두고,
+  // 앱으로 돌아왔을 때 한 번 다시 읽어 지도·폴더·스탬프를 맞춘다(앱이 꺼져 있었으면 켤 때 어차피 읽는다).
+  bool _watching = false;
+  bool _galleryDirty = false;
+  DateTime _ignoreChangesUntil = DateTime(0);
+
+  void _watchGallery() {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    try {
+      PhotoManager.addChangeCallback(_onGalleryChange);
+      _watching = true;
+      unawaited(PhotoManager.startChangeNotify().catchError((_) => false));
+    } catch (_) {
+      _watching = false;
+    }
+  }
+
+  void _onGalleryChange(MethodCall _) {
+    // 앱이 스스로 읽는 중이거나 방금 다 읽은 뒤에 오는 알림은 이미 반영된 것이라 넘긴다.
+    if (_scanRunning || _busy || DateTime.now().isBefore(_ignoreChangesUntil)) return;
+    _galleryDirty = true;
+  }
+
+  /// 앱으로 돌아왔을 때 그사이 갤러리가 바뀌었으면 다시 읽는다. 다른 화면(정리·이름 바꾸기 등)이나
+  /// 창이 위에 떠 있으면 그 작업을 방해하지 않게 다음에 돌아올 때 읽는다.
+  void _rescanIfGalleryChanged() {
+    if (!_galleryDirty || !_scanned || _busy || _scanRunning || !mounted) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    _addLog('gallery changed, rescanning');
+    unawaited(_scan());
   }
 
   // "미디어 관리" 설정 화면에서 돌아오면 다시 확인한다.
@@ -266,6 +308,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     if (state == AppLifecycleState.resumed) {
       _refreshManageMedia();
       _collectTrip();
+      _rescanIfGalleryChanged();
     }
   }
 
@@ -736,10 +779,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   Future<void> _scan() async {
     if (_scanRunning) return;
     _scanRunning = true;
+    _galleryDirty = false;
     try {
       await _scanOnce();
     } finally {
       _scanRunning = false;
+      _ignoreChangesUntil = DateTime.now().add(const Duration(seconds: 3));
     }
   }
 
