@@ -135,7 +135,8 @@ void main() {
       return visitLabel(ds.first, ds.last);
     }
 
-    final jpLabel = await label(japan);
+    // 일본여행 폴더에는 동영상(2024-10-02)도 있어 기간은 사진과 동영상 날짜를 함께 본다(아래에서 다시 계산).
+    var jpLabel = await label(japan);
     final osLabel = await label(osaka);
     final vnLabel = await label(nhatrang);
 
@@ -154,6 +155,7 @@ void main() {
     }
 
     final jpVideos = [for (final a in await assetsOf('일본여행')) if (a.type == AssetType.video) a];
+    jpLabel = await label([...japan, ...jpVideos]);
     final cebu = await assetsOf('세부여행');
     final cebuVideos = cebu.where((a) => a.type == AssetType.video).length;
     _report('videos: 일본여행 ${jpVideos.length}, 세부여행 $cebuVideos of ${cebu.length}, at ${cebu.isEmpty ? '-' : await _relOf(cebu.first.id)}');

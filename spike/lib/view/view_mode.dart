@@ -1094,6 +1094,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     final stamps = _stamps;
     final wide = MediaQuery.of(context).size.width > 700;
     return ListView(
+      key: ValueKey('stamps-list-${cols ?? 0}'),
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
       children: [
         Padding(

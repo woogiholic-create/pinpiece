@@ -196,6 +196,9 @@ void main() {
       await _settle(t);
       final afterOne = menus.evaluate().length;
       expect(afterOne, before - 1, reason: '하나만 지워짐');
+      // 메뉴를 누를 때 목록이 내려가 맨 위 '되돌리기' 줄이 화면 밖으로 나간다. 맨 위로 올린다.
+      await t.fling(find.byKey(const ValueKey('stamps-list-0')), const Offset(0, 2000), 4000);
+      await _settle(t);
       await _tapText(t, find.byKey(const ValueKey('stamp-restore')), '지운 스탬프 되돌리기');
       await _settle(t);
       _noUiError(t, 'stamps delete');
