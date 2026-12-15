@@ -6,7 +6,8 @@ import 'package:photo_manager/photo_manager.dart';
 /// 그러면 폴더 이름을 바꿀 때 그 파일들만 예전 폴더에 남는다(272장 중 240장만 옮겨진 일).
 const anySize = FilterOption(
   sizeConstraint: SizeConstraint(ignoreSize: true),
-  durationConstraint: DurationConstraint(max: Duration(days: 3650), allowNullable: true),
+  // 안드로이드 쪽이 길이를 int(밀리초)로 읽으므로 2^31 ms(약 24일)를 넘으면 안 된다.
+  durationConstraint: DurationConstraint(max: Duration(days: 20), allowNullable: true),
 );
 
 FilterOptionGroup allMediaFilter({DateTimeCond? created, List<OrderOption> orders = const <OrderOption>[]}) =>
