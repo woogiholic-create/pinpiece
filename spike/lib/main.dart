@@ -2082,7 +2082,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   Widget _recentCard(ViewTrip t, AppLocalizations l) {
     final cover = t.photos.firstWhere((p) => p.id == t.coverId, orElse: () => t.photos.first);
-    final cities = t.cities;
+    final route = t.route;
     return SizedBox(
       width: 168,
       child: Material(
@@ -2108,8 +2108,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Pin.text)),
               const SizedBox(height: 2),
-              Text(cities.isEmpty ? l.previewCount(t.photos.length) : cities.take(3).join(' · '),
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: Pin.sub)),
+              Text(route.isEmpty ? l.tripPhotoCount(t.photos.length) : route,
+                  maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, height: 1.3, color: Pin.sub)),
             ]),
           ),
         ),

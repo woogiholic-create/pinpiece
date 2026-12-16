@@ -844,5 +844,15 @@
   "@shortNameUse": {"placeholders": {"name": {"type": "String"}}},
   "shortNameKeep": "Keep it as is",
   "shortNameType": "Type my own",
-  "shortNameReset": "Forget shortened names"
+  "shortNameReset": "Forget shortened names",
+  "tripDateRange": "{y}.{m1}.{d1} – {m2}.{d2}",
+  "@tripDateRange": {"placeholders": {"y": {"type": "String"}, "m1": {"type": "String"}, "d1": {"type": "String"}, "m2": {"type": "String"}, "d2": {"type": "String"}}},
+  "tripDateRangeYears": "{y1}.{m1}.{d1} – {y2}.{m2}.{d2}",
+  "@tripDateRangeYears": {"placeholders": {"y1": {"type": "String"}, "m1": {"type": "String"}, "d1": {"type": "String"}, "y2": {"type": "String"}, "m2": {"type": "String"}, "d2": {"type": "String"}}},
+  "tripNightsDays": "{n} nights, {d} days",
+  "@tripNightsDays": {"placeholders": {"n": {"type": "int"}, "d": {"type": "int"}}},
+  "tripCityCount": "{n} cities",
+  "@tripCityCount": {"placeholders": {"n": {"type": "int"}}},
+  "tripPhotoCount": "{n} photos",
+  "@tripPhotoCount": {"placeholders": {"n": {"type": "int"}}}
 }

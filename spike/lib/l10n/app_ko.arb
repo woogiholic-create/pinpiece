@@ -392,5 +392,10 @@
   "shortNameUse": "{name}(으)로 줄이기",
   "shortNameKeep": "그대로 쓰기",
   "shortNameType": "직접 입력",
-  "shortNameReset": "줄인 이름 고른 것 지우기"
+  "shortNameReset": "줄인 이름 고른 것 지우기",
+  "tripDateRange": "{y}년 {m1}월 {d1}일 – {m2}월 {d2}일",
+  "tripDateRangeYears": "{y1}년 {m1}월 {d1}일 – {y2}년 {m2}월 {d2}일",
+  "tripNightsDays": "{n}박 {d}일",
+  "tripCityCount": "도시 {n}곳",
+  "tripPhotoCount": "사진 {n}장"
 }

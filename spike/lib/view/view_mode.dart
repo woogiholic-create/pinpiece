@@ -65,6 +65,21 @@ class ViewTrip {
     }
     return seen;
   }
+
+  /// 다녀온 도시를 간 순서대로 이은 줄: 제네바 → 인터라켄.
+  String get route => cities.join(' → ');
+
+  /// 몇 박인지(달력 날짜로 셈). 0이면 당일.
+  int get nights => DateTime(end.year, end.month, end.day).difference(DateTime(start.year, start.month, start.day)).inDays;
+
+  /// 카드의 날짜 줄: 2022년 5월 24일 – 5월 28일 · 4박 5일
+  String dateLine(AppLocalizations l) {
+    final range = start.year == end.year
+        ? l.tripDateRange('${start.year}', '${start.month}', '${start.day}', '${end.month}', '${end.day}')
+        : l.tripDateRangeYears('${start.year}', '${start.month}', '${start.day}', '${end.year}', '${end.month}', '${end.day}');
+    final n = nights;
+    return '$range · ${n == 0 ? l.dayTrip : l.tripNightsDays(n, n + 1)}';
+  }
 }
 
 enum ViewSort { date, recent, most, name }
@@ -388,7 +403,6 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
   }
 
   String _ymd(DateTime d) => '${d.year}.${d.month.toString().padLeft(2, '0')}.${d.day.toString().padLeft(2, '0')}';
-  String _md(DateTime d) => '${d.month}.${d.day}';
 
   String _caption(ViewPhoto p) =>
       '${flagEmoji(p.cc)} ${p.city ?? p.country} · ${_ymd(p.takenAt)}';
@@ -670,7 +684,7 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
   /// 왼쪽 칸의 여행 한 줄: 표지 사진, 이름, 기간, 장수.
   Widget _tripTile(ViewTrip t, AppLocalizations l) {
     final cover = t.photos.firstWhere((p) => p.id == t.coverId, orElse: () => t.photos.first);
-    final dates = '${_ymd(t.start)} ~ ${_ymd(t.end)}';
+    final route = t.route;
     final on = _focusCountry == t.cc && _focusCity == null;
     return Material(
       color: on ? Pin.cardHi : Pin.card,
@@ -699,8 +713,15 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                     maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5)),
                 const SizedBox(height: 4),
-                Text(dates, style: TextStyle(color: Pin.sub, fontSize: 13)),
-                Text(l.previewCount(t.photos.length), style: TextStyle(color: Pin.sub, fontSize: 13)),
+                Text(t.dateLine(l),
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Pin.sub, fontSize: 13)),
+                if (route.isNotEmpty)
+                  Text(route,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Pin.text, fontSize: 13, fontWeight: FontWeight.w600)),
+                Text('${route.isEmpty ? '' : '${l.tripCityCount(t.cities.length)} · '}${l.tripPhotoCount(t.photos.length)}',
+                    style: TextStyle(color: Pin.sub, fontSize: 12.5)),
               ]),
             ),
             Icon(Icons.chevron_right, color: Pin.sub),
@@ -922,13 +943,9 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
       );
 
   Widget _folderCard(ViewTrip t, AppLocalizations l) {
-    final nights = DateTime(t.end.year, t.end.month, t.end.day)
-        .difference(DateTime(t.start.year, t.start.month, t.start.day))
-        .inDays;
     final note = _notes[ScopeKey.visit(t.visit)];
-    final dates = t.start.year == t.end.year
-        ? '${t.start.year}.${_md(t.start)} ~ ${_md(t.end)}'
-        : '${_ymd(t.start)} ~ ${_ymd(t.end)}';
+    final cover = t.photos.firstWhere((p) => p.id == t.coverId, orElse: () => t.photos.first);
+    final route = t.route;
     final byCity = <String, List<ViewPhoto>>{};
     for (final p in t.photos) {
       final c = (p.city == null || p.city!.isEmpty) ? t.country : p.city!;
@@ -953,6 +970,17 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                 style: const TextStyle(color: Pin.mint, fontSize: 13, fontWeight: FontWeight.w800)),
           ),
         );
+    Widget pill(String text) => DecoratedBox(
+          decoration: BoxDecoration(
+            color: Pin.cardHi,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Pin.edge.withValues(alpha: 0.7)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+            child: Text(text, style: TextStyle(color: Pin.sub, fontSize: 12.5, fontWeight: FontWeight.w700)),
+          ),
+        );
     // 나무 줄: 왼쪽에 점선 가지
     Widget branch(Widget child, {double indent = 0}) => Padding(
           padding: EdgeInsets.only(left: indent, top: 10),
@@ -967,6 +995,35 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
       padding: const EdgeInsets.fromLTRB(20, 18, 18, 16),
       child: Stack(children: [
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // 표지 사진과 장수
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => _view(t.photos, 0),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: SizedBox(
+                height: 180,
+                width: double.infinity,
+                child: Stack(fit: StackFit.expand, children: [
+                  AssetThumb(cover.asset, quality: 500),
+                  Positioned(
+                    left: 10,
+                    top: 10,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(20)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        child: Text(l.tripPhotoCount(t.photos.length),
+                            style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
           InkWell(
             borderRadius: BorderRadius.circular(12),
             onTap: () => _view(t.photos, 0),
@@ -978,8 +1035,16 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
                   Text(l.folderTreeTitle(t.start.year.toString(), t.country),
                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
                   const SizedBox(height: 3),
-                  Text('$dates · ${nights == 0 ? l.dayTrip : l.nights(nights)} · ${l.previewCount(t.photos.length)}',
-                      style: TextStyle(color: Pin.sub, fontSize: 13)),
+                  Text(t.dateLine(l), style: TextStyle(color: Pin.sub, fontSize: 13)),
+                  if (route.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(route, style: TextStyle(color: Pin.text, fontSize: 14.5, fontWeight: FontWeight.w700, height: 1.35)),
+                  ],
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 6, runSpacing: 6, children: [
+                    if (route.isNotEmpty) pill(l.tripCityCount(t.cities.length)),
+                    pill(l.tripPhotoCount(t.photos.length)),
+                  ]),
                 ]),
               ),
             ]),
