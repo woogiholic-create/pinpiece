@@ -53,8 +53,11 @@ void main() {
     test('date forms', () {
       expect(splitFolderName('26.12_스위스').date, '26.12');
       expect(splitFolderName('2026.12 스위스').date, '26.12');
-      expect(splitFolderName('2026-02~03_Japan').date, '26.02~03');
-      expect(splitFolderName('26.05.20~06.02_일본').date, '26.05.20~06.02');
+      expect(splitFolderName('2026-02~03_Japan').date, '26.02');
+      expect(splitFolderName('26.05.20~06.02_일본').date, '26.05.20');
+      expect(splitFolderName('24.01_25.01_greece').date, '24.01');
+      expect(splitFolderName('24.01_25.01_greece').words, ['greece']);
+      expect(splitFolderName('2024.01-2025.01 Greece').words, ['Greece']);
       expect(splitFolderName('2026년 5월 3일 오사카').date, '26.05.03');
       expect(splitFolderName('🇨🇭_스위스').flagCc, 'CH');
       expect(splitFolderName('스위스').date, isNull);
@@ -103,7 +106,8 @@ void main() {
 
     test('no month in the name: date from when the photos were taken', () {
       expect(runP(dcf, '일본여행', '23.05'), '23.05_Japan_🇯🇵');
-      expect(runP(dcc, '2023 오사카', '23.05~06'), '23.05~06_Japan_Osaka');
+      expect(runP(dcc, '2023 오사카', '23.05'), '23.05_Japan_Osaka');
+      expect(run(dcf, '24.01_25.01_japan'), '24.01_Japan_🇯🇵', reason: '두 날짜면 앞선 날짜 하나만');
       expect(runP(dcf, '26.12_스위스', '25.01'), '26.12_Switzerland_🇨🇭', reason: '이름에 날짜가 있으면 그 날짜');
       expect(runP(dcf, '가족사진', '23.05'), isNull, reason: '나라·도시를 모르면 그대로 둔다');
     });

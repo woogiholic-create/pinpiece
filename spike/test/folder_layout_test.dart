@@ -7,19 +7,19 @@ PhotoPoint pt(String id, DateTime t, String cc, [String city = '']) =>
     PhotoPoint(id: id, takenAt: t, countryCode: cc, city: city);
 
 void main() {
-  test('기간 표기: 월 두 자리, 달이 바뀌면 물결', () {
+  test('날짜 표기: 월 두 자리, 여행을 시작한 날 하나만', () {
     expect(visitLabel(DateTime(2026, 1, 10), DateTime(2026, 1, 15)), '26.01');
-    expect(visitLabel(DateTime(2026, 2, 24), DateTime(2026, 3, 3)), '26.02~03');
-    expect(visitLabel(DateTime(2025, 12, 28), DateTime(2026, 1, 2)), '25.12~26.01');
-    expect(visitLabel(DateTime(2026, 5, 3), DateTime(2026, 5, 6), needDay: true), '26.05.03~05.06');
+    expect(visitLabel(DateTime(2026, 2, 24), DateTime(2026, 3, 3)), '26.02');
+    expect(visitLabel(DateTime(2025, 12, 28), DateTime(2026, 1, 2)), '25.12');
+    expect(visitLabel(DateTime(2026, 5, 3), DateTime(2026, 5, 6), needDay: true), '26.05.03');
   });
 
   test('나라 → 날짜, 날짜_나라', () {
     final all = exampleVisits();
     expect(planFolders(FolderStyle.countryThenDate.pattern, all).map((e) => e.segments.join('/')).toList(),
-        ['그리스/26.01_그리스', '그리스/26.12_그리스', '스위스/26.02~03_스위스']);
+        ['그리스/26.01_그리스', '그리스/26.12_그리스', '스위스/26.02_스위스']);
     expect(planFolders(FolderStyle.dateCountry.pattern, all).map((e) => e.segments.join('/')).toList(),
-        ['26.01_그리스', '26.02~03_스위스', '26.12_그리스']);
+        ['26.01_그리스', '26.02_스위스', '26.12_그리스']);
     expect(planFolders(FolderStyle.countryThenDate.pattern, all).first.count, 73); // 아테네+산토리니
   });
 
@@ -29,7 +29,7 @@ void main() {
     final b = VisitSummary(
         countryCode: 'JP', country: '일본', start: DateTime(2026, 5, 20), end: DateTime(2026, 5, 22), cityCounts: const {'도쿄': 1});
     expect(planFolders(FolderStyle.dateCountry.pattern, [a, b]).map((e) => e.segments.first).toList(),
-        ['26.05.02~05.04_일본', '26.05.20~05.22_일본']);
+        ['26.05.02_일본', '26.05.20_일본']);
   });
 
   test('2월 말~3월 초 이어진 스위스 여행은 한 방문, 이탈리아를 거쳐도', () {
@@ -44,7 +44,7 @@ void main() {
     ], homeCountry: 'KR');
     final ch = visits.where((v) => v.countryCode == 'CH').toList();
     expect(ch.length, 2);
-    expect(visitLabel(ch.first.start, ch.first.end), '26.02~03');
+    expect(visitLabel(ch.first.start, ch.first.end), '26.02');
   });
 
   test('미리보기 트리', () {
@@ -55,7 +55,7 @@ void main() {
       '      26.01_그리스  (73)',
       '      26.12_그리스  (19)',
       '   스위스/',
-      '      26.02~03_스위스  (85)',
+      '      26.02_스위스  (85)',
     ]);
   });
 
@@ -69,8 +69,8 @@ void main() {
           '그리스/26.01_그리스_산토리니',
           '그리스/26.01_그리스_아테네',
           '그리스/26.12_그리스_아테네',
-          '스위스/26.02~03_스위스_인터라켄',
-          '스위스/26.02~03_스위스_체르마트',
+          '스위스/26.02_스위스_인터라켄',
+          '스위스/26.02_스위스_체르마트',
         ]);
     expect(
         planFolders(FolderStyle.dateCountryCity.pattern, all).map((e) => e.segments.join('/')).first,
@@ -93,7 +93,7 @@ void main() {
         planFolders(FolderStyle.countryThenDate.pattern, exampleVisits(lang: 'en'))
             .map((e) => e.segments.join('/'))
             .toList(),
-        ['Greece/26.01_Greece', 'Greece/26.12_Greece', 'Switzerland/26.02~03_Switzerland']);
+        ['Greece/26.01_Greece', 'Greece/26.12_Greece', 'Switzerland/26.02_Switzerland']);
   });
 
   test('누른 순서대로 폴더 이름을 조합하고 저장했다 다시 읽는다', () {

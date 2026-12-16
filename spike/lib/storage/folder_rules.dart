@@ -105,27 +105,16 @@ String rootFolderName(String lang) => switch (lang) {
       _ => '여행사진',
     };
 
-/// 방문 기간 표기. 월을 두 자리로 써서 이름순 정렬이 시간순과 같게 한다
-/// (26.1, 26.12, 26.2 처럼 섞이지 않도록).
-/// - 한 달 안: 26.01
-/// - 달이 바뀐 한 번의 여행: 26.02~03, 해가 바뀌면 25.12~26.01
-/// - 같은 나라를 같은 달에 두 번 갔으면 [needDay]: 26.05.03, 26.05.20~06.02
+/// 방문 날짜 표기: 여행을 시작한 날 하나만 쓴다(24.01_그리스, 24.01~25.01 처럼 두 날짜를 붙이지 않는다).
+/// 월을 두 자리로 써서 이름순 정렬이 시간순과 같게 한다(26.1, 26.12, 26.2 처럼 섞이지 않도록).
+/// - 기본: 26.01
+/// - 같은 나라를 같은 달에 두 번 갔으면 [needDay]: 26.05.03, 26.05.20
+/// [end] 는 예전 호출과 맞추려고 받기만 하고 쓰지 않는다.
 String visitLabel(DateTime start, DateTime end, {bool needDay = false}) {
   String two(int n) => n.toString().padLeft(2, '0');
-  String yy(DateTime d) => two(d.year % 100);
-  final sameMonth = start.year == end.year && start.month == end.month;
-  if (needDay) {
-    final s = '${yy(start)}.${two(start.month)}.${two(start.day)}';
-    if (start.year == end.year && start.month == end.month && start.day == end.day) return s;
-    final e = start.year == end.year
-        ? '${two(end.month)}.${two(end.day)}'
-        : '${yy(end)}.${two(end.month)}.${two(end.day)}';
-    return '$s~$e';
-  }
-  final s = '${yy(start)}.${two(start.month)}';
-  if (sameMonth) return s;
-  final e = start.year == end.year ? two(end.month) : '${yy(end)}.${two(end.month)}';
-  return '$s~$e';
+  final first = end.isBefore(start) ? end : start;
+  final s = '${two(first.year % 100)}.${two(first.month)}';
+  return needDay ? '$s.${two(first.day)}' : s;
 }
 
 /// 폴더 경로 조각을 만든다.

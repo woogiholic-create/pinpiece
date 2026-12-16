@@ -267,6 +267,7 @@
   "devTripHint": "켜면 위쪽에 여행자 모드 버튼이 생기고, 앱을 열 때 여행 기간에 카메라로 찍은 사진을 모아요.",
   "looseAfterTrip": "여행이 끝난 뒤 받은 사진",
   "looseUnknown": "어느 여행인지 몰라요",
+  "looseBetween": "두 여행 사이라 골라 주세요",
   "looseReceived": "받은 사진",
   "loosePinned": "지도에서 고른 곳",
   "loosePickOnMap": "지도에서 고르기",

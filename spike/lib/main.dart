@@ -780,7 +780,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final loose = [
       for (final s in looseScans) LoosePhoto(id: s.asset.id, takenAt: s.takenAt, nameDate: s.nameDate),
     ];
-    _suggestions = {for (final g in suggestForLoosePhotos(loose, _visits)) g.photoId: g};
+    final between = <String>{};
+    _suggestions = {for (final g in suggestForLoosePhotos(loose, _visits, ambiguous: between)) g.photoId: g};
+    if (between.isNotEmpty) _addLog('loose between two trips ${between.length}');
     _batches = groupLooseBatches([
       for (var k = 0; k < loose.length; k++)
         LooseItem(
@@ -788,6 +790,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           when: effectiveTime(loose[k]),
           received: looseScans[k].received,
           suggestion: _suggestions[loose[k].id],
+          ambiguous: between.contains(loose[k].id),
         ),
     ], _visits);
     // 직접 고른 앨범 안의 같은 나라 사진은 날짜가 떨어져도 한 여행 폴더로.
@@ -1179,6 +1182,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         end: b.end,
         reason: b.reason,
         detail: b.detail,
+        outside: b.outside,
         usedName: b.usedName,
         received: b.received,
         options: opts,

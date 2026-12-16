@@ -583,6 +583,7 @@
   "devTripHint": "Adds the travel mode button at the top and gathers camera photos from your trip dates when the app opens.",
   "looseAfterTrip": "Received after the trip",
   "looseUnknown": "Trip unknown",
+  "looseBetween": "Between two trips, pick one",
   "looseReceived": "received",
   "loosePinned": "Picked on the map",
   "loosePickOnMap": "Pick on the map",

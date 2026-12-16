@@ -45,12 +45,14 @@ DateTime effectiveTime(LoosePhoto p) =>
         : p.takenAt;
 
 /// 확인 화면에서 묶음을 처음부터 켜 둘지.
-/// 여행 기간 안이거나 여행 앞뒤 하루 안에 찍은 묶음은 켠다(동영상·위치 없는 사진이 빠지지 않게).
-/// 다만 내려받거나 받은 사진(카메라 폴더 밖)이 여행 앞뒤 하루에만 걸치면 꺼 둔다.
+/// 여행 기간 안이거나 여행 앞뒤 이틀 안에 찍은 묶음은 켠다(동영상·위치 없는 사진이 빠지지 않게).
+/// 다만 내려받거나 받은 사진(카메라 폴더 밖)이 여행 앞뒤 날에만 걸치면 꺼 둔다.
 /// 그날 내려받은 전단지 같은 그림이 여행 폴더로 들어가지 않게.
-bool looseOnByDefault(BatchReason reason, SuggestReason? detail, {required bool received, required bool hasOptions}) {
+/// [outside]: 여행 첫·마지막 위치 사진의 시각 밖(여행 첫날·마지막 날이어도).
+bool looseOnByDefault(BatchReason reason, SuggestReason? detail,
+    {required bool received, required bool hasOptions, bool outside = false}) {
   if (reason != BatchReason.matched || !hasOptions) return false;
-  if (received && detail == SuggestReason.edgeOfVisit) return false;
+  if (received && (detail == SuggestReason.edgeOfVisit || outside)) return false;
   return true;
 }
 
@@ -64,15 +66,21 @@ enum BatchReason {
 
   /// 어느 여행인지 모른다. 지도에서 장소를 골라야 한다.
   none,
+
+  /// 서로 다른 나라 두 여행 사이에 똑같이 가깝다. 어느 쪽인지 사용자가 고른다.
+  between,
 }
 
 /// 묶음으로 나눌 위치 없는 사진 하나.
 class LooseItem {
-  const LooseItem({required this.id, required this.when, this.received = false, this.suggestion});
+  const LooseItem({required this.id, required this.when, this.received = false, this.suggestion, this.ambiguous = false});
   final String id;
   final DateTime when;
   final bool received;
   final Suggestion? suggestion;
+
+  /// 두 나라 여행 사이에 똑같이 가까워 추천하지 않은 사진.
+  final bool ambiguous;
 }
 
 /// 함께 받거나 연달아 찍은 위치 없는 사진 묶음.
@@ -85,6 +93,9 @@ class LooseBatch {
 
   /// matched 일 때 가장 확실한 이유.
   SuggestReason? detail;
+
+  /// matched 일 때, 고른 추천이 여행 첫·마지막 위치 사진의 시각 밖인가.
+  bool outside = false;
   bool usedName = false;
 
   DateTime get start => items.first.when;
@@ -140,7 +151,13 @@ List<LooseBatch> groupLooseBatches(
         ..visit = s.visit
         ..city = s.city
         ..detail = s.reason
+        ..outside = s.outsideSpan
         ..usedName = b.items.any((x) => x.suggestion?.usedFileNameDate ?? false);
+      continue;
+    }
+    // 두 나라 여행 사이라 추천하지 않은 사진이 절반 넘으면 사용자에게 묻는다.
+    if (b.items.where((x) => x.ambiguous).length * 2 > b.items.length) {
+      b.reason = BatchReason.between;
       continue;
     }
     // 2. 여행 뒤에 받은 사진

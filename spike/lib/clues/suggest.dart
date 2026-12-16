@@ -2,13 +2,13 @@ import '../geo/visits.dart';
 
 /// GPS 없는 사진을 어느 방문·도시에 넣을지 추천하는 이유.
 enum SuggestReason {
-  /// 같은 방문 안, 가까운 시간에 찍은 위치 있는 사진이 있다.
+  /// 같은 방문 안, 같은 날 찍은 위치 있는 사진이 있다.
   nearbyInTime,
 
-  /// 방문 기간 안이지만 가까운 위치 사진은 멀다.
+  /// 방문 기간 안이지만 같은 날 찍은 위치 사진은 없다.
   insideVisit,
 
-  /// 방문 앞뒤 하루 안(공항, 출발 전날 등).
+  /// 방문 앞뒤 이틀 안(공항, 출발 전날 등).
   edgeOfVisit,
 }
 
@@ -20,7 +20,12 @@ class Suggestion {
     required this.reason,
     required this.usedFileNameDate,
     required this.when,
+    this.outsideSpan = false,
   });
+
+  /// 여행 첫 위치 사진보다 앞이거나 마지막 위치 사진보다 뒤에 찍었는가(같은 날이어도).
+  /// 받은·내려받은 사진은 이럴 때 처음에 빼 둔다(그날 내려받은 전단지 같은 그림이 들어가지 않게).
+  final bool outsideSpan;
 
   final String photoId;
 
@@ -51,62 +56,92 @@ class LoosePhoto {
   final DateTime? nameDate;
 }
 
+typedef _Cand = ({Visit visit, SuggestReason reason, int visitDays, int photoDays, Duration gap, String? city, bool outside});
+
+DateTime _day(DateTime t) => DateTime(t.year, t.month, t.day);
+
+/// 두 날짜 사이의 날 수(달력 날짜로, 서머타임과 상관없이).
+int _days(DateTime a, DateTime b) =>
+    (DateTime.utc(b.year, b.month, b.day).difference(DateTime.utc(a.year, a.month, a.day)).inHours / 24).round();
+
 /// [visits] 는 groupVisits 결과. 각 사진에 대해 가장 그럴듯한 방문과 도시를 고른다.
+/// - 시각이 아니라 날짜로 본다. 여행 기간 안 날짜이거나, 여행 앞뒤 [edgeDays]일 안이면 후보.
+/// - 도시는 늘 시간상 가장 가까운 위치 있는 사진의 도시. 그 사진과 같은 날이면 확실(nearbyInTime).
+/// - 서로 다른 나라 두 여행에 똑같이 가까우면 추천하지 않고 [ambiguous] 에 넣는다(사용자에게 묻는다).
 /// 추천이 없으면 결과에 넣지 않는다(사용자가 직접 배치).
 List<Suggestion> suggestForLoosePhotos(
   List<LoosePhoto> loose,
   List<Visit> visits, {
-  Duration near = const Duration(hours: 2),
-  Duration edge = const Duration(days: 1),
+  int edgeDays = 2,
+  Set<String>? ambiguous,
 }) {
   final out = <Suggestion>[];
   for (final p in loose) {
     // 파일 이름 날짜가 찍은 시간과 하루 넘게 다르면 이름 쪽을 믿는다(받은 사진, 편집본).
     final useName = p.nameDate != null && p.nameDate!.difference(p.takenAt).abs() > const Duration(days: 1);
     final t = useName ? p.nameDate! : p.takenAt;
+    final d = _day(t);
 
-    Visit? bestVisit;
-    SuggestReason? bestReason;
-    Duration bestGap = const Duration(days: 9999);
-    String? bestCity;
-
+    final cands = <_Cand>[];
     for (final v in visits) {
-      final inside = !t.isBefore(v.start) && !t.isAfter(v.end);
-      final nearEdge = !inside &&
-          t.isAfter(v.start.subtract(edge)) &&
-          t.isBefore(v.end.add(edge));
-      if (!inside && !nearEdge) continue;
+      final before = _days(d, _day(v.start)); // 여행 시작까지 남은 날(양수면 여행 전)
+      final after = _days(_day(v.end), d); // 여행 끝난 뒤 지난 날(양수면 여행 뒤)
+      final visitDays = before > 0 ? before : (after > 0 ? after : 0);
+      if (visitDays > edgeDays) continue;
 
-      // 방문 안에서 시간이 가장 가까운 위치 사진.
+      // 방문 안에서 시간이 가장 가까운 위치 사진(도시를 아는 사진을 먼저, 공항 사진은 도시가 없다).
+      final withCity = v.photos.where((q) => q.city != null && q.city!.isNotEmpty).toList();
       PhotoPoint? closest;
-      var gap = const Duration(days: 9999);
-      for (final q in v.photos) {
+      var gap = const Duration(days: 99999);
+      for (final q in withCity.isNotEmpty ? withCity : v.photos) {
         final g = q.takenAt.difference(t).abs();
         if (g < gap) {
           gap = g;
           closest = q;
         }
       }
-      final reason = !inside
+      final photoDays = closest == null ? 99999 : _days(_day(closest.takenAt), d).abs();
+      final reason = visitDays > 0
           ? SuggestReason.edgeOfVisit
-          : (gap <= near ? SuggestReason.nearbyInTime : SuggestReason.insideVisit);
-      if (bestReason == null || reason.index < bestReason.index || (reason == bestReason && gap < bestGap)) {
-        bestVisit = v;
-        bestReason = reason;
-        bestGap = gap;
-        bestCity = closest?.city;
-      }
+          : (photoDays == 0 ? SuggestReason.nearbyInTime : SuggestReason.insideVisit);
+      cands.add((
+          visit: v,
+          reason: reason,
+          visitDays: visitDays,
+          photoDays: photoDays,
+          gap: gap,
+          city: closest?.city,
+          outside: t.isBefore(v.start) || t.isAfter(v.end)));
     }
-    if (bestVisit != null) {
-      out.add(Suggestion(
-        photoId: p.id,
-        visit: bestVisit,
-        city: bestReason == SuggestReason.edgeOfVisit ? null : bestCity,
-        reason: bestReason!,
-        usedFileNameDate: useName,
-        when: t,
-      ));
+    if (cands.isEmpty) continue;
+    // 확실한 것 → 여행 안 → 앞뒤 날, 그다음 여행까지 날 수, 가장 가까운 사진까지 날 수, 시간 차이 순.
+    int byDays(_Cand a, _Cand b) {
+      if (a.reason != b.reason) return a.reason.index.compareTo(b.reason.index);
+      if (a.visitDays != b.visitDays) return a.visitDays.compareTo(b.visitDays);
+      return a.photoDays.compareTo(b.photoDays);
     }
+
+    cands.sort((a, b) {
+      final c = byDays(a, b);
+      return c != 0 ? c : a.gap.compareTo(b.gap);
+    });
+    final best = cands.first;
+    // 같은 날 찍은 위치 사진이 없는데 다른 나라 여행과 날 수로 똑같이 가까우면 묻는다.
+    final tie = best.reason != SuggestReason.nearbyInTime &&
+        cands.skip(1).any((c) => byDays(c, best) == 0 && c.visit.countryCode != best.visit.countryCode);
+    if (tie) {
+      ambiguous?.add(p.id);
+      continue;
+    }
+    out.add(Suggestion(
+      photoId: p.id,
+      visit: best.visit,
+      city: best.city,
+      reason: best.reason,
+      usedFileNameDate: useName,
+      when: t,
+      outsideSpan: best.outside,
+    ));
   }
   return out;
 }

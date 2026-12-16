@@ -41,9 +41,10 @@ class LooseEntry {
     this.detail,
     this.usedName = false,
     this.received = false,
-  })  // 처음부터 켤지는 looseOnByDefault 가 정한다(받은 사진이 여행 앞뒤 하루에만 걸치면 꺼 둔다).
-      : on = looseOnByDefault(reason, detail, received: received, hasOptions: options.isNotEmpty),
-        choice = reason == BatchReason.none ? -1 : 0;
+    bool outside = false,
+  })  // 처음부터 켤지는 looseOnByDefault 가 정한다(받은 사진이 여행 앞뒤 날이나 여행 시각 밖이면 꺼 둔다).
+      : on = looseOnByDefault(reason, detail, received: received, hasOptions: options.isNotEmpty, outside: outside),
+        choice = reason == BatchReason.none || reason == BatchReason.between ? -1 : 0;
 
   final List<String> ids;
   final List<AssetEntity> assets;
@@ -86,7 +87,7 @@ class LooseReviewPage extends StatefulWidget {
 class _LooseReviewPageState extends State<LooseReviewPage> {
   late final List<LooseEntry> _e = widget.entries;
   // 어느 여행인지 모르는 묶음(장소를 골라도 자리를 옮기지 않도록 처음에 정해 둔다).
-  late final Set<LooseEntry> _unknown = {for (final x in widget.entries) if (x.reason == BatchReason.none) x};
+  late final Set<LooseEntry> _unknown = {for (final x in widget.entries) if (x.reason == BatchReason.none || x.reason == BatchReason.between) x};
   int _i = 0; // 하나씩 볼 때 지금 묶음
 
   int get _onCount => _e.where((x) => x.on && x.picked != null).fold(0, (n, x) => n + x.count);
@@ -117,6 +118,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
           },
         BatchReason.receivedAfter => l.looseAfterTrip,
         BatchReason.none => l.looseUnknown,
+        BatchReason.between => l.looseBetween,
       },
       if (x.received) l.looseReceived,
       if (x.usedName && x.reason == BatchReason.matched) l.looseByName,

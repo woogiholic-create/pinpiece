@@ -158,32 +158,94 @@ class CityDb {
     }
   }
 
-  /// 가장 가까운 인구 1천 명 이상 도시. 범위를 넓혀 가며 찾는다.
-  /// 날짜변경선(경도 ±180) 근처는 아직 처리하지 않는다.
+  /// 큰 도시로 묶을 때 찾는 거리(km)와, 후보로 보는 도시의 최소 인구.
+  static const hubKm = 150.0;
+  static const hubMinPopulation = 50000;
+
+  /// 마을(나라 코드·좌표·언어) → 묶을 큰 도시 이름. 같은 마을 사진은 늘 같은 도시로 가도록 마을 단위로 기억한다.
+  final Map<String, String> _hubCache = {};
+
+  /// 사진이 찍힌 곳(가장 가까운 마을) 둘레 [hubKm] 안, 같은 나라 도시 중에서 묶을 도시를 고른다.
+  /// 인구 ÷ (거리+10km)² 가 가장 큰 곳. 그래서 큰 도시 옆 작은 마을은 큰 도시로 묶이고(베르사유 → 파리),
+  /// 큰 도시 안이나 그 자체로 큰 곳은 제 이름을 쓰고(교토는 오사카가 아니라 교토),
+  /// 둘레에 큰 도시가 없는 외딴곳은 그 마을 이름을 쓴다(산토리니, 퀸스타운).
+  Future<String> _hubName(String cc, double lat, double lon, int population, String townName, String lang) async {
+    final key = '$lang|$cc|$lat|$lon';
+    final hit = _hubCache[key];
+    if (hit != null) return hit;
+    final col = _nameColumn(lang);
+    final dLat = hubKm / 111.0;
+    final cosLat = math.cos(lat * math.pi / 180).abs();
+    final dLon = cosLat < 0.01 ? 180.0 : math.min(180.0, hubKm / (111.0 * cosLat));
+    final rows = await _db.rawQuery(
+      'SELECT lat, lon, population, name_en, name_ko, COALESCE($col, name_en) AS city FROM city '
+      'WHERE country_code = ? AND population >= ? AND population > ? '
+      'AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?',
+      [cc, hubMinPopulation, population, lat - dLat, lat + dLat, lon - dLon, lon + dLon],
+    );
+    var best = townName;
+    var bestScore = hubScore(population, 0);
+    for (final r in rows) {
+      final km = haversineKm(lat, lon, (r['lat'] as num).toDouble(), (r['lon'] as num).toDouble());
+      if (km > hubKm) continue;
+      final score = hubScore((r['population'] as num?)?.toInt() ?? 0, km);
+      if (score > bestScore) {
+        bestScore = score;
+        best = lang == 'ko' ? koCityShown(cc, r['name_en'] as String, r['name_ko'] as String?) : r['city'] as String;
+      }
+    }
+    return _hubCache[key] = best;
+  }
+
+  /// 가장 가까운 큰 도시. 사진에서 가장 가까운 인구 1천 명 이상 마을을 찾은 뒤([nearestTown]),
+  /// 그 마을 둘레의 큰 도시로 묶는다. 나라·거리·시간대는 그 마을 것을 쓴다(국경 근처 사진이 옆 나라로 가지 않게).
   Future<Place?> nearest(double lat, double lon, {String lang = 'ko'}) async {
+    final t = await nearestTown(lat, lon, lang: lang);
+    if (t == null) return null;
+    final city = await _hubName(t.place.countryCode, t.lat, t.lon, t.population, t.place.cityName, lang);
+    if (city == t.place.cityName) return t.place;
+    return Place(
+      countryCode: t.place.countryCode,
+      countryName: t.place.countryName,
+      cityName: city,
+      distanceKm: t.place.distanceKm,
+      timezone: t.place.timezone,
+    );
+  }
+
+  /// 가장 가까운 인구 1천 명 이상 마을(큰 도시로 묶기 전). 범위를 넓혀 가며 찾는다.
+  /// 날짜변경선(경도 ±180) 근처는 아직 처리하지 않는다.
+  Future<({Place place, double lat, double lon, int population})?> nearestTown(double lat, double lon,
+      {String lang = 'ko'}) async {
     final col = _nameColumn(lang);
     for (final d in const [0.25, 1.0, 3.0]) {
       final rows = await _db.rawQuery(
-        'SELECT c.lat, c.lon, c.country_code, c.timezone, c.name_en, c.name_ko, '
+        'SELECT c.lat, c.lon, c.population, c.country_code, c.timezone, c.name_en, c.name_ko, '
         'COALESCE(c.$col, c.name_en) AS city, '
         'COALESCE(k.$col, k.name_en) AS country '
         'FROM city c JOIN country k ON k.code = c.country_code '
         'WHERE c.lat BETWEEN ? AND ? AND c.lon BETWEEN ? AND ?',
         [lat - d, lat + d, lon - d, lon + d],
       );
-      Place? best;
+      ({Place place, double lat, double lon, int population})? best;
       for (final r in rows) {
-        final km = haversineKm(lat, lon, (r['lat'] as num).toDouble(),
-            (r['lon'] as num).toDouble());
-        if (best == null || km < best.distanceKm) {
-          best = Place(
-            countryCode: r['country_code'] as String,
-            countryName: r['country'] as String,
-            cityName: lang == 'ko'
-                ? koCityShown(r['country_code'] as String, r['name_en'] as String, r['name_ko'] as String?)
-                : r['city'] as String,
-            distanceKm: km,
-            timezone: (r['timezone'] as String?) ?? '',
+        final clat = (r['lat'] as num).toDouble();
+        final clon = (r['lon'] as num).toDouble();
+        final km = haversineKm(lat, lon, clat, clon);
+        if (best == null || km < best.place.distanceKm) {
+          best = (
+            place: Place(
+              countryCode: r['country_code'] as String,
+              countryName: r['country'] as String,
+              cityName: lang == 'ko'
+                  ? koCityShown(r['country_code'] as String, r['name_en'] as String, r['name_ko'] as String?)
+                  : r['city'] as String,
+              distanceKm: km,
+              timezone: (r['timezone'] as String?) ?? '',
+            ),
+            lat: clat,
+            lon: clon,
+            population: (r['population'] as num?)?.toInt() ?? 0,
           );
         }
       }
@@ -192,6 +254,9 @@ class CityDb {
     return null;
   }
 }
+
+/// 큰 도시로 묶을 때의 점수: 인구 ÷ (거리 + 10km)². 거리 0 은 사진이 찍힌 마을 자신.
+double hubScore(int population, double km) => population / ((km + 10) * (km + 10));
 
 double haversineKm(double lat1, double lon1, double lat2, double lon2) {
   const r = 6371.0;

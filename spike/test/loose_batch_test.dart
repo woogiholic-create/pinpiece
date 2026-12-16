@@ -56,6 +56,17 @@ void main() {
     expect(after.single.visit, same(jp)); // 가장 최근 여행
   });
 
+  test('between two trips in different countries: the batch asks', () {
+    final t = DateTime(2026, 12, 13, 12);
+    final b = groupLooseBatches([
+      LooseItem(id: 'a', when: t, received: true, ambiguous: true),
+      LooseItem(id: 'b', when: t.add(const Duration(minutes: 1)), received: true, ambiguous: true),
+    ], [ch, jp]);
+    expect(b.single.reason, BatchReason.between);
+    expect(b.single.visit, isNull);
+    expect(looseOnByDefault(b.single.reason, null, received: true, hasOptions: true), isFalse);
+  });
+
   test('screenshots and received photos', () {
     expect(looksScreenshot(title: 'Screenshot_20261203-101010.png'), isTrue);
     expect(looksScreenshot(relativePath: 'Pictures/Screenshots/', title: 'a.png'), isTrue);

@@ -110,7 +110,7 @@ final _splitRe = RegExp(r'[_\s,·]+');
 class NameBits {
   const NameBits({this.date, this.flagCc = '', this.words = const []});
 
-  /// 앱 표기로 고친 날짜(26.12, 26.02~03, 26.05.03). 없으면 null.
+  /// 앱 표기로 고친 날짜(26.12, 26.05.03). 기간이면 앞선 날짜. 없으면 null.
   final String? date;
   final String flagCc;
   final List<String> words;
@@ -127,15 +127,14 @@ NameBits splitFolderName(String leaf) {
     final y = int.parse(m[1]!), mo = int.parse(m[2]!);
     final d = m[3] == null ? null : int.parse(m[3]!);
     if (mo >= 1 && mo <= 12 && (d == null || (d >= 1 && d <= 31))) {
-      var s = '${_two(y)}.${_two(mo)}${d == null ? '' : '.${_two(d)}'}';
-      if (m[4] != null) {
-        final e = m[4]!.split(RegExp(r'[.\-/]')).map(int.parse).toList();
-        // 날짜까지 있으면 끝은 월.일 또는 년.월.일, 아니면 월 또는 년.월
-        final ok = d == null ? e.length <= 2 : e.length >= 2;
-        if (ok) s = '$s~${e.map(_two).join('.')}';
-      }
-      date = s;
+      // 기간(26.02~03)이어도 앞선 날짜 하나만 쓴다.
+      date = '${_two(y)}.${_two(mo)}${d == null ? '' : '.${_two(d)}'}';
       rest = rest.replaceRange(m.start, m.end, ' ');
+      // '24.01_25.01_그리스'처럼 뒤에 붙은 다른 날짜도 뺀다(앞선 날짜 하나만 남긴다).
+      rest = rest.replaceAllMapped(_dateRe, (x) {
+        final mo2 = int.parse(x[2]!);
+        return mo2 >= 1 && mo2 <= 12 ? ' ' : x[0]!;
+      });
     }
   } else {
     final k = _dateKoRe.firstMatch(rest);
@@ -153,7 +152,12 @@ NameBits splitFolderName(String leaf) {
     flag = String.fromCharCodes(f[0]!.runes.map((r) => r - 0x1F1E6 + 0x41));
   }
   rest = rest.replaceAll(_flagRe, ' ');
-  final words = rest.split(_splitRe).map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
+  // 날짜를 뺀 자리에 남은 '-'·'~' 같은 글자만 있는 말은 버린다.
+  final words = rest
+      .split(_splitRe)
+      .map((w) => w.trim())
+      .where((w) => w.isNotEmpty && !RegExp(r'^[\-~～.]+$').hasMatch(w))
+      .toList();
   return NameBits(date: date, flagCc: flag, words: words);
 }
 

@@ -35,15 +35,51 @@ void main() {
     expect(s.city, '오사카');
   });
 
-  test('day before the trip is only a visit hint, and far away is nothing', () {
+  test('up to two days before the trip gets the first city, but needs a check; three days is nothing', () {
     final r = suggestForLoosePhotos([
-      LoosePhoto(id: 'z', takenAt: DateTime(2025, 5, 11, 20)),
+      LoosePhoto(id: 'z', takenAt: DateTime(2025, 5, 10, 8)),
+      LoosePhoto(id: 'v', takenAt: DateTime(2025, 5, 9, 23)),
       LoosePhoto(id: 'w', takenAt: DateTime(2025, 8, 1)),
     ], visits);
     expect(r.length, 1);
+    expect(r.single.photoId, 'z');
     expect(r.single.reason, SuggestReason.edgeOfVisit);
-    expect(r.single.city, isNull);
+    expect(r.single.city, '오사카');
     expect(r.single.confident, isFalse);
+  });
+
+  test('dates, not hours: same day as a located photo is sure, another day inside the trip still gets the nearest city', () {
+    final r = suggestForLoosePhotos([
+      LoosePhoto(id: 'a', takenAt: DateTime(2025, 5, 13, 7)), // o2 는 같은 날 18시
+      LoosePhoto(id: 'b', takenAt: DateTime(2025, 5, 15, 12)), // 같은 날 위치 사진 없음, 가장 가까운 건 교토
+      LoosePhoto(id: 'c', takenAt: DateTime(2025, 5, 16, 23, 50)), // 마지막 날 밤
+    ], visits);
+    final by = {for (final s in r) s.photoId: s};
+    expect(by['a']!.reason, SuggestReason.nearbyInTime);
+    expect(by['a']!.city, '오사카');
+    expect(by['b']!.reason, SuggestReason.insideVisit);
+    expect(by['b']!.city, '교토');
+    expect(by['b']!.confident, isFalse);
+    expect(by['c']!.reason, SuggestReason.nearbyInTime);
+  });
+
+  test('equally close to two trips in different countries: ask instead of guessing', () {
+    final two = groupVisits([
+      for (var i = 0; i < 20; i++) pt('h$i', DateTime(2025, 1, i + 1), 'KR', '서울'),
+      pt('o1', DateTime(2025, 5, 12, 10), 'JP', '오사카'),
+      pt('o2', DateTime(2025, 5, 16, 18), 'JP', '오사카'),
+      pt('t1', DateTime(2025, 5, 18, 9), 'TH', '방콕'),
+      pt('t2', DateTime(2025, 5, 20, 9), 'TH', '방콕'),
+    ]);
+    expect(two.length, 2);
+    final asked = <String>{};
+    final r = suggestForLoosePhotos([
+      LoosePhoto(id: 'mid', takenAt: DateTime(2025, 5, 17, 12)),
+      LoosePhoto(id: 'jp', takenAt: DateTime(2025, 5, 16, 22)),
+    ], two, ambiguous: asked);
+    expect(asked, {'mid'});
+    expect(r.single.photoId, 'jp');
+    expect(r.single.visit.countryCode, 'JP');
   });
 
   test('sidecar text reads without the app', () {
