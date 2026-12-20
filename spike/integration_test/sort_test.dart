@@ -374,6 +374,10 @@ void main() {
     final c2 = await org.copyToRel(src, copyRel);
     await org.endJournal();
     final copies = await AndroidStorage.listFolder(copyRel);
+    for (final k in copies) {
+      final a = await AssetEntity.fromId(k.startsWith('v') ? k.substring(1) : k);
+      _report('copy folder item: ${a == null ? '?' : await a.titleAsync} ${a?.size}');
+    }
     _report('copy twice: first ${c1.startsWith('exists:') ? 'existing' : c1 == 'failed' ? 'failed' : 'new'}, '
         'second ${c2.startsWith('exists:') ? 'existing' : 'new'}, files in folder ${copies.length}');
     if (c1 == 'failed' || c1.startsWith('exists:') || !c2.startsWith('exists:') || copies.length != 1) {
@@ -419,10 +423,15 @@ void main() {
     if (moveJ.isNotEmpty) {
       final ok = await runUndo(moveJ.first, '정리');
       var back = 0, notBack = <String>[];
+      var kept = 0;
       for (final c in cases.where((c) => c.expect != 'stay')) {
         final id = names[c.name];
         final a = id == null ? null : await AssetEntity.fromId(id);
-        if (a != null && _trim(a.relativePath) == _trim(c.dir)) {
+        // 안드로이드는 사진을 Download 같은 곳으로는 옮기지 못하게 해서, 그런 사진은 정리한 폴더에 남는다.
+        final returnable = canReturnTo(c.name.toLowerCase().endsWith('.mp4') ? 'v' : '1', '${_trim(c.dir)}/');
+        if (!returnable && a != null && _trim(a.relativePath).startsWith('Pictures/${api.appFolder}/')) {
+          kept++;
+        } else if (returnable && a != null && _trim(a.relativePath) == _trim(c.dir)) {
           back++;
         } else {
           notBack.add('${c.name}→${a == null ? '없음' : _trim(a.relativePath)}');
@@ -430,7 +439,8 @@ void main() {
       }
       final after = await journals.load();
       final marked = after.any((j) => j.id == moveJ.first.id && j.undone);
-      _report('undo organize: finished $ok, back in original folder $back, not back ${notBack.length}, marked $marked');
+      _report('undo organize: finished $ok, back in original folder $back, kept (folder not allowed) $kept, '
+          'not back ${notBack.length}, marked $marked');
       if (!ok || notBack.isNotEmpty || !marked) {
         failed.add('정리 되돌리기: 끝남 $ok, 안 돌아온 사진 ${notBack.take(5).join(', ')}, 기록 표시 $marked');
       }

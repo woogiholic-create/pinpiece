@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../l10n/gen/app_localizations.dart';
 import '../store/organize_journal.dart';
@@ -48,7 +49,7 @@ class _UndoPageState extends State<UndoPage> {
       final plan = planUndo(j, folders);
       if (!mounted) return;
       if (plan.isEmpty) {
-        await _info(l.undoNothing);
+        await _info(plan.cantReturn > 0 ? l.undoConfirmCantReturn(plan.cantReturn) : l.undoNothing);
         return;
       }
       final go = await showDialog<bool>(
@@ -60,6 +61,7 @@ class _UndoPageState extends State<UndoPage> {
             if (plan.trash.isNotEmpty) l.undoConfirmTrash(plan.trash.length),
             if (plan.skipped > 0) l.undoConfirmSkipped(plan.skipped),
             if (plan.keptOnlyCopy > 0) l.undoConfirmKept(plan.keptOnlyCopy),
+            if (plan.cantReturn > 0) l.undoConfirmCantReturn(plan.cantReturn),
           ].join('\n')),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: Text(l.undoCancel)),
@@ -93,6 +95,9 @@ class _UndoPageState extends State<UndoPage> {
       if (!mounted) return;
       await _info(l.undoDone(moved, trashed));
       await _reload();
+    } on PlatformException catch (e) {
+      // 기록은 그대로 두어 다시 시도할 수 있게 한다. 이미 돌아간 사진은 다음 시도 때 건너뛴다.
+      if (mounted) await _info(l.undoFailed(e.code));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

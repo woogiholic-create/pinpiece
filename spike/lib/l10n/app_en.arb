@@ -877,5 +877,9 @@
   "undoDone": "Moved {moved} back and sent {trashed} copies to the trash.",
   "@undoDone": {"placeholders": {"moved": {"type": "int"}, "trashed": {"type": "int"}}},
   "farDomestic": "Organize far domestic trips too",
-  "farDomesticHint": "Photos taken over 300 km from home (for example Hawaii or Okinawa) are grouped as trips"
+  "farDomesticHint": "Photos taken over 300 km from home (for example Hawaii or Okinawa) are grouped as trips",
+  "undoConfirmCantReturn": "{n} stay where they are, because Android doesn't allow photos in their original folder (such as Download).",
+  "@undoConfirmCantReturn": {"placeholders": {"n": {"type": "int"}}},
+  "undoFailed": "Undo stopped ({code}). The record is kept, so you can try again.",
+  "@undoFailed": {"placeholders": {"code": {"type": "String"}}}
 }

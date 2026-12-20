@@ -141,7 +141,20 @@ class MainActivity : FlutterActivity() {
                     val groups = call.argument<Map<String, List<String>>>("groups")!!
                         .mapValues { e -> e.value.map { mediaUri(it) } }
                     val all = groups.values.flatten()
-                    withConsent(all, result, trash = false) { groups.entries.sumOf { moveAll(it.value, it.key) } }
+                    // 한 묶음이 실패해도(예: 사진을 둘 수 없는 폴더) 다른 묶음은 옮긴다. 하나도 못 옮겼을 때만 오류.
+                    withConsent(all, result, trash = false) {
+                        var firstError: Exception? = null
+                        val n = groups.entries.sumOf {
+                            try {
+                                moveAll(it.value, it.key)
+                            } catch (e: Exception) {
+                                if (firstError == null) firstError = e
+                                0
+                            }
+                        }
+                        if (n == 0 && firstError != null) throw firstError!!
+                        n
+                    }
                 }
                 // 마지막 허용 창 결과(문제 찾기용 기록): 결과 코드, 걸린 시간, 묶음 크기
                 "lastConsent" -> result.success(lastConsent)
@@ -269,14 +282,11 @@ class MainActivity : FlutterActivity() {
         ) MediaStore.setRequireOriginal(u) else u
     }
 
-    private fun sizeOf(uri: Uri): Long {
-        try {
-            contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst() && !c.isNull(0)) return c.getLong(0)
-            }
-        } catch (_: Exception) {
-        }
-        return -1L
+    /** 실제 파일 크기(바이트). MediaStore 의 SIZE 칸은 방금 만든 파일에서 비어 있거나 늦게 채워질 수 있어 파일을 직접 연다. */
+    private fun sizeOf(uri: Uri): Long = try {
+        contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+    } catch (_: Exception) {
+        -1L
     }
 
     /** [relativePath] 폴더에 이름과 크기가 같은 파일이 있으면 그 주소. 크기를 모르면 찾지 않는다. */
@@ -285,11 +295,14 @@ class MainActivity : FlutterActivity() {
         val rel = if (relativePath.endsWith("/")) relativePath else "$relativePath/"
         val collection = if (key.startsWith("v")) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val sel = "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND " +
-            "${MediaStore.MediaColumns.SIZE} = ?"
+        val sel = "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ?"
         try {
-            contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID), sel, arrayOf(rel, name, size.toString()), null)
-                ?.use { c -> if (c.moveToFirst()) return ContentUris.withAppendedId(collection, c.getLong(0)) }
+            contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID), sel, arrayOf(rel, name), null)?.use { c ->
+                while (c.moveToNext()) {
+                    val u = ContentUris.withAppendedId(collection, c.getLong(0))
+                    if (sizeOf(u) == size) return u
+                }
+            }
         } catch (_: Exception) {
         }
         return null

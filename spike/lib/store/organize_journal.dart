@@ -96,8 +96,22 @@ List<OrganizeJournal> keepRecent(List<OrganizeJournal> list, OrganizeJournal j) 
 List<OrganizeJournal> markUndone(List<OrganizeJournal> list, String id) =>
     [for (final j in list) j.id == id ? j.copyWith(undone: true) : j];
 
+/// 안드로이드는 사진을 DCIM·Pictures 아래에만, 동영상은 DCIM·Movies·Pictures 아래에만 경로를 바꿔 둘 수 있다.
+/// (Download 등에 있던 사진을 정리했다면 그 폴더로는 되돌릴 수 없다.) 키가 'v'로 시작하면 동영상.
+bool canReturnTo(String key, String rel) {
+  final top = rel.split('/').first.toLowerCase();
+  const images = {'dcim', 'pictures'};
+  const videos = {'dcim', 'movies', 'pictures'};
+  return (key.startsWith('v') ? videos : images).contains(top);
+}
+
 class UndoPlan {
-  UndoPlan({required this.moveBack, required this.trash, required this.skipped, required this.keptOnlyCopy});
+  UndoPlan(
+      {required this.moveBack,
+      required this.trash,
+      required this.skipped,
+      required this.keptOnlyCopy,
+      this.cantReturn = 0});
 
   /// 원래 폴더 → 그 폴더로 돌려놓을 키.
   final Map<String, List<String>> moveBack;
@@ -111,6 +125,9 @@ class UndoPlan {
   /// 원본이 없어 남겨 두는 사본 수.
   final int keptOnlyCopy;
 
+  /// 원래 폴더가 안드로이드가 사진을 둘 수 없는 곳(Download 등)이라 지금 폴더에 두는 수.
+  final int cantReturn;
+
   int get moveCount => moveBack.values.fold(0, (s, l) => s + l.length);
   bool get isEmpty => moveBack.isEmpty && trash.isEmpty;
 }
@@ -122,13 +139,16 @@ UndoPlan planUndo(OrganizeJournal j, Map<String, Set<String>> folderKeys) {
   final trash = <String>[];
   var skipped = 0;
   var kept = 0;
+  var cant = 0;
   for (final e in j.entries) {
     switch (e.kind) {
       case JournalKind.move:
-        if (inDir(e.toRel).contains(e.key)) {
-          (moveBack[e.fromRel] ??= []).add(e.key);
-        } else {
+        if (!inDir(e.toRel).contains(e.key)) {
           skipped++;
+        } else if (!canReturnTo(e.key, e.fromRel)) {
+          cant++;
+        } else {
+          (moveBack[e.fromRel] ??= []).add(e.key);
         }
       case JournalKind.copy:
         if (!e.created || e.copyKey == null) continue;
@@ -141,7 +161,7 @@ UndoPlan planUndo(OrganizeJournal j, Map<String, Set<String>> folderKeys) {
         }
     }
   }
-  return UndoPlan(moveBack: moveBack, trash: trash, skipped: skipped, keptOnlyCopy: kept);
+  return UndoPlan(moveBack: moveBack, trash: trash, skipped: skipped, keptOnlyCopy: kept, cantReturn: cant);
 }
 
 /// 정리하는 동안 기록을 모은다. 원래 폴더를 모르는 항목(iOS, 고른 폴더로 복사)은 되돌릴 수 없으니 남기지 않는다.

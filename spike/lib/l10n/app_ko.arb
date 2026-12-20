@@ -420,5 +420,9 @@
   "undoDone": "{moved}장을 돌려놓고 복사본 {trashed}장을 휴지통으로 보냈어요.",
   "@undoDone": {"placeholders": {"moved": {"type": "int"}, "trashed": {"type": "int"}}},
   "farDomestic": "먼 국내 여행도 정리하기",
-  "farDomesticHint": "집에서 300km 넘게 떨어진 곳(예: 제주)에서 찍은 사진은 여행으로 묶어요"
+  "farDomesticHint": "집에서 300km 넘게 떨어진 곳(예: 제주)에서 찍은 사진은 여행으로 묶어요",
+  "undoConfirmCantReturn": "{n}장은 원래 폴더(다운로드 등)에 안드로이드가 사진을 둘 수 없게 해서, 지금 폴더에 그대로 둬요.",
+  "@undoConfirmCantReturn": {"placeholders": {"n": {"type": "int"}}},
+  "undoFailed": "되돌리다 멈췄어요({code}). 기록은 남아 있어서 다시 시도할 수 있어요.",
+  "@undoFailed": {"placeholders": {"code": {"type": "String"}}}
 }

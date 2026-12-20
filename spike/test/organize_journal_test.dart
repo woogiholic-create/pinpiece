@@ -54,6 +54,18 @@ void main() {
     expect(plan.isEmpty, isTrue);
   });
 
+  test('cannot return to Download: 안드로이드가 사진을 둘 수 없는 원래 폴더(Download 등)로는 되돌리지 않는다', () {
+    const dl = 'Download/';
+    final plan = planUndo(journal([mv('1', dl, jp), mv('v2', 'Movies/', jp), mv('3', 'Movies/', jp), mv('4', cam, jp)]), {
+      jp: {'1', 'v2', '3', '4'},
+    });
+    expect(plan.moveBack, {'Movies/': ['v2'], cam: ['4']});
+    expect(plan.cantReturn, 2);
+    expect(canReturnTo('5', 'Pictures/KakaoTalk/'), isTrue);
+    expect(canReturnTo('5', 'pictures/x/'), isTrue);
+    expect(canReturnTo('v5', 'Download/Quick Share/'), isFalse);
+  });
+
   test('복사본은 원본이 남아 있을 때만 휴지통으로', () {
     final plan = planUndo(journal([cp('1', cam, jp, '90')]), {
       jp: {'90'},
