@@ -103,6 +103,15 @@ class _PlanPageState extends State<PlanPage> {
       _done = 0;
     });
     final paths = finalPaths(_items, numbered: _numbered);
+    widget.organizer.beginJournal();
+    try {
+      await _runItems(l, paths);
+    } finally {
+      await widget.organizer.endJournal();
+    }
+  }
+
+  Future<void> _runItems(AppLocalizations l, List<List<String>> paths) async {
     final log = <String>[];
     final results = <(String, String, int)>[];
     for (var k = 0; k < _items.length; k++) {

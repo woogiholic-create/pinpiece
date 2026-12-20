@@ -4,13 +4,31 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:photo_manager/photo_manager.dart';
 
+import '../store/organize_journal.dart';
 import 'consent_moves.dart';
+import 'copy_result.dart';
 import 'move_chunks.dart';
 import 'storage_channel.dart';
 
 /// 플랫폼별 정리 동작을 한곳에 모은다. 1주차 확인용이라 오류는 그대로 올린다.
 class Organizer {
-  Organizer({this.appFolder = '여행사진', this.onPicked});
+  Organizer({this.appFolder = '여행사진', this.onPicked, this.onJournal});
+
+  /// 정리 한 번이 끝나면 기록을 넘긴다(설정 > 정리 되돌리기에서 쓴다).
+  Future<void> Function(OrganizeJournal journal)? onJournal;
+
+  JournalRecorder? _recorder;
+
+  /// 정리 시작. 이 뒤의 이동·복사는 [endJournal]까지 한 기록으로 모인다.
+  void beginJournal() => _recorder = JournalRecorder();
+
+  /// 정리 끝. 되돌릴 수 있는 항목이 있으면 기록을 저장한다.
+  Future<void> endJournal() async {
+    final r = _recorder;
+    _recorder = null;
+    if (r == null || r.isEmpty) return;
+    await onJournal?.call(r.finish(DateTime.now()));
+  }
 
   /// 맨 위 폴더 이름. 폴더 이름 언어를 바꾸면 따라 바뀐다.
   String appFolder;
@@ -72,8 +90,7 @@ class Organizer {
   Future<String> copyToAppFolder(AssetEntity a, List<String> segments) async {
     if (Platform.isAndroid) {
       final rel = 'Pictures/$appFolder/${segments.join('/')}/';
-      final uri = await AndroidStorage.copyToAppFolder(mediaKey(a), rel);
-      return uri ?? 'failed';
+      return _copyTo(a, rel);
     }
     final album = await _iosAlbum(segments);
     await PhotoManager.editor.copyAssetToPath(asset: a, pathEntity: album);
@@ -96,9 +113,14 @@ class Organizer {
   String? _pickedDir;
 
   /// 이미 있는 내 폴더(예: 'DCIM/나트랑/')로 복사(안드로이드만).
-  Future<String> copyToRel(AssetEntity a, String rel) async {
-    final uri = await AndroidStorage.copyToAppFolder(mediaKey(a), rel.endsWith('/') ? rel : '$rel/');
-    return uri ?? 'failed';
+  Future<String> copyToRel(AssetEntity a, String rel) => _copyTo(a, rel.endsWith('/') ? rel : '$rel/');
+
+  /// 같은 이름·크기 파일이 이미 있으면 새로 만들지 않는다(그 경우 되돌리기도 그 파일을 지우지 않는다).
+  Future<String> _copyTo(AssetEntity a, String rel) async {
+    final res = parseCopyResult(await AndroidStorage.copyToAppFolder(mediaKey(a), rel));
+    if (!res.ok) return 'failed';
+    _recorder?.copied(mediaKey(a), a.relativePath, rel, res.key, created: res.created);
+    return res.uri!;
   }
 
   /// 이미 있는 내 폴더로 이동(안드로이드만, 시스템 확인 창).
@@ -112,6 +134,8 @@ class Organizer {
     final pairs = [for (final a in assets) (rel, mediaKey(a))];
     final (n, noDialog) = await moveWithConsent(chunkMoves(pairs, 400), AndroidStorage.moveGroups, log: log);
     if (n == null) return noDialog ? 'declined-no-dialog' : 'declined';
+    // 일부만 옮겨졌을 수 있다. 되돌릴 때 지금 위치를 다시 확인하므로 모두 적어 둔다.
+    _recorder?.moved([for (final a in assets) (mediaKey(a), a.relativePath)], rel);
     return 'moved $n';
   }
 

@@ -32,6 +32,8 @@ import 'storage/folder_rename.dart';
 import 'storage/folder_rules.dart';
 import 'storage/organizer.dart';
 import 'storage/storage_channel.dart';
+import 'storage/undo_page.dart';
+import 'store/organize_journal.dart';
 import 'trip/trip_mode.dart';
 import 'trip/trip_page.dart';
 import 'ui/gallery_preview.dart';
@@ -239,7 +241,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   }
 
   final _log = <String>[];
-  late final _organizer = Organizer(onPicked: (v) async => _store?.setSetting('picked_folder', v))..log = _addLog;
+  late final _organizer = Organizer(
+    onPicked: (v) async => _store?.setSetting('picked_folder', v),
+    onJournal: (j) async {
+      final s = _store;
+      if (s != null) await JournalStore(s).add(j);
+    },
+  )..log = _addLog;
   final _items = <Scanned>[];
   List<Visit> _visits = [];
   Map<String, Suggestion> _suggestions = {};
@@ -1641,6 +1649,21 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                   title: Text(_manageMedia ? l.manageMediaOn : l.manageMedia),
                   trailing: _manageMedia ? const Icon(Icons.check_circle, color: Colors.green) : const Icon(Icons.chevron_right),
                   onTap: _manageMedia ? null : AndroidStorage.openManageMediaSettings,
+                ),
+              if (Platform.isAndroid && _store != null)
+                ListTile(
+                  key: const ValueKey('settings-undo'),
+                  leading: const Icon(Icons.history),
+                  title: Text(l.undoTitle),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    Navigator.pop(c);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => UndoPage(store: JournalStore(_store!), onUndone: _refreshPhotos)),
+                    );
+                  },
                 ),
               _section(c, l.settingsMap),
               SwitchListTile(

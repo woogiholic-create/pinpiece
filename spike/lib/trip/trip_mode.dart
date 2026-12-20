@@ -144,6 +144,20 @@ Future<TripResult> collectTrip(TripPlan t, TripStore ts, Organizer organizer,
   }
   if (picked.isEmpty) return const TripResult(0);
   String detail;
+  organizer.beginJournal();
+  try {
+    detail = await _collect(t, organizer, picked);
+  } finally {
+    await organizer.endJournal();
+  }
+  if (detail == 'declined') return TripResult(0, detail: detail);
+  if (detail == 'cancelled') return TripResult(0, needsFolder: true, detail: detail);
+  await ts.addDone(picked.map((a) => a.id));
+  return TripResult(picked.length, detail: detail);
+}
+
+Future<String> _collect(TripPlan t, Organizer organizer, List<AssetEntity> picked) async {
+  String detail;
   switch (t.action) {
     case PlanAction.copyToApp:
       {
@@ -154,18 +168,11 @@ Future<TripResult> collectTrip(TripPlan t, TripStore ts, Organizer organizer,
         detail = 'copied $ok';
       }
     case PlanAction.moveToApp:
-      {
-        detail = await organizer.moveToAppFolder(picked, [t.folder]);
-        if (detail == 'declined') return TripResult(0, detail: detail);
-      }
+      detail = await organizer.moveToAppFolder(picked, [t.folder]);
     case PlanAction.copyToPicked:
-      {
-        detail = await organizer.copyToPickedFolder(picked, [t.folder]);
-        if (detail == 'cancelled') return TripResult(0, needsFolder: true, detail: detail);
-      }
+      detail = await organizer.copyToPickedFolder(picked, [t.folder]);
   }
-  await ts.addDone(picked.map((a) => a.id));
-  return TripResult(picked.length, detail: detail);
+  return detail;
 }
 
 /// 이 기기 카메라로 찍은 사진인지.
