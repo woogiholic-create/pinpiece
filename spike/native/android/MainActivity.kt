@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.media.MediaScannerConnection
+import android.media.MediaMetadataRetriever
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import android.os.SystemClock
@@ -54,6 +55,22 @@ class MainActivity : FlutterActivity() {
         try {
             when (call.method) {
                 "sdkInt" -> result.success(Build.VERSION.SDK_INT)
+                "videoMeta" -> {
+                    // 동영상 안의 위치(ISO 6709)와 날짜. 사진 위치 권한이 있으면 원본에서 읽어 위치가 지워지지 않는다.
+                    val key = call.argument<String>("id")!!
+                    val r = MediaMetadataRetriever()
+                    try {
+                        r.setDataSource(this, originalUri(key))
+                        result.success(mapOf(
+                            "location" to r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION),
+                            "date" to r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)
+                        ))
+                    } catch (e: Exception) {
+                        result.success(null)
+                    } finally {
+                        try { r.release() } catch (_: Exception) {}
+                    }
+                }
                 "keepScreenOn" -> {
                     // 정리하는 동안 화면이 꺼져 작업이 멈추지 않게(뮤즈 #37 K-2). 끝나면 꼭 끈다.
                     if (call.argument<Boolean>("on") == true) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

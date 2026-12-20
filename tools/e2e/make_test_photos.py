@@ -12,6 +12,7 @@
 import argparse
 import json
 import os
+import struct
 from datetime import datetime, timedelta, timezone
 
 from PIL import Image, ImageDraw
@@ -62,6 +63,35 @@ def make(path, when, gps=None, exif_date=True, png=False, label=""):
     os.utime(path, (ts, ts))
 
 
+VIDEO_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "clip_blank.mp4")
+
+
+def make_video(path, when, gps=None, label=""):
+    """1초짜리 시험 동영상. 찍은 날짜(mvhd 등)와 위치(udta/©xyz, ISO 6709)를 넣는다.
+    폰 카메라처럼 동영상 안에 위치를 적는다. ffmpeg 없이 견본 파일 바이트만 고친다."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    d = bytearray(open(VIDEO_TEMPLATE, "rb").read())
+    secs = int((when.replace(tzinfo=timezone.utc) - datetime(1904, 1, 1, tzinfo=timezone.utc)).total_seconds())
+    for box in (b"mvhd", b"tkhd", b"mdhd"):
+        i = d.find(box)
+        assert i > 0 and d[i + 4] == 0, box  # 버전 0: 4바이트 날짜
+        d[i + 8:i + 16] = struct.pack(">II", secs, secs)
+    if gps:
+        txt = ("%+08.4f%+09.4f/" % gps).encode()
+        xyz = struct.pack(">I4sHH", 12 + len(txt), b"\xa9xyz", len(txt), 0x15C7) + txt
+        moov = d.find(b"moov") - 4
+        udta = d.find(b"udta") - 4
+        moov_size = struct.unpack(">I", d[moov:moov + 4])[0]
+        udta_size = struct.unpack(">I", d[udta:udta + 4])[0]
+        assert moov + moov_size == len(d) and udta + udta_size == len(d), "udta must end the file"
+        d[moov:moov + 4] = struct.pack(">I", moov_size + len(xyz))
+        d[udta:udta + 4] = struct.pack(">I", udta_size + len(xyz))
+        d += xyz
+    open(path, "wb").write(d)
+    ts = when.replace(tzinfo=timezone.utc).timestamp()
+    os.utime(path, (ts, ts))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -85,7 +115,10 @@ def main():
     spec = []
 
     def add(dir_, name, when, expect, why, **kw):
-        make(os.path.join(files, dir_, name), when, label=name, **kw)
+        if name.endswith(".mp4"):
+            make_video(os.path.join(files, dir_, name), when, label=name, **kw)
+        else:
+            make(os.path.join(files, dir_, name), when, label=name, **kw)
         spec.append({"name": name, "dir": dir_, "expect": expect, "why": why})
 
     cam = "DCIM/Camera"
@@ -97,6 +130,11 @@ def main():
     for m in (0, 3, 6):
         t = day(19, 11, m)
         add(cam, f"IMG_{ymd(t)}.jpg", t, JP, "GPS 없는 카메라 사진(일본 여행 중)")
+    # 일본 여행 중 찍은 동영상: 위치가 동영상 안에 적힌 것과 없는 것 → 둘 다 사진과 같이 일본 폴더로
+    t = day(20, 10, 2)
+    add(cam, f"VID_{ymd(t)}.mp4", t, JP, "카메라 동영상(위치 있음, 일본 여행)", gps=TOKYO)
+    t = day(19, 11, 4)
+    add(cam, f"VID_{ymd(t)}.mp4", t, JP, "카메라 동영상(위치 없음, 일본 여행 중)")
     # 일본 여행 중 화면 캡처 → 옮기면 안 됨
     t = day(19, 13)
     add("Pictures/Screenshots", f"Screenshot_{ymd(t, '-')}.png", t, "stay", "화면 캡처(일본 여행 중)", png=True)

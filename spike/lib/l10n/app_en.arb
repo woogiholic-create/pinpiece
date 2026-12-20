@@ -44,7 +44,7 @@
   "folderLanguage": "Folder name language",
   "permissionDenied": "Photo access was not allowed.",
   "log": "Log",
-  "suggestedPlace": "Suggested: {place}",
+  "suggestedPlace": "Estimated: {place}",
   "@suggestedPlace": {
     "placeholders": {
       "place": {
@@ -53,7 +53,7 @@
     }
   },
   "needsCheck": "Please check",
-  "noSuggestion": "No suggestion, place it yourself",
+  "noSuggestion": "No estimate, place it yourself",
   "tripNote": "How it felt",
   "noteHint": "A line about this trip (optional)",
   "save": "Save",
@@ -638,7 +638,7 @@
     }
   },
   "takeReceivedHead": "Put received photos in trip folders",
-  "takeReceivedHint": "When off, those photos stay where they are, even with a location. AirDrop photos on iPhone can't be told apart, so they're sorted like any photo.",
+  "takeReceivedHint": "When off, those photos stay where they are, even with a location.",
   "takeKakao": "Photos received in KakaoTalk",
   "takeQuickShare": "Photos received by Quick Share",
   "renameResultOk": "OK",
@@ -709,7 +709,7 @@
   "step3Sub": "Pick folders you already sorted and choose whether to re-sort them by GPS. If not, photos stay put and only the names change to the style in step 1",
   "appliedPeriod": "Trip dates are worked out from photo locations and dates",
   "appliedReceived": "Include photos received by KakaoTalk, Quick Share or AirDrop",
-  "appliedReceivedHint": "Received photos with a location go into that trip's folder. iPhone AirDrop photos are treated like your own photos",
+  "appliedReceivedHint": "Received photos with a location go into that trip's folder",
   "appliedNoCapture": "Screenshots, screen recordings and other files whose names show they aren't trip photos are not moved",
   "regroupTitle": "Re-sort by GPS?",
   "regroupBody": "You picked folders that are already sorted: {names}\n\nRe-sort them into trip folders by photo location? Or keep the photos where they are and only rename the folders.",
@@ -740,7 +740,7 @@
   "settingsLook": "Style",
   "lookHint": "Changes the background and card look. The logo stays the same.",
   "lookPaper": "Paper stamps",
-  "lookClean": "Clean (iPhone-like)",
+  "lookClean": "Simple",
   "skinSystem": "Bright blue",
   "skinMono": "Neutral gray",
   "skinPhoto": "From photos",

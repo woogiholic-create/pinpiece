@@ -75,7 +75,7 @@ for f in "${FILES[@]}"; do
 done
 echo "사진 넣기: ${#FILES[@]}장 중 실패 $PUSH_FAIL장"
 sleep 3
-q() { adb shell content query --uri content://media/external/images/media --projection _display_name:relative_path:datetaken </dev/null; }
+q() { adb shell content query --uri content://media/external/file --projection _display_name:relative_path:datetaken --where "\"media_type=1 OR media_type=3\"" </dev/null; }
 n=$(q | grep -c "Row:" || true)
 if [ "$n" -lt "${#FILES[@]}" ]; then
   echo "미디어 목록에 $n/${#FILES[@]}장. 스캔을 요청해요."

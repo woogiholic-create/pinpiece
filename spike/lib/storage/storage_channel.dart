@@ -19,6 +19,16 @@ class AndroidStorage {
 
   static Future<int> sdkInt() async => await _ch.invokeMethod<int>('sdkInt') ?? 0;
 
+  /// 동영상 안의 위치·날짜 글자({location, date}). 읽지 못하면 null.
+  static Future<Map<String, String?>?> videoMeta(String key) async {
+    try {
+      final m = await _ch.invokeMethod<Map<Object?, Object?>>('videoMeta', {'id': key});
+      return m == null ? null : {for (final e in m.entries) e.key as String: e.value as String?};
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 정리하는 동안 화면 켜 두기. 실패해도 정리는 계속한다.
   static Future<void> keepScreenOn(bool on) async {
     try {

@@ -13,6 +13,7 @@ import 'app_flags.dart';
 import 'clues/batches.dart';
 import 'clues/filename_date.dart';
 import 'clues/suggest.dart';
+import 'clues/video_meta.dart';
 import 'geo/airports.dart';
 import 'geo/city_db.dart';
 import 'geo/visits.dart';
@@ -937,15 +938,24 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       final nameDate = dateFromFileName(title);
       if (!viewOnly && !period.contains(a.createDateTime, nameDate: nameDate)) return;
       final ll = await a.latlngAsync();
-      final lat = ll?.latitude ?? 0;
-      final lon = ll?.longitude ?? 0;
+      var lat = ll?.latitude ?? 0;
+      var lon = ll?.longitude ?? 0;
+      var taken = a.createDateTime;
+      // 안드로이드는 동영상 위치를 사진처럼 주지 않는다. 동영상 안에 적힌 위치·날짜를 직접 읽는다.
+      if (Platform.isAndroid && a.type == AssetType.video && lat == 0 && lon == 0) {
+        final meta = await AndroidStorage.videoMeta(mediaKey(a));
+        final at = parseIso6709(meta?['location']);
+        if (at != null) (lat, lon) = at;
+        final d = parseVideoDate(meta?['date'])?.toLocal();
+        if (d != null && d.difference(taken).abs() > const Duration(days: 1)) taken = d;
+      }
       Place? place;
       if (lat != 0 || lon != 0) {
         place = await db.nearest(lat, lon, lang: lang);
       }
       if (viewOnly && place == null) return;
       final rel = Platform.isAndroid ? a.relativePath : null;
-      _items.add(Scanned(a, a.createDateTime, place, place == null ? nameDate : null,
+      _items.add(Scanned(a, taken, place, place == null ? nameDate : null,
           lat: place == null ? null : lat,
           lon: place == null ? null : lon,
           name: title,

@@ -282,7 +282,8 @@ void main() {
     _unhookUiErrors();
 
     // 5) 결과: 기기의 모든 사진을 다시 읽어 시험 사진마다 지금 폴더를 본다.
-    final paths = await PhotoManager.getAssetPathList(type: RequestType.image, onlyAll: true);
+    // 동영상도 사진과 같이 옮겨져야 하므로 사진+동영상을 모두 읽는다.
+    final paths = await PhotoManager.getAssetPathList(type: RequestType.common, onlyAll: true);
     final now = <String, String>{};
     for (final p in paths) {
       final n = await p.assetCountAsync;
