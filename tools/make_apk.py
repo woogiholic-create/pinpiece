@@ -32,6 +32,10 @@ def run(cmd, cwd=SPIKE):
 def patch_manifest():
     path = os.path.join(SPIKE, "android", "app", "src", "main", "AndroidManifest.xml")
     s = open(path, encoding="utf-8").read()
+    b = patch_backup(s)
+    if b != s:
+        open(path, "w", encoding="utf-8").write(b)
+        s = b
     if "ACCESS_MEDIA_LOCATION" in s and "android.permission.INTERNET" in s:
         return
     if "ACCESS_MEDIA_LOCATION" in s:
@@ -43,6 +47,17 @@ def patch_manifest():
     s = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1) + "\n" + perms, s, count=1)
     open(path, "w", encoding="utf-8").write(s)
     print("권한 추가: AndroidManifest.xml")
+
+
+def patch_backup(s):
+    """자동 백업(구글 드라이브·기기 이전)을 끈다(뮤즈 #44 L-2). 정리 기록·메모는 이 기기에서만 쓴다.
+    새 기기에서 옛 정리 기록이 살아나면 없는 사진을 되돌리려 할 수 있어서다."""
+    for attr in ("allowBackup", "fullBackupContent"):
+        if re.search(r'android:%s="[^"]*"' % attr, s):
+            s = re.sub(r'android:%s="[^"]*"' % attr, 'android:%s="false"' % attr, s)
+        else:
+            s = re.sub(r"<application\b", '<application android:%s="false"' % attr, s, count=1)
+    return s
 
 
 WORLD_URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_admin_0_countries.geojson"
