@@ -18,6 +18,7 @@ import 'package:spike/l10n/gen/app_localizations.dart';
 import 'package:spike/main.dart';
 import 'package:spike/plan/loose_review_page.dart';
 import 'package:spike/plan/plan_page.dart';
+import 'package:spike/storage/copy_result.dart';
 import 'package:spike/storage/organizer.dart';
 import 'package:spike/storage/storage_channel.dart';
 import 'package:spike/storage/undo_page.dart';
@@ -383,7 +384,8 @@ void main() {
       _report('copy folder item: ${a == null ? '?' : await a.titleAsync} ${a?.size}');
     }
     // 두 번째 복사는 새 파일을 만들지 않고 첫 번째 사본 주소를 그대로 돌려준다.
-    final sameFile = c1 != 'failed' && c1 == c2;
+    // 새로 만든 주소는 external_primary, 찾은 주소는 external 로 올 수 있어 id 로 비교한다.
+    final sameFile = c1 != 'failed' && mediaKeyFromUri(c1) != null && mediaKeyFromUri(c1) == mediaKeyFromUri(c2);
     _report('copy twice: first ${c1 == 'failed' ? 'failed' : 'ok'}, second reused first $sameFile, '
         'files in folder ${copies.length}');
     if (!sameFile || copies.length != 1) {
