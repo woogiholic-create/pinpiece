@@ -212,7 +212,11 @@ void main() {
       final afterOne = menus.evaluate().length;
       expect(afterOne, before - 1, reason: '하나만 지워짐');
       // 메뉴를 누를 때 목록이 내려가 맨 위 '되돌리기' 줄이 화면 밖으로 나간다. 맨 위로 올린다.
-      await t.fling(find.byKey(const ValueKey('stamps-list-0')), const Offset(0, 2000), 4000);
+      // 좁은 화면은 'stamps-list-0', 넓은 화면(태블릿·폴드)은 열 수가 붙은 키라서 앞부분으로 찾는다.
+      await t.fling(
+          find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('stamps-list-')),
+          const Offset(0, 2000),
+          4000);
       await _settle(t);
       await _tapText(t, find.byKey(const ValueKey('stamp-restore')), '지운 스탬프 되돌리기');
       await _settle(t);
@@ -378,10 +382,12 @@ void main() {
       final a = await AssetEntity.fromId(k.startsWith('v') ? k.substring(1) : k);
       _report('copy folder item: ${a == null ? '?' : await a.titleAsync} ${a?.size}');
     }
-    _report('copy twice: first ${c1.startsWith('exists:') ? 'existing' : c1 == 'failed' ? 'failed' : 'new'}, '
-        'second ${c2.startsWith('exists:') ? 'existing' : 'new'}, files in folder ${copies.length}');
-    if (c1 == 'failed' || c1.startsWith('exists:') || !c2.startsWith('exists:') || copies.length != 1) {
-      failed.add('같은 폴더 두 번 복사: 첫 번째 $c1, 두 번째 $c2, 폴더 안 ${copies.length}개');
+    // 두 번째 복사는 새 파일을 만들지 않고 첫 번째 사본 주소를 그대로 돌려준다.
+    final sameFile = c1 != 'failed' && c1 == c2;
+    _report('copy twice: first ${c1 == 'failed' ? 'failed' : 'ok'}, second reused first $sameFile, '
+        'files in folder ${copies.length}');
+    if (!sameFile || copies.length != 1) {
+      failed.add('같은 폴더 두 번 복사: 같은 파일 다시 씀 $sameFile, 폴더 안 ${copies.length}개');
     }
     final list = await journals.load();
     final moveJ = list.where((j) => j.moved > 0).toList();
