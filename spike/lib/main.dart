@@ -282,6 +282,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   bool _scanned = false;
   bool _limited = false; // 사진 접근이 '일부만 허용'
   bool _includeHome = false; // 국내(집 나라) 사진도 정리
+  bool _farDomestic = true; // 먼 국내 여행(제주·오키나와 등)은 국내 사진을 넣지 않아도 정리
   bool _attachAirport = true; // 출국·귀국 때 국내 공항에서 찍은 사진도 그 여행에 넣기
   AirportIndex _airports = AirportIndex.empty;
   List<FolderStamp> _folderStamps = const []; // 직접 정리한 폴더로 얻은 스탬프
@@ -408,6 +409,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     _trips = TripStore(s);
     final trip = await _trips!.load();
     final includeHome = await s.setting('include_home') == '1';
+    final farDomestic = await s.setting('far_domestic') != '0';
     final attachAirport = await s.setting('attach_airport') != '0';
     // 받은 사진(카톡·퀵쉐어·에어드랍)은 정한 적이 없으면 넣는다(정리 2단계에서 끌 수 있다).
     final takeKakao = await s.setting('take_kakao') != '0';
@@ -440,6 +442,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       _trip = trip;
       _manageMedia = manage;
       _includeHome = includeHome;
+      _farDomestic = farDomestic;
       _attachAirport = attachAirport;
       _takeKakao = takeKakao;
       _takeQuickShare = takeQuickShare;
@@ -724,6 +727,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
             countryCode: s.place?.countryCode,
             city: s.place?.cityName,
             airport: s.lat != null && s.lon != null && _airports.near(s.lat!, s.lon!) != null,
+            lat: s.lat,
+            lng: s.lon,
           ),
       ];
 
@@ -742,6 +747,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     setState(() => _attachAirport = v);
     await _store?.setSetting('attach_airport', v ? '1' : '0');
     if (_scanned) await _regroup();
+  }
+
+  Future<void> _setFarDomestic(bool v) async {
+    setState(() => _farDomestic = v);
+    await _store?.setSetting('far_domestic', v ? '1' : '0');
+    if (_scanned) await _regroup();
+    if (_scanned) unawaited(_loadFolderStamps());
   }
 
   Future<void> _setIncludeHome(bool v) async {
@@ -782,7 +794,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     // 설정에서 뺀 받은 사진(카톡·퀵쉐어)은 위치가 있어도 여행에 넣지 않는다.
     final skip = {for (final s in _items) if (_skipped(s)) s.asset.id};
     _visits = groupVisits(skip.isEmpty ? _points : [for (final p in _points) if (!skip.contains(p.id)) p],
-        homeCountry: _home, includeHome: _includeHome || _pickedPhotos != null, attachAirport: _attachAirport);
+        homeCountry: _home,
+        includeHome: _includeHome || _pickedPhotos != null,
+        attachAirport: _attachAirport,
+        farDomesticKm: _farDomestic ? farDomesticDefaultKm : null);
     _logTrips();
     // 화면 캡처는 날짜가 여행 중이어도 여행 폴더에 넣자고 하지 않는다.
     final looseScans = _items.where((s) => s.place == null && !s.screenshot && !skip.contains(s.asset.id)).toList();
@@ -1049,7 +1064,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       final home = _home ?? await _store?.setting('home_country2') ?? _localeCountry();
       final list = paths.isEmpty
           ? <FolderStamp>[]
-          : await loadFolderStamps(db: db, lang: _folderLang, home: home, includeHome: _includeHome, only: paths);
+          : await loadFolderStamps(db: db, lang: _folderLang, home: home, includeHome: _includeHome || _farDomestic, only: paths);
       if (!mounted) return;
       setState(() {
         _folderStamps = list;
@@ -1580,6 +1595,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                         setSheet(() {});
                       },
               ),
+              if (!_includeHome)
+                SwitchListTile(
+                  key: const ValueKey('settings-far-domestic'),
+                  secondary: const Icon(Icons.sailing_outlined),
+                  title: Text(l.farDomestic),
+                  subtitle: Text(l.farDomesticHint),
+                  value: _farDomestic,
+                  onChanged: _busy
+                      ? null
+                      : (v) async {
+                          await _setFarDomestic(v);
+                          setSheet(() {});
+                        },
+                ),
               SwitchListTile(
                 secondary: const Icon(Icons.flight_takeoff),
                 title: Text(l.attachAirport),

@@ -1,3 +1,5 @@
+import 'city_db.dart' show haversineKm;
+
 /// 같은 나라를 여러 번 간 경우 방문(visit) 단위로 나눈다.
 class PhotoPoint {
   const PhotoPoint({
@@ -6,6 +8,8 @@ class PhotoPoint {
     required this.countryCode,
     required this.city,
     this.airport = false,
+    this.lat,
+    this.lng,
   });
 
   final String id;
@@ -15,6 +19,94 @@ class PhotoPoint {
 
   /// 공항 근처에서 찍었는가(출국·귀국 사진을 여행에 붙일 때 쓴다).
   final bool airport;
+
+  /// 찍은 곳(먼 국내 여행을 가릴 때만 쓴다. 기록에는 남기지 않는다).
+  final double? lat;
+  final double? lng;
+}
+
+/// 먼 국내 여행을 가리는 기준 거리(km). 서울→제주·부산, 도쿄→오키나와는 넘고 서울→강릉은 안 넘는다(뮤즈 #33).
+const farDomesticDefaultKm = 300.0;
+
+/// 집을 모를 때(여행 앨범만 골랐을 때) 그 자체로 먼 국내 여행으로 보는 지역(비행기로 가는 섬·먼 지역).
+/// (남, 북, 서, 동) 위도·경도 상자.
+const farDomesticRegions = <(double, double, double, double)>[
+  (33.0, 33.7, 126.0, 127.1), // 제주
+  (18.5, 22.6, -160.8, -154.5), // 하와이
+  (51.0, 72.0, -180.0, -129.0), // 알래스카
+  (24.0, 27.9, 122.9, 131.4), // 오키나와·사키시마
+  (41.3, 45.6, 139.3, 146.0), // 홋카이도
+];
+
+bool _inFarRegion(double lat, double lng) =>
+    farDomesticRegions.any((r) => lat >= r.$1 && lat <= r.$2 && lng >= r.$3 && lng <= r.$4);
+
+class _CityStat {
+  final Set<String> days = {};
+  DateTime? first;
+  DateTime? last;
+  void add(DateTime t) {
+    days.add('${t.year}-${t.month}-${t.day}');
+    if (first == null || t.isBefore(first!)) first = t;
+    if (last == null || t.isAfter(last!)) last = t;
+  }
+
+  Duration get span => last!.difference(first!);
+
+  /// 한 도시에서 30일 넘게, 90일 넘는 기간에 걸쳐 찍었으면 사는 곳(두 번째 집 포함)으로 본다.
+  bool get residenceLike => days.length >= 30 && span >= const Duration(days: 90);
+}
+
+Map<String, _CityStat> _cityStats(Iterable<PhotoPoint> homePts) {
+  final m = <String, _CityStat>{};
+  for (final p in homePts) {
+    (m[p.city ?? ''] ??= _CityStat()).add(p.takenAt);
+  }
+  return m;
+}
+
+/// 집 기준 좌표: 집 나라에서 찍은 날이 가장 많은 도시 사진들의 위도·경도 가운데 값(뮤즈 #35).
+/// 그 도시에서 찍은 날이 8일 이상이거나 기간이 90일 이상일 때만 집으로 본다.
+({double lat, double lng})? inferHomeBase(List<PhotoPoint> photos, String home) {
+  final pts = [for (final p in photos) if (p.countryCode == home && p.lat != null && p.lng != null && p.city != null) p];
+  if (pts.isEmpty) return null;
+  final stats = _cityStats(pts);
+  String? best;
+  stats.forEach((city, s) {
+    if (best == null || s.days.length > stats[best]!.days.length) best = city;
+  });
+  final s = stats[best]!;
+  if (s.days.length < 8 && s.span < const Duration(days: 90)) return null;
+  double median(List<double> v) {
+    v.sort();
+    final m = v.length ~/ 2;
+    return v.length.isOdd ? v[m] : (v[m - 1] + v[m]) / 2;
+  }
+
+  final inCity = [for (final p in pts) if (p.city == best) p];
+  return (lat: median([for (final p in inCity) p.lat!]), lng: median([for (final p in inCity) p.lng!]));
+}
+
+/// 집 나라 사진 중 먼 국내 여행으로 볼 사진 id.
+/// - 집 기준 좌표가 있으면 거기서 [km] 넘게 떨어진 사진.
+/// - 없으면 [farDomesticRegions] 안이고, 그 도시에서 찍은 날이 21일 이하·기간 45일 이하인 사진.
+/// - 사는 곳처럼 보이는 도시(30일·90일 이상)는 빼다.
+Set<String> farDomesticIds(List<PhotoPoint> photos, String home, {double km = farDomesticDefaultKm}) {
+  final pts = [for (final p in photos) if (p.countryCode == home && p.lat != null && p.lng != null) p];
+  if (pts.isEmpty) return const {};
+  final stats = _cityStats(pts);
+  final base = inferHomeBase(pts, home);
+  final out = <String>{};
+  for (final p in pts) {
+    final s = stats[p.city ?? '']!;
+    if (s.residenceLike) continue;
+    if (base != null) {
+      if (haversineKm(p.lat!, p.lng!, base.lat, base.lng) > km) out.add(p.id);
+    } else if (_inFarRegion(p.lat!, p.lng!) && s.days.length <= 21 && s.span <= const Duration(days: 45)) {
+      out.add(p.id);
+    }
+  }
+  return out;
 }
 
 class Visit {
@@ -45,7 +137,8 @@ class Visit {
   final List<PhotoPoint> airportPhotos = [];
 
   void attachAirport(PhotoPoint p) {
-    final q = PhotoPoint(id: p.id, takenAt: p.takenAt, countryCode: p.countryCode, city: null, airport: true);
+    final q = PhotoPoint(
+        id: p.id, takenAt: p.takenAt, countryCode: p.countryCode, city: null, airport: true, lat: p.lat, lng: p.lng);
     photos.add(q);
     airportPhotos.add(q);
   }
@@ -97,21 +190,27 @@ List<Visit> groupVisits(
   Duration airportWindow = const Duration(hours: 72),
   Duration edgeWindow = const Duration(hours: 24),
   Duration sessionGap = const Duration(hours: 6),
+  double? farDomesticKm,
 }) {
   final located = photos.where((p) => p.countryCode != null).toList()
     ..sort((a, b) => a.takenAt.compareTo(b.takenAt));
   final home = homeCountry ?? mostFrequentCountry(located);
-  if (!attachAirport) return _group(located, home, maxGap, tripGap, includeHome, const {});
+  // 국내 사진을 모두 넣지 않을 때도 먼 국내 여행(제주·오키나와 등)은 여행으로 묶는다(뮤즈 #33·#35).
+  final far = (!includeHome && farDomesticKm != null && home != null)
+      ? farDomesticIds(located, home, km: farDomesticKm)
+      : const <String>{};
+  final withHome = includeHome || far.isNotEmpty;
+  if (!attachAirport) return _group(located, home, maxGap, tripGap, includeHome, const {}, far);
   final abroad = _group(located, home, maxGap, tripGap, false, const {});
   final picks = _edgePicks(located, home, abroad, airportWindow, edgeWindow, sessionGap);
   if (picks.isEmpty) {
     return _absorbTransit(
-        includeHome ? _group(located, home, maxGap, tripGap, true, const {}) : abroad, home, airportWindow);
+        withHome ? _group(located, home, maxGap, tripGap, includeHome, const {}, far) : abroad, home, airportWindow);
   }
   var visits = abroad;
-  if (includeHome) {
+  if (withHome) {
     // 국내 묶음에서는 붙인 공항 사진을 빼고, 해외 방문은 같은 것을 찾아 붙인다.
-    visits = _group(located, home, maxGap, tripGap, true, picks.keys.toSet());
+    visits = _group(located, home, maxGap, tripGap, includeHome, picks.keys.toSet(), far);
     final byKey = {for (final v in visits) if (v.countryCode != home) '${v.countryCode}|${v.start}': v};
     for (final e in picks.entries) {
       final target = byKey['${e.value.visit.countryCode}|${e.value.visit.start}'];
@@ -208,21 +307,28 @@ Map<String, _Pick> _edgePicks(List<PhotoPoint> located, String? home, List<Visit
 }
 
 List<Visit> _group(List<PhotoPoint> located, String? home, Duration maxGap, Duration tripGap, bool includeHome,
-    Set<String> skipHome) {
+    Set<String> skipHome, [Set<String> farHome = const {}]) {
   final visits = <Visit>[];
   final open = <String, Visit>{};
   DateTime? lastHome;
+  DateTime? lastNearHome; // 먼 국내 여행만 넣을 때: 그 사이 집 근처 사진이 있으면 다른 여행
   for (final p in located) {
     final atHome = p.countryCode == home;
-    if (atHome && (!includeHome || skipHome.contains(p.id))) {
+    final take = includeHome || farHome.contains(p.id);
+    if (atHome && (!take || skipHome.contains(p.id))) {
       lastHome = p.takenAt;
+      lastNearHome = p.takenAt;
       continue;
     }
     final current = open[p.countryCode!];
     final gap = current == null ? null : p.takenAt.difference(current.end);
     final homeBetween = current != null && lastHome != null && lastHome.isAfter(current.end);
+    final nearBetween = current != null && lastNearHome != null && lastNearHome.isAfter(current.end);
     // 국내 사진은 [maxGap] 안으로 이어질 때만 한 묶음(집 사진은 매일 있으니 여행 규칙을 쓰지 않는다).
-    final joins = current != null && (gap! <= maxGap || (!atHome && !homeBetween && gap <= tripGap));
+    final joins = current != null &&
+        (atHome && !includeHome
+            ? gap! <= maxGap && !nearBetween
+            : (gap! <= maxGap || (!atHome && !homeBetween && gap <= tripGap)));
     if (atHome) lastHome = p.takenAt;
     if (joins) {
       current.add(p);

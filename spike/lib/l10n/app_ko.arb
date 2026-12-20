@@ -418,5 +418,7 @@
   "@undoConfirmKept": {"placeholders": {"n": {"type": "int"}}},
   "undoNothing": "되돌릴 사진이 없어요. 모두 그 뒤에 옮겨졌거나 지워졌어요.",
   "undoDone": "{moved}장을 돌려놓고 복사본 {trashed}장을 휴지통으로 보냈어요.",
-  "@undoDone": {"placeholders": {"moved": {"type": "int"}, "trashed": {"type": "int"}}}
+  "@undoDone": {"placeholders": {"moved": {"type": "int"}, "trashed": {"type": "int"}}},
+  "farDomestic": "먼 국내 여행도 정리하기",
+  "farDomesticHint": "집에서 300km 넘게 떨어진 곳(예: 제주)에서 찍은 사진은 여행으로 묶어요"
 }
