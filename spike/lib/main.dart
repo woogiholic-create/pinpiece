@@ -9,6 +9,7 @@ import 'package:maplibre_gl/maplibre_gl.dart' as ml show LatLng;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:photo_manager/photo_manager.dart';
 
+import 'app_flags.dart';
 import 'clues/batches.dart';
 import 'clues/filename_date.dart';
 import 'clues/suggest.dart';
@@ -414,7 +415,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       _pattern = (FolderPattern.decode(pattern) ??
               FolderStyle.values.firstWhere((f) => f.name == style, orElse: () => legacyStyle(rule, depth)).pattern)
           .copyWith(countryParent: false);
-      _devTrip = devTrip;
+      _devTrip = travelModeVisible(devMenuEnabled: kDevMenuEnabled, savedEnabled: devTrip);
       // 아래 탭 배치부터는 늘 홈에서 시작한다(정리·여행은 홈에서 들어가는 화면).
       _citySub = citySub;
       _showRoute = route;
@@ -1651,7 +1652,15 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                   setSheet(() {});
                 },
               ),
-              const Divider(height: 24),
+              if (privacyPolicyVisible(kPrivacyPolicyUrl))
+                ListTile(
+                  leading: const Icon(Icons.privacy_tip_outlined),
+                  title: Text(l.privacyPolicy),
+                  subtitle: const Text(kPrivacyPolicyUrl),
+                  onTap: () => Clipboard.setData(const ClipboardData(text: kPrivacyPolicyUrl)),
+                ),
+              if (kDevMenuEnabled) const Divider(height: 24),
+              if (kDevMenuEnabled)
               ExpansionTile(
                 leading: const Icon(Icons.code),
                 title: Text(l.devMenu),
@@ -1680,7 +1689,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                     leading: const Icon(Icons.copy_all),
                     title: Text(l.copyLog),
                     onTap: () => Clipboard.setData(ClipboardData(
-                        text: ['PinPiece $appBuild', Platform.operatingSystemVersion, ..._log].join('\n'))),
+                        text: sanitizeLogForSharing(['PinPiece $appBuild', Platform.operatingSystemVersion, ..._log].join('\n')))),
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),

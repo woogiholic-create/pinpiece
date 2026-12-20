@@ -854,5 +854,6 @@
   "tripCityCount": "{n} cities",
   "@tripCityCount": {"placeholders": {"n": {"type": "int"}}},
   "tripPhotoCount": "{n} photos",
-  "@tripPhotoCount": {"placeholders": {"n": {"type": "int"}}}
+  "@tripPhotoCount": {"placeholders": {"n": {"type": "int"}}},
+  "privacyPolicy": "Privacy policy"
 }

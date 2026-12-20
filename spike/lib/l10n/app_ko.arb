@@ -397,5 +397,6 @@
   "tripDateRangeYears": "{y1}년 {m1}월 {d1}일 – {y2}년 {m2}월 {d2}일",
   "tripNightsDays": "{n}박 {d}일",
   "tripCityCount": "도시 {n}곳",
-  "tripPhotoCount": "사진 {n}장"
+  "tripPhotoCount": "사진 {n}장",
+  "privacyPolicy": "개인정보처리방침"
 }
