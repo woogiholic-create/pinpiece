@@ -108,7 +108,7 @@ class MainActivity : FlutterActivity() {
                 "copyToAppFolder" -> {
                     val key = call.argument<String>("id")!!
                     val rel = call.argument<String>("relativePath")!!
-                    result.success(copyToAppFolder(key, rel)?.toString())
+                    result.success(copyToAppFolder(key, rel))
                 }
                 "copyToTree" -> {
                     val key = call.argument<String>("id")!!
@@ -262,6 +262,32 @@ class MainActivity : FlutterActivity() {
         ) MediaStore.setRequireOriginal(u) else u
     }
 
+    private fun sizeOf(uri: Uri): Long {
+        try {
+            contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) return c.getLong(0)
+            }
+        } catch (_: Exception) {
+        }
+        return -1L
+    }
+
+    /** [relativePath] 폴더에 이름과 크기가 같은 파일이 있으면 그 주소. 크기를 모르면 찾지 않는다. */
+    private fun existingCopy(key: String, relativePath: String, name: String, size: Long): Uri? {
+        if (size <= 0) return null
+        val rel = if (relativePath.endsWith("/")) relativePath else "$relativePath/"
+        val collection = if (key.startsWith("v")) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val sel = "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND " +
+            "${MediaStore.MediaColumns.SIZE} = ?"
+        try {
+            contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID), sel, arrayOf(rel, name, size.toString()), null)
+                ?.use { c -> if (c.moveToFirst()) return ContentUris.withAppendedId(collection, c.getLong(0)) }
+        } catch (_: Exception) {
+        }
+        return null
+    }
+
     private fun nameAndMime(uri: Uri): Pair<String, String> {
         contentResolver.query(
             uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE), null, null, null
@@ -280,8 +306,12 @@ class MainActivity : FlutterActivity() {
     }
 
     /** 앱 폴더(Pictures/여행사진/...)로 복사. 앱이 만든 파일이라 저장소 권한이 필요 없다. */
-    private fun copyToAppFolder(key: String, relativePath: String): Uri? {
+    private fun copyToAppFolder(key: String, relativePath: String): String? {
         val (name, mime) = nameAndMime(mediaUri(key))
+        val srcSize = sizeOf(mediaUri(key))
+        // 같은 폴더에 같은 이름·같은 크기 파일이 이미 있으면 다시 복사하지 않는다(다시 정리해도 "(1)" 사본이 생기지 않게).
+        // "exists:" 로 알려 되돌리기가 원래 있던 파일을 지우지 않게 한다.
+        existingCopy(key, relativePath, name, srcSize)?.let { return "exists:$it" }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
@@ -294,10 +324,15 @@ class MainActivity : FlutterActivity() {
         val dst = contentResolver.insert(collection, values) ?: return null
         try {
             copyStream(originalUri(key), dst)
+            // 다 써졌는지 크기로 확인한다(원본 크기를 알 때만). 모자라면 지우고 실패로 돌려준다.
+            if (srcSize > 0) {
+                val written = contentResolver.openFileDescriptor(dst, "r")?.use { it.statSize } ?: -1L
+                if (written != srcSize) throw IllegalStateException("short copy $written/$srcSize")
+            }
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             contentResolver.update(dst, values, null, null)
-            return dst
+            return dst.toString()
         } catch (e: Exception) {
             contentResolver.delete(dst, null, null)
             throw e
