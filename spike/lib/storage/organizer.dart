@@ -19,13 +19,17 @@ class Organizer {
 
   JournalRecorder? _recorder;
 
-  /// 정리 시작. 이 뒤의 이동·복사는 [endJournal]까지 한 기록으로 모인다.
-  void beginJournal() => _recorder = JournalRecorder();
+  /// 정리 시작. 이 뒤의 이동·복사는 [endJournal]까지 한 기록으로 모인다. 그동안 화면을 켜 둔다.
+  void beginJournal() {
+    _recorder = JournalRecorder();
+    if (Platform.isAndroid) AndroidStorage.keepScreenOn(true);
+  }
 
   /// 정리 끝. 되돌릴 수 있는 항목이 있으면 기록을 저장한다.
   Future<void> endJournal() async {
     final r = _recorder;
     _recorder = null;
+    if (Platform.isAndroid) await AndroidStorage.keepScreenOn(false);
     if (r == null || r.isEmpty) return;
     await onJournal?.call(r.finish(DateTime.now()));
   }

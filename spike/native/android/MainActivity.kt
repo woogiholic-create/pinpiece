@@ -21,6 +21,7 @@ import android.app.ActivityOptions
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -53,6 +54,12 @@ class MainActivity : FlutterActivity() {
         try {
             when (call.method) {
                 "sdkInt" -> result.success(Build.VERSION.SDK_INT)
+                "keepScreenOn" -> {
+                    // 정리하는 동안 화면이 꺼져 작업이 멈추지 않게(뮤즈 #37 K-2). 끝나면 꼭 끈다.
+                    if (call.argument<Boolean>("on") == true) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    result.success(true)
+                }
                 "pickTree" -> {
                     if (!claim(result)) return
                     @Suppress("DEPRECATION")

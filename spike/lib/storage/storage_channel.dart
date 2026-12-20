@@ -19,6 +19,13 @@ class AndroidStorage {
 
   static Future<int> sdkInt() async => await _ch.invokeMethod<int>('sdkInt') ?? 0;
 
+  /// 정리하는 동안 화면 켜 두기. 실패해도 정리는 계속한다.
+  static Future<void> keepScreenOn(bool on) async {
+    try {
+      await _ch.invokeMethod<bool>('keepScreenOn', {'on': on});
+    } catch (_) {}
+  }
+
   /// Pictures/<앱>/... 에 복사. 새 파일 URI 를 돌려준다.
   static Future<String?> copyToAppFolder(String id, String relativePath) =>
       _ch.invokeMethod<String>('copyToAppFolder', {'id': id, 'relativePath': relativePath});
