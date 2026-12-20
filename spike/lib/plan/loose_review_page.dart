@@ -88,6 +88,11 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
   late final List<LooseEntry> _e = widget.entries;
   // 어느 여행인지 모르는 묶음(장소를 골라도 자리를 옮기지 않도록 처음에 정해 둔다).
   late final Set<LooseEntry> _unknown = {for (final x in widget.entries) if (x.reason == BatchReason.none || x.reason == BatchReason.between) x};
+  // 날짜로 추정해 처음부터 넣기로 한 묶음(접어서 보여 준다). 체크를 바꿔도 자리를 옮기지 않도록 처음에 정해 둔다.
+  late final Set<LooseEntry> _estimated = {
+    for (final x in widget.entries)
+      if (!_unknown.contains(x) && x.on && x.picked != null) x
+  };
   int _i = 0; // 하나씩 볼 때 지금 묶음
 
   int get _onCount => _e.where((x) => x.on && x.picked != null).fold(0, (n, x) => n + x.count);
@@ -111,11 +116,11 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
     if (x.picked?.pinned ?? false) return l.loosePinned;
     return [
       switch (x.reason) {
-        BatchReason.matched => switch (x.detail) {
+        BatchReason.matched => '${l.looseEstimated} · ${switch (x.detail) {
             SuggestReason.nearbyInTime => l.looseNear,
             SuggestReason.edgeOfVisit => l.looseEdge,
             _ => l.looseInside,
-          },
+          }}',
         BatchReason.receivedAfter => l.looseAfterTrip,
         BatchReason.none => l.looseUnknown,
         BatchReason.between => l.looseBetween,
@@ -229,7 +234,13 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
       );
 
   /// 묶음 사진 몇 장을 나란히(넘치면 +N).
-  Widget _strip(LooseEntry x, {double size = 56, int max = 4}) {
+  Widget _strip(LooseEntry x, {double size = 56, int max = 4}) => LayoutBuilder(builder: (context, c) {
+        // 좁은 폰(320dp)에서도 넘치지 않게, 들어가는 만큼만 보여 주고 나머지는 +N 으로.
+        final fit = c.maxWidth.isFinite ? ((c.maxWidth + 4) / (size + 4)).floor().clamp(1, max) : max;
+        return _stripRow(x, size: size, max: fit);
+      });
+
+  Widget _stripRow(LooseEntry x, {required double size, required int max}) {
     final shown = x.assets.take(max).toList();
     final more = x.count - shown.length;
     return Row(mainAxisSize: MainAxisSize.min, children: [
@@ -321,10 +332,11 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
         ),
       );
 
-  // 한 번에 확인: 여행을 찾은 묶음을 먼저, 모르는 묶음은 접어서 아래에.
+  // 한 번에 확인: 직접 골라야 할 묶음만 펼쳐 두고, 날짜로 추정해 넣은 묶음은 접어 둔다.
   Widget _batch(AppLocalizations l) {
-    final known = _e.where((x) => !_unknown.contains(x)).toList();
-    final unknown = _e.where(_unknown.contains).toList();
+    final estimated = _e.where(_estimated.contains).toList();
+    final check = _e.where((x) => !_estimated.contains(x)).toList(); // 꺼 둔 묶음 + 어느 여행인지 모르는 묶음
+    int photos(List<LooseEntry> xs) => xs.fold(0, (n, x) => n + x.count);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
@@ -337,36 +349,46 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
           ]),
         ),
         const SizedBox(height: 10),
-        if (known.isNotEmpty)
-          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-            TextButton(
-              onPressed: () => setState(() {
-                for (final x in known) {
-                  x.on = x.picked != null;
-                }
-              }),
-              child: Text(l.looseSelectAll),
-            ),
-            TextButton(
-              onPressed: () => setState(() {
-                for (final x in _e) {
-                  x.on = false;
-                }
-              }),
-              child: Text(l.looseSelectNone),
-            ),
-          ]),
-        for (final x in known) _card(x, l),
-        if (unknown.isNotEmpty)
+        if (check.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+            child: Text(l.looseCheckHead(photos(check), check.length),
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+          ),
+          for (final x in check) _card(x, l),
+        ],
+        if (estimated.isNotEmpty)
           Theme(
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
             child: ExpansionTile(
+              key: const ValueKey('loose-estimated'),
               tilePadding: const EdgeInsets.symmetric(horizontal: 4),
               childrenPadding: EdgeInsets.zero,
-              title: Text(l.looseUnknownHead(unknown.fold(0, (n, x) => n + x.count), unknown.length),
+              initiallyExpanded: check.isEmpty && estimated.length <= 2,
+              title: Text(l.looseEstimatedHead(photos(estimated), estimated.length),
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-              subtitle: Text(l.looseUnknownHint, style: TextStyle(color: Pin.sub, fontSize: 12)),
-              children: [for (final x in unknown) _card(x, l)],
+              subtitle: Text(l.looseEstimatedHint, style: TextStyle(color: Pin.sub, fontSize: 12)),
+              children: [
+                Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  TextButton(
+                    onPressed: () => setState(() {
+                      for (final x in estimated) {
+                        x.on = x.picked != null;
+                      }
+                    }),
+                    child: Text(l.looseSelectAll),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() {
+                      for (final x in estimated) {
+                        x.on = false;
+                      }
+                    }),
+                    child: Text(l.looseSelectNone),
+                  ),
+                ]),
+                for (final x in estimated) _card(x, l),
+              ],
             ),
           ),
       ],

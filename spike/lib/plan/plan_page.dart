@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -9,6 +10,8 @@ import '../storage/folder_preview.dart';
 import '../storage/folder_rename.dart';
 import '../storage/consent_moves.dart';
 import '../storage/organizer.dart';
+import '../storage/undo_page.dart';
+import '../store/organize_journal.dart';
 import 'folder_plan.dart';
 
 enum PlanAction { copyToApp, moveToApp, copyToPicked }
@@ -51,7 +54,28 @@ class PlanPage extends StatefulWidget {
 class _PlanPageState extends State<PlanPage> {
   late final List<PlanItem> _items = List.of(widget.items);
   bool _numbered = false;
-  PlanAction _action = PlanAction.copyToApp;
+  // 기본은 '앱 폴더로 옮기기' 하나만 보인다. 다른 방식(복사·고른 폴더·번호)은 '다른 방식'을 눌러야 보인다.
+  // 마지막에 고른 방식은 기억한다.
+  PlanAction _action = PlanAction.moveToApp;
+  bool _showOther = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store?.setting('plan_action').then((v) {
+      final a = PlanAction.values.where((x) => x.name == v).firstOrNull;
+      if (a == null || !mounted) return;
+      setState(() {
+        _action = a;
+        _showOther = a != PlanAction.moveToApp;
+      });
+    });
+  }
+
+  void _setAction(PlanAction a) {
+    setState(() => _action = a);
+    widget.store?.setSetting('plan_action', a.name);
+  }
   bool _running = false;
   int _done = 0;
 
@@ -104,14 +128,31 @@ class _PlanPageState extends State<PlanPage> {
     });
     final paths = finalPaths(_items, numbered: _numbered);
     widget.organizer.beginJournal();
+    (List<(String, String, int)>, List<String>)? out;
+    OrganizeJournal? journal;
     try {
-      await _runItems(l, paths);
+      out = await _runItems(l, paths);
     } finally {
-      await widget.organizer.endJournal();
+      journal = await widget.organizer.endJournal();
     }
+    if (out == null || !mounted) return;
+    final (results, log) = out;
+    setState(() => _running = false);
+    // 확인 창이 아예 안 떴으면 미디어 관리 권한을 안내한다.
+    if (results.any((x) => x.$2 == 'declined-no-dialog')) {
+      await showNoConsentDialogHelp(context);
+      if (!mounted) return;
+    }
+    final undo = await _showResult(l, results, canUndo: journal != null && widget.store != null && Platform.isAndroid);
+    if (!mounted) return;
+    if (undo && journal != null) {
+      await undoJournal(context, JournalStore(widget.store!), journal);
+      if (!mounted) return;
+    }
+    Navigator.pop(context, log);
   }
 
-  Future<void> _runItems(AppLocalizations l, List<List<String>> paths) async {
+  Future<(List<(String, String, int)>, List<String>)?> _runItems(AppLocalizations l, List<List<String>> paths) async {
     final log = <String>[];
     final results = <(String, String, int)>[];
     for (var k = 0; k < _items.length; k++) {
@@ -143,7 +184,7 @@ class _PlanPageState extends State<PlanPage> {
         }
         log.add('$label: $r');
         results.add((label, r, assets.length));
-        if (!mounted) return;
+        if (!mounted) return null;
         setState(() => _done += assets.length);
         if (r == 'cancelled' || r.startsWith('declined')) break;
         continue;
@@ -169,20 +210,11 @@ class _PlanPageState extends State<PlanPage> {
       }
       log.add('${seg.join('/')}: $r');
       results.add((_label(_items[k], seg), r, assets.length));
-      if (!mounted) return;
+      if (!mounted) return null;
       setState(() => _done += assets.length);
       if (r == 'cancelled' || r.startsWith('declined')) break; // 폴더 선택·확인 창을 취소하면 멈춘다
     }
-    if (!mounted) return;
-    setState(() => _running = false);
-    // 확인 창이 아예 안 떴으면 미디어 관리 권한을 안내한다.
-    if (results.any((x) => x.$2 == 'declined-no-dialog')) {
-      await showNoConsentDialogHelp(context);
-      if (!mounted) return;
-    }
-    await _showResult(l, results);
-    if (!mounted) return;
-    Navigator.pop(context, log);
+    return (results, log);
   }
 
   /// 한 장이라도 들어갔는지('moved 3', 'copied 2/5', 'album 4').
@@ -195,8 +227,9 @@ class _PlanPageState extends State<PlanPage> {
       item.targetRel != null ? item.targetRel!.replaceAll(RegExp(r'/+$'), '') : seg.join(' / ');
 
   /// 정리 결과: 폴더마다 몇 장이 들어갔는지. 안 된 폴더는 따로 보인다.
-  Future<void> _showResult(AppLocalizations l, List<(String, String, int)> results) async {
-    if (results.isEmpty) return;
+  /// 되돌리기를 눌렀으면 true.
+  Future<bool> _showResult(AppLocalizations l, List<(String, String, int)> results, {bool canUndo = false}) async {
+    if (results.isEmpty) return false;
     String count(String r, int total) {
       final m = RegExp(r'(\d+)(?:/(\d+))?').firstMatch(r);
       if (m == null) return '';
@@ -204,7 +237,7 @@ class _PlanPageState extends State<PlanPage> {
       return m.group(2) != null ? '$done/${m.group(2)}' : '$done/$total';
     }
 
-    await showDialog<void>(
+    final undo = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(l.planResultTitle),
@@ -221,9 +254,15 @@ class _PlanPageState extends State<PlanPage> {
               ),
           ]),
         ),
-        actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text(l.renameResultOk))],
+        actions: [
+          if (canUndo)
+            TextButton(
+                key: const ValueKey('plan-undo'), onPressed: () => Navigator.pop(c, true), child: Text(l.planUndo)),
+          FilledButton(onPressed: () => Navigator.pop(c), child: Text(l.renameResultOk)),
+        ],
       ),
     );
+    return undo == true;
   }
 
   @override
@@ -248,11 +287,6 @@ class _PlanPageState extends State<PlanPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: Text(l.planHint, style: Theme.of(context).textTheme.bodySmall),
-        ),
-        SwitchListTile(
-          title: Text(l.planNumbered),
-          value: _numbered,
-          onChanged: _running ? null : (v) => setState(() => _numbered = v),
         ),
         Expanded(
           child: ReorderableListView(
@@ -294,16 +328,32 @@ class _PlanPageState extends State<PlanPage> {
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            SegmentedButton<PlanAction>(
-              segments: [
-                ButtonSegment(value: PlanAction.copyToApp, label: Text(l.copyToAppFolder)),
-                ButtonSegment(value: PlanAction.moveToApp, label: Text(l.moveToAppFolder)),
-                ButtonSegment(value: PlanAction.copyToPicked, label: Text(l.copyToPickedFolder)),
-              ],
-              selected: {_action},
-              onSelectionChanged: _running ? null : (s) => setState(() => _action = s.first),
+            if (_showOther) ...[
+              SegmentedButton<PlanAction>(
+                segments: [
+                  ButtonSegment(value: PlanAction.moveToApp, label: Text(l.moveToAppFolder)),
+                  ButtonSegment(value: PlanAction.copyToApp, label: Text(l.copyToAppFolder)),
+                  ButtonSegment(value: PlanAction.copyToPicked, label: Text(l.copyToPickedFolder)),
+                ],
+                selected: {_action},
+                onSelectionChanged: _running ? null : (s) => _setAction(s.first),
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(l.planNumbered),
+                value: _numbered,
+                onChanged: _running ? null : (v) => setState(() => _numbered = v),
+              ),
+            ],
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                key: const ValueKey('plan-other'),
+                onPressed: _running ? null : () => setState(() => _showOther = !_showOther),
+                child: Text(_showOther ? l.planOtherHide : l.planOther),
+              ),
             ),
-            const SizedBox(height: 8),
             FilledButton(
               onPressed: _running || _items.isEmpty ? null : () => _run(l),
               child: Text(_running ? l.planRunning(_done, _total) : l.planRun),

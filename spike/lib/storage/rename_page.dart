@@ -18,6 +18,7 @@ import 'media_access.dart';
 import 'move_chunks.dart';
 import 'short_names.dart';
 import 'storage_channel.dart';
+import '../store/organize_journal.dart';
 import 'media_filter.dart';
 
 /// 갤러리에 이미 있는 폴더 하나.
@@ -344,7 +345,8 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
   }
 
   /// 폴더째 이름 바꾸기. (바꿨는지, 못 바꾼 이유, 사진을 하나씩 옮기는 방법으로 다시 해 볼지)
-  Future<(bool, String?, bool)> _renameBySaf(_Folder f, AppLocalizations l, Set<String> refused) async {
+  Future<(bool, String?, bool)> _renameBySaf(_Folder f, AppLocalizations l, Set<String> refused,
+      [JournalRecorder? rec]) async {
     final rel = f.rel.replaceAll(RegExp(r'/+$'), '');
     final inMedia = _inMediaDirs(f.rel);
     for (var attempt = 0; attempt < 2; attempt++) {
@@ -362,6 +364,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
         _log('folder ${f.name}: renamed whole folder, now ${now.length} (videos ${now.where((k) => k.startsWith('v')).length}), '
             'old left ${old.length}, merge moved ${r['moved']} left $left');
         if (left > 0) return (false, l.renameWhyLeftN(left), false);
+        rec?.renamed(f.rel, newRel); // 정리 되돌리기에서 옛 이름으로 돌릴 수 있게
         return (true, null, false);
       } on PlatformException catch (e) {
         _log('folder ${f.name}: whole-folder rename ${e.code}');
@@ -419,13 +422,14 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
     final fails = <String>[];
     final notes = <String>[];
     var ok = 0;
+    final rec = JournalRecorder();
     try {
       // 1) 폴더째 이름 바꾸기: 폴더 안 사진·동영상이 모두 함께 간다. DCIM·Pictures 밖 폴더도 된다.
       final refused = <String>{};
       final byStore = <_Folder>[];
       final why = <_Folder, String>{};
       for (final f in sel) {
-        final (done, reason, retry) = await _renameBySaf(f, l, refused);
+        final (done, reason, retry) = await _renameBySaf(f, l, refused, rec);
         if (done) {
           ok++;
           widget.onRenamed?.call(f.rel, renamedPath(f.rel, _to(f)));
@@ -438,7 +442,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       }
       // 2) 폴더 접근을 못 받은 DCIM·Pictures 폴더: 사진·동영상을 하나씩 새 폴더로 옮긴다(시스템 확인 창 한 번).
       if (byStore.isNotEmpty) {
-        final (n, lines, note) = await _moveByStore(byStore, l);
+        final (n, lines, note) = await _moveByStore(byStore, l, rec);
         if (n == null) return; // 확인 창이 안 떠서 도움말을 보여 줬다
         ok += n;
         if (n > 0) {
@@ -455,6 +459,8 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       fails.add(l.renameFailed);
     } finally {
       if (mounted) setState(() => _busy = false);
+      final store = widget.store;
+      if (store != null && !rec.isEmpty) await JournalStore(store).add(rec.finish(DateTime.now()));
     }
     if (!mounted) return;
     setState(() => _folders = null);
@@ -465,13 +471,14 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
 
   /// 사진·동영상을 하나씩 새 폴더(RELATIVE_PATH)로 옮겨 이름을 바꾼다. DCIM·Pictures 아래에서만 된다.
   /// (바뀐 폴더 수, 못 바꾼 폴더 줄, 알림) — 확인 창이 아예 안 떴으면 바뀐 수가 null.
-  Future<(int?, List<String>, String?)> _moveByStore(List<_Folder> sel, AppLocalizations l) async {
+  Future<(int?, List<String>, String?)> _moveByStore(List<_Folder> sel, AppLocalizations l, [JournalRecorder? rec]) async {
     // 동영상도 함께 옮기려면 동영상 접근이 필요하다. 없으면 한 번 묻는다.
     final type = await mediaTypeAllowed(ask: true);
     final videos = type != RequestType.image;
     final note = videos ? null : l.renameVideoOff;
     // 사진은 id, 동영상은 'v'+id. 한 번에 너무 많이 보내면 시스템 요청이 실패하므로 나눠 보낸다.
     final pairs = <(String, String)>[];
+    final from = <String, String>{}; // 키 → 옛 폴더(되돌리기 기록용)
     for (final f in sel) {
       final to = renamedPath(f.rel, _to(f));
       final all = await f.path.getAssetListRange(start: 0, end: f.count);
@@ -484,6 +491,7 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
           'extra $extra, video access $videos');
       for (final k in keys) {
         pairs.add((to, k));
+        from[k] = f.rel;
       }
     }
     try {
@@ -499,6 +507,10 @@ class _RenameFoldersPageState extends State<RenameFoldersPage> {
       }
       if (n == null) {
         return (0, [for (final f in sel) l.renameWhyLine(f.name, l.renameWhyDeclined)], note);
+      }
+      // 일부만 옮겨졌을 수 있다. 되돌릴 때 지금 위치를 다시 확인하므로 모두 적어 둔다.
+      for (final (to, k) in pairs) {
+        rec?.moved([(k, from[k])], to);
       }
     } on PlatformException catch (e) {
       _log('failed ${e.code} ${e.message}');

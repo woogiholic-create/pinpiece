@@ -292,7 +292,8 @@ void main() {
       home: PlanPage(items: [item], organizer: Organizer(), store: null, assetById: (id) => byId[id]!),
     ));
     await t.pump();
-    await t.tap(find.text(ko.moveToAppFolder));
+    // 기본 방식이 '앱 폴더로 옮기기'라 따로 고르지 않는다(다른 방식은 접혀 있다).
+    if (find.text(ko.moveToAppFolder).evaluate().isNotEmpty) await t.tap(find.text(ko.moveToAppFolder));
     await t.pump();
     await t.tap(find.text(ko.planRun));
     try {

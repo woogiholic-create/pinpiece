@@ -26,12 +26,14 @@ class Organizer {
   }
 
   /// 정리 끝. 되돌릴 수 있는 항목이 있으면 기록을 저장한다.
-  Future<void> endJournal() async {
+  Future<OrganizeJournal?> endJournal() async {
     final r = _recorder;
     _recorder = null;
     if (Platform.isAndroid) await AndroidStorage.keepScreenOn(false);
-    if (r == null || r.isEmpty) return;
-    await onJournal?.call(r.finish(DateTime.now()));
+    if (r == null || r.isEmpty) return null;
+    final j = r.finish(DateTime.now());
+    await onJournal?.call(j);
+    return j;
   }
 
   /// 맨 위 폴더 이름. 폴더 이름 언어를 바꾸면 따라 바뀐다.

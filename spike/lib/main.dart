@@ -247,6 +247,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     onJournal: (j) async {
       final s = _store;
       if (s != null) await JournalStore(s).add(j);
+      if (mounted) setState(() => _lastJournal = j);
     },
   )..log = _addLog;
   final _items = <Scanned>[];
@@ -283,6 +284,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   bool _scanned = false;
   bool _limited = false; // 사진 접근이 '일부만 허용'
   bool _includeHome = false; // 국내(집 나라) 사진도 정리
+  OrganizeJournal? _lastJournal; // 홈의 '최근 정리 되돌리기'(아직 되돌리지 않은 가장 최근 기록)
   bool _farDomestic = true; // 먼 국내 여행(제주·오키나와 등)은 국내 사진을 넣지 않아도 정리
   bool _attachAirport = true; // 출국·귀국 때 국내 공항에서 찍은 사진도 그 여행에 넣기
   AirportIndex _airports = AirportIndex.empty;
@@ -413,12 +415,19 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final farDomestic = await s.setting('far_domestic') != '0';
     final attachAirport = await s.setting('attach_airport') != '0';
     // 받은 사진(카톡·퀵쉐어·에어드랍)은 정한 적이 없으면 넣는다(정리 2단계에서 끌 수 있다).
+    // 12/20부터 받은 사진은 기본으로 넣는다(정리 화면의 스위치를 없앴다). 예전 화면에서 꺼 둔 값은 한 번만 켜 준다.
+    if (await s.setting('received_auto') == null) {
+      await s.setSetting('take_kakao', '1');
+      await s.setSetting('take_quickshare', '1');
+      await s.setSetting('received_auto', '1');
+    }
     final takeKakao = await s.setting('take_kakao') != '0';
     final takeQuickShare = await s.setting('take_quickshare') != '0';
     final manage = Platform.isAndroid && await AndroidStorage.canManageMedia();
     _seedMyFolders = !await MyFolders.saved(s);
     await loadShortNames(s);
     _myFolders = await MyFolders.load(s);
+    await _loadLastJournal();
     if (!mounted) return;
     setState(() {
       // 예전 버전의 '규칙 + 깊이' 설정은 같은 모양의 새 형식으로 옮겨 준다.
@@ -750,6 +759,21 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     if (_scanned) await _regroup();
   }
 
+  Future<void> _loadLastJournal() async {
+    final s = _store;
+    if (s == null || !Platform.isAndroid) return;
+    final list = await JournalStore(s).load();
+    final j = list.where((x) => !x.undone).firstOrNull;
+    if (mounted) setState(() => _lastJournal = j);
+  }
+
+  Future<void> _undoLast() async {
+    final s = _store, j = _lastJournal;
+    if (s == null || j == null) return;
+    await undoJournal(context, JournalStore(s), j, onUndone: _refreshPhotos);
+    await _loadLastJournal();
+  }
+
   Future<void> _setFarDomestic(bool v) async {
     setState(() => _farDomestic = v);
     await _store?.setSetting('far_domestic', v ? '1' : '0');
@@ -774,17 +798,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       }
     });
     await _store?.setSetting(src == ReceivedSource.kakao ? 'take_kakao' : 'take_quickshare', v ? '1' : '0');
-    if (_scanned) await _regroup();
-  }
-
-  /// 정리 2단계의 한 스위치: 카톡·퀵쉐어(안드로이드 에어드랍 포함)로 받은 사진을 모두 넣거나 뺀다.
-  Future<void> _setTakeAllReceived(bool v) async {
-    setState(() {
-      _takeKakao = v;
-      _takeQuickShare = v;
-    });
-    await _store?.setSetting('take_kakao', v ? '1' : '0');
-    await _store?.setSetting('take_quickshare', v ? '1' : '0');
     if (_scanned) await _regroup();
   }
 
@@ -1404,6 +1417,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     for (final line in log ?? const <String>[]) {
       _addLog(line);
     }
+    await _loadLastJournal(); // 결과 창에서 되돌렸으면 홈의 '최근 정리 되돌리기'도 바뀐다
     if (done.isNotEmpty) {
       // 정리가 끝난 폴더를 앱이 읽는 내 폴더에 넣는다(iOS 는 앨범 이름으로 찾는다).
       final mf = await _folders();
@@ -1467,133 +1481,22 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                 child: Text(l.settingsTitle,
                     style: Theme.of(c).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
               ),
-              _section(c, l.settingsLook),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
-                child: Text(l.lookHint, style: TextStyle(color: Pin.sub, fontSize: 13)),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                child: Row(children: [
-                  for (final k in looks) ...[
-                    Expanded(
-                      child: _LookCard(
-                        look: k,
-                        label: _lookName(k, l),
-                        selected: k.id == Pin.look.id,
-                        onTap: () async {
-                          await _setLook(k);
-                          setSheet(() {});
-                        },
-                      ),
-                    ),
-                    if (k != looks.last) const SizedBox(width: 10),
-                  ],
-                ]),
-              ),
-              _section(c, l.settingsSkin),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
-                child: Text(l.skinHint, style: TextStyle(color: Pin.sub, fontSize: 13)),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                child: Wrap(spacing: 10, runSpacing: 12, children: [
-                  for (final k in skins)
-                    _SkinSwatch(
-                      skin: k,
-                      label: _skinName(k, l),
-                      selected: k.id == Pin.skin.id,
-                      onTap: () async {
-                        await _setSkin(k);
-                        setSheet(() {});
-                      },
-                    ),
-                  // 사진색: 내 여행 사진에서 뽑은 색. 누를 때마다 다시 뽑는다.
-                  _SkinSwatch(
-                    skin: Pin.skin.id == 'photo' ? Pin.skin : const Skin('photo', Color(0xFFB0B0B0), Color(0xFF6E6E73), Color(0xFFEDEDED)),
-                    label: l.skinPhoto,
-                    selected: Pin.skin.id == 'photo',
-                    icon: Icons.photo_outlined,
-                    onTap: () async {
-                      final ok = await _usePhotoColor();
-                      if (!ok && c.mounted) {
-                        ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(l.skinPhotoNone)));
-                      }
-                      setSheet(() {});
-                    },
-                  ),
-                ]),
-              ),
-              _section(c, l.settingsFolders),
-              // 폴더 이름 언어는 앱 화면 언어와 따로 고를 수 있다(기본: 앱 언어 따라가기).
-              ListTile(
-                leading: const Icon(Icons.translate),
-                title: Text(l.folderLanguage),
-                trailing: DropdownButton<String>(
-                  value: _folderLangSetting,
-                  underline: const SizedBox(),
-                  items: ['auto', ...folderLangs]
-                      .map((code) => DropdownMenuItem(value: code, child: Text(_langName(code, l))))
-                      .toList(),
-                  onChanged: _busy
-                      ? null
-                      : (v) async {
-                          await _setFolderLang(v ?? 'auto');
-                          setSheet(() {});
-                        },
-                ),
-              ),
-              // 분류 깊이: 기본은 나라까지만
-              ListTile(
-                leading: const Icon(Icons.account_tree_outlined),
-                title: Text(l.settingsDepth),
-                subtitle: Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: SegmentedButton<bool>(
-                    showSelectedIcon: false,
-                    segments: [
-                      ButtonSegment(value: false, label: Text(l.depthCountry)),
-                      ButtonSegment(value: true, label: Text(l.depthCity)),
-                    ],
-                    selected: {_citySub},
-                    onSelectionChanged: (v) async {
-                      await _setCitySub(v.first);
-                      setSheet(() {});
-                    },
-                  ),
-                ),
-              ),
-              // 이름 바꿀 폴더 고르기는 정리 3단계와 폴더 탭에 있어 설정에는 두지 않는다(중복).
-              // 줄인 이름 고른 것 지우기(다음 정리 때 다시 묻는다)
-              if (folderShortNames.isNotEmpty)
+              if (Platform.isAndroid && _store != null)
                 ListTile(
-                  leading: const Icon(Icons.short_text_rounded),
-                  title: Text(l.shortNameReset),
-                  subtitle: Text(folderShortNames.entries
-                      .where((e) => e.key != e.value)
-                      .map((e) => '${e.key} → ${e.value}')
-                      .take(3)
-                      .join(', ')),
+                  key: const ValueKey('settings-undo'),
+                  leading: const Icon(Icons.history),
+                  title: Text(l.undoTitle),
+                  trailing: const Icon(Icons.chevron_right),
                   onTap: () async {
-                    await resetShortNames(_store);
-                    both(() => _viewCache = null);
+                    Navigator.pop(c);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => UndoPage(store: JournalStore(_store!), onUndone: _refreshPhotos)),
+                    );
+                    await _loadLastJournal();
                   },
                 ),
-              // 앱이 읽는 폴더(정리를 요청했거나 정리한 폴더) 가운데 지도·스탬프에 보일 폴더
-              ListTile(
-                key: const ValueKey('settings-map-folders'),
-                leading: const Icon(Icons.map_outlined),
-                title: Text(l.mapFoldersTitle),
-                subtitle: Text(l.mapFoldersHint),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _busy
-                    ? null
-                    : () {
-                        Navigator.pop(c);
-                        _openMapFolders();
-                      },
-              ),
               SwitchListTile(
                 secondary: const Icon(Icons.home_outlined),
                 title: Text(l.includeHome),
@@ -1619,100 +1522,221 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                           setSheet(() {});
                         },
                 ),
-              SwitchListTile(
-                secondary: const Icon(Icons.flight_takeoff),
-                title: Text(l.attachAirport),
-                subtitle: Text(l.attachAirportHint),
-                value: _attachAirport,
-                onChanged: _busy
-                    ? null
-                    : (v) async {
-                        await _setAttachAirport(v);
-                        setSheet(() {});
-                      },
+              _section(c, l.settingsLook),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+                child: Text(l.lookHint, style: TextStyle(color: Pin.sub, fontSize: 13)),
               ),
-              // 받은 사진: 출처마다 여행 폴더에 넣을지(기본 켬)
-              ListTile(
-                leading: const Icon(Icons.move_to_inbox_outlined),
-                title: Text(l.takeReceivedHead),
-                subtitle: Text(l.takeReceivedHint),
-              ),
-              for (final src in ReceivedSource.values)
-                SwitchListTile(
-                  contentPadding: const EdgeInsetsDirectional.only(start: 72, end: 16),
-                  title: Text(src == ReceivedSource.kakao ? l.takeKakao : l.takeQuickShare),
-                  value: src == ReceivedSource.kakao ? _takeKakao : _takeQuickShare,
-                  onChanged: _busy
-                      ? null
-                      : (v) async {
-                          await _setTakeReceived(src, v);
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                child: Row(children: [
+                  for (final k in looks) ...[
+                    Expanded(
+                      child: _LookCard(
+                        look: k,
+                        label: _lookName(k, l),
+                        selected: k.id == Pin.look.id,
+                        onTap: () async {
+                          await _setLook(k);
                           setSheet(() {});
                         },
-                ),
-              // 위치 없는 사진(카톡·다른 폰에서 받은 사진 등)을 날짜로 맞춘 뒤 확인하는 방식
-              ListTile(
-                leading: const Icon(Icons.event_note_outlined),
-                title: Text(l.settingsLoose),
-                subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      ),
+                    ),
+                    if (k != looks.last) const SizedBox(width: 10),
+                  ],
+                ]),
+              ),
+              // 자주 바꾸지 않는 설정은 '고급 설정'에 접어 둔다.
+              ExpansionTile(
+                key: const ValueKey('settings-advanced'),
+                leading: const Icon(Icons.tune),
+                title: Text(l.settingsAdvanced),
+                shape: const Border(),
+                children: [
+                  _section(c, l.settingsSkin),
                   Padding(
-                    padding: const EdgeInsets.only(top: 2, bottom: 8),
-                    child: Text(l.looseModeHint, style: const TextStyle(fontSize: 12.5)),
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+                    child: Text(l.skinHint, style: TextStyle(color: Pin.sub, fontSize: 13)),
                   ),
-                  SegmentedButton<LooseConfirm>(
-                    showSelectedIcon: false,
-                    segments: [
-                      ButtonSegment(value: LooseConfirm.batch, label: Text(l.looseModeBatch)),
-                      ButtonSegment(value: LooseConfirm.each, label: Text(l.looseModeEach)),
-                    ],
-                    selected: {_looseConfirm},
-                    onSelectionChanged: (v) async {
-                      await _setLooseConfirm(v.first);
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                    child: Wrap(spacing: 10, runSpacing: 12, children: [
+                      for (final k in skins)
+                        _SkinSwatch(
+                          skin: k,
+                          label: _skinName(k, l),
+                          selected: k.id == Pin.skin.id,
+                          onTap: () async {
+                            await _setSkin(k);
+                            setSheet(() {});
+                          },
+                        ),
+                      // 사진색: 내 여행 사진에서 뽑은 색. 누를 때마다 다시 뽑는다.
+                      _SkinSwatch(
+                        skin: Pin.skin.id == 'photo' ? Pin.skin : const Skin('photo', Color(0xFFB0B0B0), Color(0xFF6E6E73), Color(0xFFEDEDED)),
+                        label: l.skinPhoto,
+                        selected: Pin.skin.id == 'photo',
+                        icon: Icons.photo_outlined,
+                        onTap: () async {
+                          final ok = await _usePhotoColor();
+                          if (!ok && c.mounted) {
+                            ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(l.skinPhotoNone)));
+                          }
+                          setSheet(() {});
+                        },
+                      ),
+                    ]),
+                  ),
+                  _section(c, l.settingsFolders),
+                  // 폴더 이름 언어는 앱 화면 언어와 따로 고를 수 있다(기본: 앱 언어 따라가기).
+                  ListTile(
+                    leading: const Icon(Icons.translate),
+                    title: Text(l.folderLanguage),
+                    trailing: DropdownButton<String>(
+                      value: _folderLangSetting,
+                      underline: const SizedBox(),
+                      items: ['auto', ...folderLangs]
+                          .map((code) => DropdownMenuItem(value: code, child: Text(_langName(code, l))))
+                          .toList(),
+                      onChanged: _busy
+                          ? null
+                          : (v) async {
+                              await _setFolderLang(v ?? 'auto');
+                              setSheet(() {});
+                            },
+                    ),
+                  ),
+                  // 분류 깊이: 기본은 나라까지만
+                  ListTile(
+                    leading: const Icon(Icons.account_tree_outlined),
+                    title: Text(l.settingsDepth),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: SegmentedButton<bool>(
+                        showSelectedIcon: false,
+                        segments: [
+                          ButtonSegment(value: false, label: Text(l.depthCountry)),
+                          ButtonSegment(value: true, label: Text(l.depthCity)),
+                        ],
+                        selected: {_citySub},
+                        onSelectionChanged: (v) async {
+                          await _setCitySub(v.first);
+                          setSheet(() {});
+                        },
+                      ),
+                    ),
+                  ),
+                  // 이름 바꿀 폴더 고르기는 정리 3단계와 폴더 탭에 있어 설정에는 두지 않는다(중복).
+                  // 줄인 이름 고른 것 지우기(다음 정리 때 다시 묻는다)
+                  if (folderShortNames.isNotEmpty)
+                    ListTile(
+                      leading: const Icon(Icons.short_text_rounded),
+                      title: Text(l.shortNameReset),
+                      subtitle: Text(folderShortNames.entries
+                          .where((e) => e.key != e.value)
+                          .map((e) => '${e.key} → ${e.value}')
+                          .take(3)
+                          .join(', ')),
+                      onTap: () async {
+                        await resetShortNames(_store);
+                        both(() => _viewCache = null);
+                      },
+                    ),
+                  // 앱이 읽는 폴더(정리를 요청했거나 정리한 폴더) 가운데 지도·스탬프에 보일 폴더
+                  ListTile(
+                    key: const ValueKey('settings-map-folders'),
+                    leading: const Icon(Icons.map_outlined),
+                    title: Text(l.mapFoldersTitle),
+                    subtitle: Text(l.mapFoldersHint),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _busy
+                        ? null
+                        : () {
+                            Navigator.pop(c);
+                            _openMapFolders();
+                          },
+                  ),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.flight_takeoff),
+                    title: Text(l.attachAirport),
+                    subtitle: Text(l.attachAirportHint),
+                    value: _attachAirport,
+                    onChanged: _busy
+                        ? null
+                        : (v) async {
+                            await _setAttachAirport(v);
+                            setSheet(() {});
+                          },
+                  ),
+                  // 받은 사진: 출처마다 여행 폴더에 넣을지(기본 켬)
+                  ListTile(
+                    leading: const Icon(Icons.move_to_inbox_outlined),
+                    title: Text(l.takeReceivedHead),
+                    subtitle: Text(l.takeReceivedHint),
+                  ),
+                  for (final src in ReceivedSource.values)
+                    SwitchListTile(
+                      contentPadding: const EdgeInsetsDirectional.only(start: 72, end: 16),
+                      title: Text(src == ReceivedSource.kakao ? l.takeKakao : l.takeQuickShare),
+                      value: src == ReceivedSource.kakao ? _takeKakao : _takeQuickShare,
+                      onChanged: _busy
+                          ? null
+                          : (v) async {
+                              await _setTakeReceived(src, v);
+                              setSheet(() {});
+                            },
+                    ),
+                  // 위치 없는 사진(카톡·다른 폰에서 받은 사진 등)을 날짜로 맞춘 뒤 확인하는 방식
+                  ListTile(
+                    leading: const Icon(Icons.event_note_outlined),
+                    title: Text(l.settingsLoose),
+                    subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2, bottom: 8),
+                        child: Text(l.looseModeHint, style: const TextStyle(fontSize: 12.5)),
+                      ),
+                      SegmentedButton<LooseConfirm>(
+                        showSelectedIcon: false,
+                        segments: [
+                          ButtonSegment(value: LooseConfirm.batch, label: Text(l.looseModeBatch)),
+                          ButtonSegment(value: LooseConfirm.each, label: Text(l.looseModeEach)),
+                        ],
+                        selected: {_looseConfirm},
+                        onSelectionChanged: (v) async {
+                          await _setLooseConfirm(v.first);
+                          setSheet(() {});
+                        },
+                      ),
+                    ]),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.folder_outlined),
+                    title: Text(l.saveTo(_organizer.appFolder)),
+                    subtitle: Text(_organizer.hasPicked
+                        ? l.pickedKept
+                        : (_pickedSaved != null ? l.pickedLost : l.pickedNone)),
+                    trailing: _organizer.hasPicked
+                        ? TextButton(onPressed: () => both(_organizer.forgetPicked), child: Text(l.changeFolder))
+                        : null,
+                  ),
+                  if (Platform.isAndroid)
+                    ListTile(
+                      leading: const Icon(Icons.bolt_outlined),
+                      title: Text(_manageMedia ? l.manageMediaOn : l.manageMedia),
+                      trailing: _manageMedia ? const Icon(Icons.check_circle, color: Colors.green) : const Icon(Icons.chevron_right),
+                      onTap: _manageMedia ? null : AndroidStorage.openManageMediaSettings,
+                    ),
+                  _section(c, l.settingsMap),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.route_outlined),
+                    title: Text(l.settingsRoute),
+                    value: _showRoute,
+                    onChanged: (v) async {
+                      await _setShowRoute(v);
                       setSheet(() {});
                     },
                   ),
-                ]),
-              ),
-              ListTile(
-                leading: const Icon(Icons.folder_outlined),
-                title: Text(l.saveTo(_organizer.appFolder)),
-                subtitle: Text(_organizer.hasPicked
-                    ? l.pickedKept
-                    : (_pickedSaved != null ? l.pickedLost : l.pickedNone)),
-                trailing: _organizer.hasPicked
-                    ? TextButton(onPressed: () => both(_organizer.forgetPicked), child: Text(l.changeFolder))
-                    : null,
-              ),
-              if (Platform.isAndroid)
-                ListTile(
-                  leading: const Icon(Icons.bolt_outlined),
-                  title: Text(_manageMedia ? l.manageMediaOn : l.manageMedia),
-                  trailing: _manageMedia ? const Icon(Icons.check_circle, color: Colors.green) : const Icon(Icons.chevron_right),
-                  onTap: _manageMedia ? null : AndroidStorage.openManageMediaSettings,
-                ),
-              if (Platform.isAndroid && _store != null)
-                ListTile(
-                  key: const ValueKey('settings-undo'),
-                  leading: const Icon(Icons.history),
-                  title: Text(l.undoTitle),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    Navigator.pop(c);
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => UndoPage(store: JournalStore(_store!), onUndone: _refreshPhotos)),
-                    );
-                  },
-                ),
-              _section(c, l.settingsMap),
-              SwitchListTile(
-                secondary: const Icon(Icons.route_outlined),
-                title: Text(l.settingsRoute),
-                value: _showRoute,
-                onChanged: (v) async {
-                  await _setShowRoute(v);
-                  setSheet(() {});
-                },
+                ],
               ),
               if (privacyPolicyVisible(kPrivacyPolicyUrl))
                 ListTile(
@@ -2046,6 +2070,19 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           const SizedBox(height: 10),
           const LinearProgressIndicator(minHeight: 3),
         ],
+        if (_lastJournal != null) ...[
+          const SizedBox(height: 10),
+          _homeTile(
+            icon: Icons.history,
+            title: l.homeUndoTitle,
+            sub: [
+              MaterialLocalizations.of(context).formatMediumDate(_lastJournal!.at),
+              l.undoCounts(_lastJournal!.moved, _lastJournal!.copied),
+              if (_lastJournal!.renamed > 0) l.undoRenamedCount(_lastJournal!.renamed),
+            ].join(' · '),
+            onTap: _busy ? () {} : _undoLast,
+          ),
+        ],
         const SizedBox(height: 14),
         Row(children: [
           Expanded(child: _statBox('${countries.length}', l.homeCountries)),
@@ -2266,6 +2303,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                 if (mounted) _addLog(s);
               })),
     );
+    await _loadLastJournal();
     if (renamed.isNotEmpty) {
       // 이름을 바꾼 폴더는 새 경로로 내 폴더에 둔다(지도에 보이기 설정은 그대로). 예전 경로는 없어지면 저절로 빠진다.
       final mf = await _folders();
@@ -2530,16 +2568,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
             value: _attachAirport,
             onChanged: _busy ? null : _setAttachAirport,
           ),
-          SwitchListTile(
-            dense: true,
-            secondary: const Icon(Icons.move_to_inbox_outlined, size: 20),
-            title: Text(l.appliedReceived, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-            subtitle: Text(l.appliedReceivedHint, style: const TextStyle(fontSize: 12.5)),
-            value: received,
-            onChanged: _busy
-                ? null
-                : _setTakeAllReceived,
-          ),
+          // 받은 사진(카톡·퀵쉐어)은 기본으로 넣고 미리보기에서 '추정'으로 보여 준다. 끄는 스위치는 설정 > 고급 설정에.
+          if (received) info(Icons.move_to_inbox_outlined, l.appliedReceivedHint),
           info(Icons.screenshot_outlined, l.appliedNoCapture),
         ]),
       ),

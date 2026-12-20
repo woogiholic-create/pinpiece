@@ -7,7 +7,8 @@ import 'app_store.dart';
 /// - 복사는 이번에 새로 만든 사본만, 원본이 아직 원래 폴더에 있을 때만 휴지통으로 보낸다(하나뿐인 사본은 남긴다).
 /// - 사진 위치(좌표)는 기록하지 않는다. 기록은 앱 안에만 두고 자동 백업에서 뺀다.
 
-enum JournalKind { move, copy }
+/// move: 사진 경로 바꾸기, copy: 복사본 만들기, rename: 폴더 이름 바꾸기(fromRel=옛 폴더, toRel=새 폴더).
+enum JournalKind { move, copy, rename }
 
 String _dir(String rel) => rel.endsWith('/') ? rel : '$rel/';
 
@@ -45,7 +46,7 @@ class JournalEntry {
 
   factory JournalEntry.fromJson(Map<String, Object?> m) => JournalEntry(
         key: m['k'] as String,
-        kind: m['t'] == 'copy' ? JournalKind.copy : JournalKind.move,
+        kind: JournalKind.values.firstWhere((k) => k.name == m['t'], orElse: () => JournalKind.move),
         fromRel: m['f'] as String,
         toRel: m['to'] as String,
         copyKey: m['c'] as String?,
@@ -63,6 +64,7 @@ class OrganizeJournal {
 
   int get moved => entries.where((e) => e.kind == JournalKind.move).length;
   int get copied => entries.where((e) => e.kind == JournalKind.copy && e.created).length;
+  int get renamed => entries.where((e) => e.kind == JournalKind.rename).length;
 
   /// 되돌리기 전에 지금 내용을 읽어야 하는 폴더들.
   Set<String> foldersToCheck() => {for (final e in entries) ...[e.fromRel, e.toRel]};
@@ -111,7 +113,8 @@ class UndoPlan {
       required this.trash,
       required this.skipped,
       required this.keptOnlyCopy,
-      this.cantReturn = 0});
+      this.cantReturn = 0,
+      this.renames = const {}});
 
   /// 원래 폴더 → 그 폴더로 돌려놓을 키.
   final Map<String, List<String>> moveBack;
@@ -128,8 +131,11 @@ class UndoPlan {
   /// 원래 폴더가 안드로이드가 사진을 둘 수 없는 곳(Download 등)이라 지금 폴더에 두는 수.
   final int cantReturn;
 
+  /// 지금 폴더(rel) → 되돌릴 옛 이름(폴더 이름만).
+  final Map<String, String> renames;
+
   int get moveCount => moveBack.values.fold(0, (s, l) => s + l.length);
-  bool get isEmpty => moveBack.isEmpty && trash.isEmpty;
+  bool get isEmpty => moveBack.isEmpty && trash.isEmpty && renames.isEmpty;
 }
 
 /// [folderKeys]: 폴더(rel) → 지금 그 폴더에 있는 키. [OrganizeJournal.foldersToCheck]의 폴더를 모두 읽어 넘긴다.
@@ -140,6 +146,7 @@ UndoPlan planUndo(OrganizeJournal j, Map<String, Set<String>> folderKeys) {
   var skipped = 0;
   var kept = 0;
   var cant = 0;
+  final renames = <String, String>{};
   for (final e in j.entries) {
     switch (e.kind) {
       case JournalKind.move:
@@ -149,6 +156,13 @@ UndoPlan planUndo(OrganizeJournal j, Map<String, Set<String>> folderKeys) {
           cant++;
         } else {
           (moveBack[e.fromRel] ??= []).add(e.key);
+        }
+      case JournalKind.rename:
+        // 새 이름 폴더에 아직 사진이 있고, 옛 이름 자리가 비어 있을 때만 되돌린다(다른 폴더와 겹치지 않게).
+        if (inDir(e.toRel).isNotEmpty && inDir(e.fromRel).isEmpty) {
+          renames[e.toRel] = e.fromRel.split('/').where((x) => x.isNotEmpty).last;
+        } else {
+          skipped++;
         }
       case JournalKind.copy:
         if (!e.created || e.copyKey == null) continue;
@@ -161,7 +175,8 @@ UndoPlan planUndo(OrganizeJournal j, Map<String, Set<String>> folderKeys) {
         }
     }
   }
-  return UndoPlan(moveBack: moveBack, trash: trash, skipped: skipped, keptOnlyCopy: kept, cantReturn: cant);
+  return UndoPlan(
+      moveBack: moveBack, trash: trash, skipped: skipped, keptOnlyCopy: kept, cantReturn: cant, renames: renames);
 }
 
 /// 정리하는 동안 기록을 모은다. 원래 폴더를 모르는 항목(iOS, 고른 폴더로 복사)은 되돌릴 수 없으니 남기지 않는다.
@@ -181,6 +196,12 @@ class JournalRecorder {
     if (fromRel == null || fromRel.isEmpty || copyKey == null) return;
     _entries.add(JournalEntry(
         key: key, kind: JournalKind.copy, fromRel: fromRel, toRel: toRel, copyKey: copyKey, created: created));
+  }
+
+  /// 폴더째 이름을 바꿨을 때(옛 폴더 → 새 폴더).
+  void renamed(String fromRel, String toRel) {
+    if (_dir(fromRel) == _dir(toRel)) return;
+    _entries.add(JournalEntry(key: '', kind: JournalKind.rename, fromRel: fromRel, toRel: toRel));
   }
 
   bool get isEmpty => _entries.isEmpty;

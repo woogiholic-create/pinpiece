@@ -111,4 +111,31 @@ void main() {
     final j = r.finish(DateTime(2026, 12, 20));
     expect(j.entries.map((e) => e.key), ['1']);
   });
+
+  test('폴더 이름 바꾸기 되돌리기: 새 이름 폴더가 있고 옛 이름이 비어 있을 때만 옛 이름으로', () {
+    const old = 'SdCardBackUp/세부여행/';
+    const now = 'SdCardBackUp/18.10_필리핀_세부/';
+    JournalEntry rn(String from, String to) => JournalEntry(key: '', kind: JournalKind.rename, fromRel: from, toRel: to);
+    var plan = planUndo(journal([rn(old, now)]), {now: {'1', 'v2'}, old: {}});
+    expect(plan.renames, {now: '세부여행'});
+    expect(plan.isEmpty, isFalse);
+    plan = planUndo(journal([rn(old, now)]), {now: {'1'}, old: {'9'}});
+    expect(plan.renames, isEmpty);
+    expect(plan.skipped, 1);
+    plan = planUndo(journal([rn(old, now)]), {now: {}, old: {}});
+    expect(plan.renames, isEmpty);
+    expect(plan.skipped, 1);
+    final j = journal([rn(old, now)]);
+    expect(OrganizeJournal.fromJson(j.toJson()).renamed, 1);
+    expect(j.foldersToCheck(), {old, now});
+  });
+
+  test('기록기: 이름 바꾼 폴더를 남긴다', () {
+    final r = JournalRecorder();
+    r.renamed('Pictures/일본여행', 'Pictures/24.10_일본');
+    final j = r.finish(DateTime(2026, 12, 20));
+    expect(j.entries.single.kind, JournalKind.rename);
+    expect(j.entries.single.fromRel, 'Pictures/일본여행/');
+    expect(j.renamed, 1);
+  });
 }
