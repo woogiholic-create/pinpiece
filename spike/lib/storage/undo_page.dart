@@ -63,7 +63,10 @@ class _UndoPageState extends State<UndoPage> {
           ].join('\n')),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: Text(l.undoCancel)),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(l.undoRun)),
+            FilledButton(
+                key: const ValueKey('undo-confirm'),
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(l.undoRun)),
           ],
         ),
       );
@@ -99,7 +102,9 @@ class _UndoPageState extends State<UndoPage> {
         context: context,
         builder: (c) => AlertDialog(
           content: Text(text),
-          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+          actions: [
+            TextButton(key: const ValueKey('undo-ok'), onPressed: () => Navigator.pop(c), child: const Text('OK')),
+          ],
         ),
       );
 
@@ -127,7 +132,10 @@ class _UndoPageState extends State<UndoPage> {
                         subtitle: Text(j.undone ? l.undoDoneLabel : l.undoCounts(j.moved, j.copied)),
                         trailing: j.undone
                             ? null
-                            : TextButton(onPressed: _busy ? null : () => _undo(l, j), child: Text(l.undoRun)),
+                            : TextButton(
+                                key: ValueKey('undo-run-${j.id}'),
+                                onPressed: _busy ? null : () => _undo(l, j),
+                                child: Text(l.undoRun)),
                       ),
                   ],
                 ),

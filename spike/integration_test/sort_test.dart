@@ -18,7 +18,11 @@ import 'package:spike/l10n/gen/app_localizations.dart';
 import 'package:spike/main.dart';
 import 'package:spike/plan/loose_review_page.dart';
 import 'package:spike/plan/plan_page.dart';
+import 'package:spike/storage/organizer.dart';
 import 'package:spike/storage/storage_channel.dart';
+import 'package:spike/storage/undo_page.dart';
+import 'package:spike/store/app_store.dart';
+import 'package:spike/store/organize_journal.dart';
 
 import 'e2e_jpeg.dart';
 
@@ -358,6 +362,82 @@ void main() {
     } else {
       failed.add('사진 새로고침: 돌아오자 저절로 읽음 $readOnReturn, 버튼 뒤 새 사진 ${hasNew()}');
     }
+
+    // 8) 같은 폴더로 두 번 복사하면 두 번째는 새 사본을 만들지 않는다. 그리고 정리 되돌리기.
+    final store = await AppStore.open();
+    final journals = JournalStore(store);
+    final copyRel = 'Pictures/${api.appFolder}/e2e_copy/';
+    final org = Organizer(onJournal: journals.add);
+    final src = await AssetEntity.fromId(saved.id) ?? saved; // 원래 폴더(relativePath)까지 읽힌 것으로
+    org.beginJournal();
+    final c1 = await org.copyToRel(src, copyRel);
+    final c2 = await org.copyToRel(src, copyRel);
+    await org.endJournal();
+    final copies = await AndroidStorage.listFolder(copyRel);
+    _report('copy twice: first ${c1.startsWith('exists:') ? 'existing' : c1 == 'failed' ? 'failed' : 'new'}, '
+        'second ${c2.startsWith('exists:') ? 'existing' : 'new'}, files in folder ${copies.length}');
+    if (c1 == 'failed' || c1.startsWith('exists:') || !c2.startsWith('exists:') || copies.length != 1) {
+      failed.add('같은 폴더 두 번 복사: 첫 번째 $c1, 두 번째 $c2, 폴더 안 ${copies.length}개');
+    }
+    final list = await journals.load();
+    final moveJ = list.where((j) => j.moved > 0).toList();
+    final copyJ = list.where((j) => j.copied > 0).toList();
+    _report('journals ${list.length}: move runs ${moveJ.length} (${moveJ.isEmpty ? 0 : moveJ.first.moved} photos), '
+        'copy runs ${copyJ.length}');
+    if (moveJ.isEmpty) failed.add('정리(옮기기) 기록이 없음');
+    if (copyJ.isEmpty || copyJ.first.entries.length != 2 || copyJ.first.copied != 1) {
+      failed.add('복사 기록: ${copyJ.isEmpty ? '없음' : '항목 ${copyJ.first.entries.length}, 새 사본 ${copyJ.first.copied}'}');
+    }
+    _hookUiErrors();
+    unawaited(t.state<NavigatorState>(find.byType(Navigator).first).push(
+        MaterialPageRoute<void>(builder: (_) => UndoPage(store: journals))));
+    await _settle(t, const Duration(seconds: 2));
+    Future<bool> runUndo(OrganizeJournal j, String what) async {
+      await _tapText(t, find.byKey(ValueKey('undo-run-${j.id}')), '$what 되돌리기');
+      await _tapText(t, find.byKey(const ValueKey('undo-confirm')), '$what 되돌리기 확인');
+      try {
+        await _wait(t, () => find.byKey(const ValueKey('undo-ok')).evaluate().isNotEmpty,
+            timeout: const Duration(minutes: 3), what: '$what 되돌리기 결과');
+      } catch (_) {
+        return false;
+      }
+      await _tapText(t, find.byKey(const ValueKey('undo-ok')), '$what 결과 확인');
+      await _settle(t);
+      return true;
+    }
+
+    // 복사본 휴지통은 미디어 관리 권한이 없으면 시스템 창이 다르게 떠서, 권한 있는 환경에서만 누른다.
+    if (copyJ.isNotEmpty && !_consent) {
+      final ok = await runUndo(copyJ.first, '복사');
+      final left = await AndroidStorage.listFolder(copyRel);
+      final original = await AssetEntity.fromId(saved.id);
+      _report('undo copy: finished $ok, copies left ${left.length}, original kept ${original != null}');
+      if (!ok || left.isNotEmpty || original == null) {
+        failed.add('복사 되돌리기: 끝남 $ok, 남은 사본 ${left.length}, 원본 ${original != null}');
+      }
+    }
+    if (moveJ.isNotEmpty) {
+      final ok = await runUndo(moveJ.first, '정리');
+      var back = 0, notBack = <String>[];
+      for (final c in cases.where((c) => c.expect != 'stay')) {
+        final id = names[c.name];
+        final a = id == null ? null : await AssetEntity.fromId(id);
+        if (a != null && _trim(a.relativePath) == _trim(c.dir)) {
+          back++;
+        } else {
+          notBack.add('${c.name}→${a == null ? '없음' : _trim(a.relativePath)}');
+        }
+      }
+      final after = await journals.load();
+      final marked = after.any((j) => j.id == moveJ.first.id && j.undone);
+      _report('undo organize: finished $ok, back in original folder $back, not back ${notBack.length}, marked $marked');
+      if (!ok || notBack.isNotEmpty || !marked) {
+        failed.add('정리 되돌리기: 끝남 $ok, 안 돌아온 사진 ${notBack.take(5).join(', ')}, 기록 표시 $marked');
+      }
+    }
+    _noUiError(t, '정리 되돌리기');
+    if (failed.isEmpty) _report('undo ok');
+
     _unhookUiErrors();
     expect(failed, isEmpty, reason: failed.join('\n'));
   });
