@@ -392,6 +392,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final s = await AppStore.open();
     _store = s;
     lookNotifier.value = lookById(await s.setting('look'));
+    // 기본 색이 핑크에서 보라(앱 아이콘 핀 색)로 바뀌었다. 예전 기본(핑크)을 쓰던 사람도 한 번만 보라로 옮긴다.
+    if (await s.setting('skin_purple_default') == null) {
+      final cur = await s.setting('skin');
+      if (cur == null || cur == 'pink') await s.setSetting('skin', 'purple');
+      await s.setSetting('skin_purple_default', '1');
+    }
     skinNotifier.value = skinFromSetting(await s.setting('skin'), await s.setting('skin_photo'));
     // 한 번 고른 폴더와 폴더 규칙은 기억해서 다시 묻지 않는다.
     _pickedSaved = await s.setting('picked_folder');
@@ -1830,6 +1836,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   String _lookName(Look k, AppLocalizations l) => k.id == 'clean' ? l.lookClean : l.lookPaper;
 
   String _skinName(Skin k, AppLocalizations l) => switch (k.id) {
+        'purple' => l.skinPurple,
+        'pink' => l.skinPink,
         'green' => l.skinGreen,
         'blue' => l.skinBlue,
         'lavender' => l.skinLavender,
@@ -1837,7 +1845,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         'system' => l.skinSystem,
         'mono' => l.skinMono,
         'photo' => l.skinPhoto,
-        _ => l.skinPink,
+        _ => l.skinPurple,
       };
 
   Widget _section(BuildContext c, String text) => Padding(
@@ -3324,7 +3332,7 @@ class _SkinSwatch extends StatelessWidget {
             const SizedBox(height: 6),
             Text(label,
                 textAlign: TextAlign.center,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12.5,

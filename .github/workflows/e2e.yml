@@ -47,6 +47,8 @@ jobs:
       # 환경 목록은 위 pick 단계의 ALL 에 있다. 안드로이드 17 이미지는 이름이 android-37.0 이라 api 를 "37.0" 으로 쓴다.
       matrix: ${{ fromJson(needs.pick.outputs.matrix) }}
     name: ${{ matrix.name }}
+    permissions:
+      contents: write   # 화면 캡처를 Releases(e2e-shots)에 올리기
     steps:
       - uses: actions/checkout@v4
 
@@ -142,3 +144,14 @@ jobs:
           name: e2e-${{ matrix.name }}
           path: e2e-out/
           if-no-files-found: ignore
+
+      # 아티팩트를 못 받는 곳에서도 볼 수 있게 화면 캡처(시험 사진만 있는 에뮬레이터 화면)를 Releases 의 e2e-shots 에 올린다.
+      - name: 화면 캡처 올리기
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -d e2e-out/shots ] || exit 0
+          (cd e2e-out && zip -qr "../e2e-shots-${{ matrix.name }}.zip" shots) || exit 0
+          gh release view e2e-shots >/dev/null 2>&1 || gh release create e2e-shots --prerelease --title "E2E 화면 캡처" --notes "자동 테스트 화면 캡처(환경별 zip). 매 실행마다 덮어쓴다." >/dev/null 2>&1 || true
+          gh release upload e2e-shots "e2e-shots-${{ matrix.name }}.zip" --clobber

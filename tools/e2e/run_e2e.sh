@@ -236,6 +236,15 @@ RC2=${PIPESTATUS[0]}
 kill $GRANT $SHOTS $TAPPER $DOCTAP $ANRTAP 2>/dev/null
 adb logcat -d </dev/null > "$OUT/logcat.txt"
 q > "$OUT/media-after.txt"
+# 4-1) 앱 아이콘 확인용: 홈 화면에서 앱 서랍을 열어 한 장 찍는다(앱이 남아 있을 때만 보인다).
+adb shell input keyevent KEYCODE_HOME </dev/null; sleep 2
+WH=$(adb shell wm size </dev/null | grep -oE '[0-9]+x[0-9]+' | tail -1)
+W=${WH%x*}; H=${WH#*x}
+if [ -n "$W" ] && [ -n "$H" ]; then
+  adb shell input swipe $((W / 2)) $((H * 4 / 5)) $((W / 2)) $((H / 5)) 300 </dev/null; sleep 3
+  adb exec-out screencap -p > "$OUT/shots/launcher.png" 2>/dev/null </dev/null
+  adb shell input keyevent KEYCODE_HOME </dev/null
+fi
 find "$OUT/shots" -size 0 -delete
 
 # 5) 요약

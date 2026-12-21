@@ -20,7 +20,14 @@ void main() {
     expect(deep.lightness, lessThan(main.lightness));
     expect(soft.lightness, greaterThan(0.85));
     // 사진색을 못 읽으면 기본색
-    expect(skinFromSetting('photo', null).id, 'pink');
+    expect(skinFromSetting('photo', null).id, 'purple');
+  });
+
+  test('기본 색은 앱 아이콘의 보라', () {
+    expect(skins.first.id, 'purple');
+    expect(skinById(null).id, 'purple');
+    expect(skinById('pink').id, 'pink');
+    expect(skinNotifier.value.id, 'purple');
   });
 
   test('스타일을 바꾸면 Pin 색도 바뀐다', () {

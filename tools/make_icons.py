@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 2026-12-21부터 아이콘은 tools/make_icons_from_art.py(Lian이 준 보라색 그림)로 만든다. 이 파일을 돌리면 예전 우표 아이콘으로 돌아간다.
 """PinPiece 로고와 안드로이드 런처 아이콘을 그린다(Pillow 필요: pip install pillow).
 
 모양(빈티지 파스텔 우표): 피치색 둥근 사각형 바탕 위에 톱니 구멍이 난 크림색 우표.

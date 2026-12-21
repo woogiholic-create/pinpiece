@@ -180,12 +180,12 @@ def get_serif():
 
 
 def copy_icons():
-    """tools/make_icons.py 로 그린 런처 아이콘을 넣고, 앱 이름을 PinPiece 로."""
+    """tools/make_icons_from_art.py 로 만든 런처 아이콘을 넣고, 앱 이름을 PinPiece 로."""
     src = os.path.join(SPIKE, "native", "android", "res")
     dst = os.path.join(SPIKE, "android", "app", "src", "main", "res")
     if os.path.isdir(src):
         shutil.copytree(src, dst, dirs_exist_ok=True)
-        print("런처 아이콘: PinPiece 퍼즐 핀")
+        print("런처 아이콘: PinPiece 보라색 퍼즐 핀")
     path = os.path.join(SPIKE, "android", "app", "src", "main", "AndroidManifest.xml")
     s = open(path, encoding="utf-8").read()
     s2 = re.sub(r'android:label="[^"]*"', 'android:label="PinPiece"', s, count=1)

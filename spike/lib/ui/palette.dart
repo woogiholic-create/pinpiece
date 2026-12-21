@@ -17,8 +17,9 @@ class Skin {
   final Color soft;
 }
 
-/// 고를 수 있는 색. 첫 번째(파스텔 핑크)가 기본. '사진색'은 [photoSkin] 으로 사진에서 만든다.
+/// 고를 수 있는 색. 첫 번째(보라, 앱 아이콘 핀 색)가 기본. '사진색'은 [photoSkin] 으로 사진에서 만든다.
 const skins = [
+  Skin('purple', Color(0xFF634776), Color(0xFF4A3360), Color(0xFFECE6F2)), // 앱 아이콘 퍼즐 핀 색
   Skin('pink', Color(0xFFE8998D), Color(0xFFC46E61), Color(0xFFF8DED7)),
   Skin('green', Color(0xFF8DC4A2), Color(0xFF55946D), Color(0xFFDCEEE2)),
   Skin('blue', Color(0xFF8DB7DB), Color(0xFF5687B4), Color(0xFFDDE9F5)),

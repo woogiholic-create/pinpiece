@@ -443,5 +443,6 @@
   "planUndo": "되돌리기",
   "planOther": "다른 방식",
   "planOtherHide": "접기",
-  "homeUndoTitle": "최근 정리 되돌리기"
+  "homeUndoTitle": "최근 정리 되돌리기",
+  "skinPurple": "보라 (기본)"
 }
