@@ -251,6 +251,63 @@ void main() {
       _report('stamps ok: $before, reset $afterReset, restored $restored, one deleted $afterOne, undo $undone, restore one $one');
     }
 
+    // 폴더 탭: 여행 카드의 도시 폴더를 누르면 사진·동영상 목록 → 누르면 크게 보기 → 옆으로 넘기기.
+    api.goTab(NavTab.folders);
+    await _settle(t);
+    bool keyStarts(Widget w, String p) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith(p);
+    final cityFolders = find.byWidgetPredicate((w) => keyStarts(w, 'city-folder-'));
+    if (cityFolders.evaluate().isEmpty) {
+      _report('folder photos: no city folder');
+    } else {
+      final name = (cityFolders.evaluate().first.widget.key! as ValueKey<String>).value.substring('city-folder-'.length);
+      await t.ensureVisible(cityFolders.first);
+      await _settle(t);
+      await _tapText(t, cityFolders.first, '도시 폴더 열기');
+      await _wait(t, () => find.byKey(const ValueKey('folder-photos')).evaluate().isNotEmpty,
+          timeout: const Duration(seconds: 20), what: '폴더 사진 목록');
+      await _settle(t);
+      _noUiError(t, 'folder photos grid');
+      final tiles = find.byWidgetPredicate((w) => keyStarts(w, 'folder-photo-'));
+      final videoTiles = find.ancestor(of: find.byIcon(Icons.play_arrow_rounded), matching: tiles);
+      final nTiles = tiles.evaluate().length;
+      final nVideos = videoTiles.evaluate().length;
+      if (l.localeName.startsWith('ko')) await _settle(t, const Duration(seconds: 16));
+      await _tapText(t, tiles.first, '사진 크게 보기');
+      await _wait(t, () => find.byType(PageView).evaluate().isNotEmpty, timeout: const Duration(seconds: 20), what: '크게 보기');
+      await _settle(t, const Duration(seconds: 2));
+      _noUiError(t, 'photo viewer');
+      var swiped = 'single';
+      if (nTiles > 1) {
+        await t.fling(find.byType(PageView), const Offset(-600, 0), 2000);
+        await _settle(t, const Duration(seconds: 2));
+        swiped = 'next';
+        await t.fling(find.byType(PageView), const Offset(600, 0), 2000);
+        await _settle(t, const Duration(seconds: 2));
+        swiped = 'next+prev';
+        _noUiError(t, 'photo viewer swipe');
+      }
+      Navigator.of(t.element(find.byType(PageView))).pop();
+      await _settle(t);
+      var played = 'no video';
+      if (nVideos > 0) {
+        await _tapText(t, videoTiles.first, '동영상 열기');
+        await _wait(t, () => find.byKey(const ValueKey('video-tap')).evaluate().isNotEmpty,
+            timeout: const Duration(seconds: 20), what: '동영상 화면');
+        await _settle(t, const Duration(seconds: 1));
+        await _tapText(t, find.byKey(const ValueKey('video-tap')).first, '동영상 재생');
+        await _settle(t, const Duration(seconds: 4));
+        _noUiError(t, 'video play');
+        played = find.byIcon(Icons.error_outline).evaluate().isNotEmpty ? 'error' : 'played';
+        if (played == 'error') failed.add('동영상 재생 실패');
+        if (l.localeName.startsWith('ko')) await _settle(t, const Duration(seconds: 16));
+        Navigator.of(t.element(find.byType(PageView))).pop();
+        await _settle(t);
+      }
+      Navigator.of(t.element(find.byKey(const ValueKey('folder-photos')))).pop();
+      await _settle(t);
+      _report('folder photos ok: $name, $nTiles items, $nVideos videos, swipe $swiped, video $played');
+    }
+
     // 4) 정리: 정리 모드 → 위치 없는 사진 확인(처음 표시 그대로) → 앱 폴더로 옮기기 → 이대로 정리.
     await api.setMode(UiMode.organize);
     await _settle(t);

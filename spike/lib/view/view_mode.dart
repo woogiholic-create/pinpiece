@@ -11,6 +11,7 @@ import '../storage/folder_rules.dart';
 import '../store/app_store.dart';
 import '../ui/palette.dart';
 import 'asset_thumb.dart';
+import 'folder_photos_page.dart';
 import 'folder_stamps.dart';
 import 'map_style.dart';
 import 'photo_viewer.dart';
@@ -409,6 +410,12 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
 
   void _view(List<ViewPhoto> list, int i) =>
       PhotoViewer.open(context, [for (final p in list) p.asset], [for (final p in list) _caption(p)], i);
+
+  /// 폴더 하나의 사진·동영상 목록 화면(누르면 크게 보기·재생, 옆으로 넘기기).
+  void _openFolder(String title, List<ViewPhoto> list) {
+    final sorted = [...list]..sort((a, b) => a.takenAt.compareTo(b.takenAt));
+    FolderPhotosPage.open(context, title, [for (final p in sorted) p.asset], [for (final p in sorted) _caption(p)]);
+  }
 
   Future<void> _editNote(ViewTrip t, AppLocalizations l) async {
     final s = widget.store;
@@ -1053,8 +1060,9 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
           for (final e in byCity.entries)
             branch(
               InkWell(
+                key: ValueKey('city-folder-${e.key}'),
                 borderRadius: BorderRadius.circular(20),
-                onTap: () => _view(e.value, 0),
+                onTap: () => _openFolder(e.key, e.value),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Flexible(child: tag('📁 ${e.key}', color: Pin.button2)),
                   const SizedBox(width: 8),
@@ -1068,12 +1076,21 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
             Text(l.galleryFolder, style: TextStyle(color: Pin.sub, fontSize: 12.5)),
             const SizedBox(height: 4),
             for (final f in _merged(t.folders).entries.take(4))
-              Padding(
-                padding: const EdgeInsets.only(right: 96, top: 2, bottom: 2),
-                child: Text('📁 ${f.key}  ·  ${l.previewCount(f.value)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, color: Pin.accentDeep, fontWeight: FontWeight.w600)),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                // 갤러리에 생길 폴더: 이름에 들어간 도시의 사진을 보여 준다(도시를 못 찾으면 이 여행 사진 전부).
+                onTap: () {
+                  final city = byCity.keys.where((c) => c.isNotEmpty && f.key.contains(c)).fold<String?>(
+                      null, (best, c) => best == null || c.length > best.length ? c : best);
+                  _openFolder(f.key, city == null ? t.photos : byCity[city]!);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 96, top: 4, bottom: 4),
+                  child: Text('📁 ${f.key}  ·  ${l.previewCount(f.value)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, color: Pin.accentDeep, fontWeight: FontWeight.w600)),
+                ),
               ),
           ],
           const SizedBox(height: 12),

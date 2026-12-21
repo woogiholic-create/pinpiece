@@ -19,6 +19,8 @@ dependencies:
   file_picker: ^13.6.3
   # 지도 앨범: OpenFreeMap(무료·API 키 없음) 지도 조각을 그리는 MapLibre
   maplibre_gl: any
+  # 폴더 사진 목록에서 동영상 재생
+  video_player: any
 
 dev_dependencies:
   flutter_test:
