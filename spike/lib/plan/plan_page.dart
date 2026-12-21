@@ -1,3 +1,5 @@
+import '../billing/paywall.dart';
+import '../billing/quota.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -28,6 +30,7 @@ class PlanPage extends StatefulWidget {
     this.onFolderDone,
     this.onItemDone,
     this.onUndone,
+    this.quota,
   });
 
   final List<PlanItem> items;
@@ -43,6 +46,9 @@ class PlanPage extends StatefulWidget {
 
   /// 결과 창에서 바로 되돌렸을 때.
   final VoidCallback? onUndone;
+
+  /// 무료 개수·평생이용권. null 이면 세지 않는다.
+  final Quota? quota;
 
   /// 사용자가 고친 이름을 저장해 둔 값으로 되살린다(원래 경로 → 고친 경로).
   static Future<void> applySavedNames(AppStore? store, List<PlanItem> items) async {
@@ -130,6 +136,19 @@ class _PlanPageState extends State<PlanPage> {
   }
 
   Future<void> _run(AppLocalizations l) async {
+    // 무료로 남은 수보다 많으면 이용권 창을 먼저 띄운다.
+    int? cap;
+    final q = widget.quota;
+    if (q != null) {
+      final total = _items.fold<int>(0, (a, i) => a + i.assetIds.length);
+      if (!q.allows(total)) {
+        final choice = await showPaywall(context, quota: q, store: widget.store, need: total);
+        if (!mounted) return;
+        if (choice == PaywallChoice.cancel) return;
+        if (choice == PaywallChoice.partial) cap = q.remaining ?? 0;
+        if (choice == PaywallChoice.all && !q.allows(total)) return;
+      }
+    }
     setState(() {
       _running = true;
       _done = 0;
@@ -139,7 +158,7 @@ class _PlanPageState extends State<PlanPage> {
     (List<(String, String, int)>, List<String>)? out;
     OrganizeJournal? journal;
     try {
-      out = await _runItems(l, paths);
+      out = await _runItems(l, paths, cap);
     } finally {
       journal = await widget.organizer.endJournal();
     }
@@ -161,11 +180,27 @@ class _PlanPageState extends State<PlanPage> {
     Navigator.pop(context, log);
   }
 
-  Future<(List<(String, String, int)>, List<String>)?> _runItems(AppLocalizations l, List<List<String>> paths) async {
+  Future<(List<(String, String, int)>, List<String>)?> _runItems(
+      AppLocalizations l, List<List<String>> paths, int? cap) async {
     final log = <String>[];
     final results = <(String, String, int)>[];
+    // 남은 무료 수만큼만 정리할 때: 앞 폴더부터 채운다.
+    final caps = cap == null ? null : capCounts([for (final i in _items) i.assetIds.length], cap);
+    final q = widget.quota;
     for (var k = 0; k < _items.length; k++) {
-      final assets = [for (final id in _items[k].assetIds) widget.assetById(id)];
+      final full = _items[k].assetIds;
+      final take = caps == null ? full.length : caps[k];
+      if (take == 0) continue;
+      final assets = [for (final id in full.take(take)) widget.assetById(id)];
+      // 정리한 수를 센다(무료 개수). 묶음마다 바로 저장해 중간에 멈춰도 맞게 둔다.
+      Future<void> count(String r) async {
+        if (q == null || q.owned) return;
+        final m = RegExp(r'^(moved|copied|album) (\d+)').firstMatch(r);
+        if (m == null) return;
+        q.used += int.parse(m.group(2)!);
+        await q.save(widget.store);
+      }
+
       final seg = paths[k];
       final rel = _items[k].targetRel;
       String r;
@@ -190,8 +225,9 @@ class _PlanPageState extends State<PlanPage> {
               ? (picked == null ? null : '$picked${folderLeaf(rel)}/')
               : rel;
           if (dest != null) widget.onFolderDone?.call(dest, folderLeaf(rel));
-          if (_all(r, assets.length)) widget.onItemDone?.call(_items[k].assetIds);
+          if (_all(r, full.length)) widget.onItemDone?.call(_items[k].assetIds);
         }
+        await count(r);
         log.add('$label: $r');
         results.add((label, r, assets.length));
         if (!mounted) return null;
@@ -218,7 +254,8 @@ class _PlanPageState extends State<PlanPage> {
             : 'Pictures/${widget.organizer.appFolder}/${seg.join('/')}/';
         if (dest != null) widget.onFolderDone?.call(dest, seg.last);
       }
-      if (_all(r, assets.length)) widget.onItemDone?.call(_items[k].assetIds); // 일부만 됐으면 다시 셀 수 있게 둔다
+      await count(r);
+      if (_all(r, full.length)) widget.onItemDone?.call(_items[k].assetIds); // 일부만 됐으면 다시 셀 수 있게 둔다
       log.add('${seg.join('/')}: $r');
       results.add((_label(_items[k], seg), r, assets.length));
       if (!mounted) return null;

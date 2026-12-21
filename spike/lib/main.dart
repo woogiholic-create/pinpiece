@@ -21,6 +21,9 @@ import 'plan/folder_plan.dart';
 import 'plan/loose_review_page.dart';
 import 'plan/pin_place_page.dart';
 import 'storage/rename_page.dart';
+import 'billing/paywall.dart';
+import 'billing/play_billing.dart';
+import 'billing/quota.dart';
 import 'plan/plan_page.dart';
 import 'l10n/gen/app_localizations.dart';
 import 'scan/album_picker_page.dart';
@@ -194,6 +197,12 @@ abstract class ScanPageTestApi {
 
   /// 앨범 고르기 화면 열기(정리된 앨범 테두리 캡처용).
   Future<void> pickAlbums();
+
+  /// 무료 개수·쿠폰·평생이용권(시험에서 값을 바꾼다).
+  Quota get quota;
+
+  /// 이용권 창 열기([need] 0 이면 설정에서 여는 것과 같다).
+  Future<PaywallChoice> openPaywall({int need = 0});
 }
 
 class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver implements ScanPageTestApi {
@@ -252,6 +261,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   @override
   Future<void> pickAlbums() => _pickAlbums();
+  @override
+  Quota get quota => _quota;
+  @override
+  Future<PaywallChoice> openPaywall({int need = 0}) => showPaywall(context, quota: _quota, store: _store, need: need);
 
   @override
   Future<int> showSnapshotMs() async {
@@ -287,6 +300,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   List<Visit> _visits = [];
   Map<String, Suggestion> _suggestions = {};
   List<LooseBatch> _batches = []; // 위치 없는 사진 묶음(함께 받거나 연달아 찍은 것)
+  Quota _quota = Quota();
+  StreamSubscription<PurchaseState>? _purchaseSub;
   AppStore? _store;
   int _done = 0;
   int _total = 0;
@@ -352,6 +367,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _purchaseSub?.cancel();
     super.dispose();
   }
 
@@ -422,9 +438,32 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     }
   }
 
+  /// 평생이용권을 플레이에서 확인한다(다시 깔았을 때 되살리고, 환불됐으면 거둔다).
+  /// 나중에 끝나는 결제(편의점 결제 등)도 여기서 받는다.
+  Future<void> _checkLifetime() async {
+    _purchaseSub ??= PlayBilling.instance.purchases.listen((st) async {
+      if (st == PurchaseState.purchased && !_quota.owned) {
+        _quota.owned = true;
+        await _quota.save(_store);
+        if (mounted) setState(() {});
+      }
+    });
+    final st = await PlayBilling.instance.owned();
+    if (st == null) return; // 플레이에 연결 못 함: 저장된 값 그대로
+    final own = st == PurchaseState.purchased;
+    if (own != _quota.owned && st != PurchaseState.pending) {
+      _quota.owned = own;
+      await _quota.save(_store);
+      _addLog('lifetime ${own ? 'restored' : 'not owned'}');
+      if (mounted) setState(() {});
+    }
+  }
+
   Future<void> _init() async {
     final s = await AppStore.open();
     _store = s;
+    _quota = await Quota.load(s);
+    unawaited(_checkLifetime());
     lookNotifier.value = lookById(await s.setting('look'));
     // 기본 색이 핑크에서 보라(앱 아이콘 핀 색)로 바뀌었다. 예전 기본(핑크)을 쓰던 사람도 한 번만 보라로 옮긴다.
     if (await s.setting('skin_purple_default') == null) {
@@ -1675,6 +1714,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           onFolderDone: (rel, name) => done[normRel(rel)] = name,
           onItemDone: ran.addAll,
           onUndone: () => undone = true,
+          quota: _quota,
         ),
       ),
     );
@@ -1782,6 +1822,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                     await _loadLastJournal();
                   },
                 ),
+              ListTile(
+                key: const ValueKey('settings-pass'),
+                leading: const Icon(Icons.all_inclusive),
+                title: Text(l.quotaTitle),
+                subtitle: Text(_quota.owned
+                    ? l.lifetimeOwned
+                    : [l.quotaUsage(_quota.limit, _quota.used), if (_quota.bonus > 0) l.quotaCouponIncluded(_quota.bonus)]
+                        .join(' · ')),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  await showPaywall(c, quota: _quota, store: _store);
+                  setSheet(() {});
+                },
+              ),
               SwitchListTile(
                 secondary: const Icon(Icons.home_outlined),
                 title: Text(l.includeHome),

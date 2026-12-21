@@ -13,6 +13,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:spike/billing/paywall.dart';
+import 'package:spike/billing/play_billing.dart';
+import 'package:spike/billing/quota.dart';
 import 'package:spike/clues/batches.dart';
 import 'package:spike/l10n/gen/app_localizations.dart';
 import 'package:spike/main.dart';
@@ -548,6 +551,61 @@ void main() {
       Navigator.of(t.element(orgBadge.first)).pop();
       await _settle(t);
       await api.setMode(UiMode.view);
+      await _settle(t);
+    }
+
+    // 이용권: 정리한 수가 세졌는지, 무료 수가 모자랄 때 창(정가 줄긋기·할인가·쿠폰·남은 수만 정리), 쿠폰, 구매(가짜 결제).
+    {
+      final q = api.quota;
+      _report('quota after organize: used ${q.used}, limit ${q.limit}, owned ${q.owned}');
+      if (q.used <= 0) failed.add('정리한 수가 세지지 않음');
+      final realBilling = PlayBilling.instance;
+      final saved = (q.used, q.bonus, q.owned);
+      PlayBilling.instance = FakePlayBilling(
+          offer: const LifetimeOffer(
+              price: '₩1,400', priceMicros: 1400000000, fullPrice: '₩7,000', fullPriceMicros: 7000000000, offerToken: 't'));
+      q
+        ..used = freePhotoLimit - 5
+        ..bonus = 0
+        ..owned = false;
+      final r1 = api.openPaywall(need: 30);
+      await _wait(t, () => find.byKey(const ValueKey('lifetime-price')).evaluate().isNotEmpty,
+          timeout: const Duration(seconds: 20), what: '이용권 창');
+      await _settle(t);
+      _noUiError(t, 'paywall');
+      String txt(String k) => (find.byKey(ValueKey(k)).evaluate().first.widget as Text).data ?? '';
+      final partial = find.byKey(const ValueKey('paywall-partial'));
+      _report('paywall: full ${txt('lifetime-full-price')}, price ${txt('lifetime-price')}, '
+          'promo ${find.byKey(const ValueKey('lifetime-promo')).evaluate().length}, partial ${partial.evaluate().length}, '
+          'coupon ${find.byKey(const ValueKey('coupon-field')).evaluate().length}');
+      if (l.localeName.startsWith('ko')) await _settle(t, const Duration(seconds: 16));
+      await t.enterText(find.byKey(const ValueKey('coupon-field')), 'WRONG');
+      await _tapText(t, find.byKey(const ValueKey('coupon-apply')), '틀린 쿠폰');
+      await _settle(t);
+      final wrong = txt('paywall-msg');
+      await t.enterText(find.byKey(const ValueKey('coupon-field')), 'pinpiece1000');
+      await _tapText(t, find.byKey(const ValueKey('coupon-apply')), '쿠폰 넣기');
+      final choice = await r1.timeout(const Duration(seconds: 10));
+      await _settle(t);
+      _report('coupon: wrong "$wrong", then ${choice.name}, bonus ${q.bonus}, remaining ${q.remaining}');
+      if (q.bonus != couponBonus || choice != PaywallChoice.all) failed.add('쿠폰 적용 안 됨');
+      // 설정에서 여는 창으로 평생이용권 사기(가짜 결제).
+      final r2 = api.openPaywall();
+      await _wait(t, () => find.byKey(const ValueKey('lifetime-buy')).evaluate().isNotEmpty,
+          timeout: const Duration(seconds: 20), what: '이용권 창 2');
+      await _settle(t);
+      await _tapText(t, find.byKey(const ValueKey('lifetime-buy')), '평생이용권 사기');
+      final c2 = await r2.timeout(const Duration(seconds: 10));
+      await _settle(t, const Duration(seconds: 2));
+      _report('lifetime buy: ${c2.name}, owned ${q.owned}, remaining ${q.remaining}');
+      if (!q.owned) failed.add('평생이용권 구매가 반영 안 됨');
+      ScaffoldMessenger.of(t.element(find.byType(ScanPage))).hideCurrentSnackBar();
+      q
+        ..used = saved.$1
+        ..bonus = saved.$2
+        ..owned = saved.$3;
+      await q.save(await AppStore.open());
+      PlayBilling.instance = realBilling;
       await _settle(t);
     }
 

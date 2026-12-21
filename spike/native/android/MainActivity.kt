@@ -34,6 +34,7 @@ class MainActivity : FlutterActivity() {
     private var consentStarted = 0L
     private var consentCount = 0
     private var lastConsent = ""
+    private var billing: PlayBilling? = null
 
     companion object {
         private const val CHANNEL = "pinpiece/storage"
@@ -49,6 +50,8 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result -> handle(call, result) }
+        // 구글 플레이 결제(평생이용권). PlayBilling.kt
+        billing = PlayBilling(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {

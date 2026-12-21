@@ -239,6 +239,24 @@ def patch_signing():
         return
 
 
+def patch_billing():
+    """구글 플레이 결제 라이브러리(PlayBilling.kt 가 쓴다). 일회성 상품의 할인 혜택(정가·할인가)은 8.0 부터."""
+    for name in ("build.gradle.kts", "build.gradle"):
+        path = os.path.join(SPIKE, "android", "app", name)
+        if not os.path.exists(path):
+            continue
+        s = open(path, encoding="utf-8").read()
+        if "com.android.billingclient" in s:
+            return
+        line = 'implementation("com.android.billingclient:billing:8.0.0")' if name.endswith("kts") \
+            else "implementation 'com.android.billingclient:billing:8.0.0'"
+        s = s.rstrip() + "\n\ndependencies {\n    " + line + "\n}\n"
+        open(path, "w", encoding="utf-8").write(s)
+        print(f"결제 라이브러리: billing 8.0.0 ({name})")
+        return
+    sys.exit("android/app/build.gradle 을 찾지 못했어요.")
+
+
 def patch_min_sdk():
     for name in ("build.gradle.kts", "build.gradle"):
         path = os.path.join(SPIKE, "android", "app", name)
@@ -298,6 +316,8 @@ def main():
     kt_dir = os.path.join(SPIKE, "android", "app", "src", "main", "kotlin", "dev", "pinpiece", "spike")
     os.makedirs(kt_dir, exist_ok=True)
     shutil.copy(os.path.join(SPIKE, "native", "android", "MainActivity.kt"), os.path.join(kt_dir, "MainActivity.kt"))
+    shutil.copy(os.path.join(SPIKE, "native", "android", "PlayBilling.kt"), os.path.join(kt_dir, "PlayBilling.kt"))
+    patch_billing()
     patch_manifest()
     copy_icons()
     patch_min_sdk()
