@@ -125,3 +125,22 @@ List<VisitSummary> exampleVisits({String lang = 'ko'}) {
         cityCounts: {n[1]: 19}),
   ];
 }
+
+/// 폴더 이름에 실제로 들어가는 나라·도시 이름(긴 이름을 줄일지 물을 후보).
+/// 나라는 '나라' 조각이나 나라 폴더가 있을 때, 또는 다른 조각이 비어 나라 이름으로 채울 때만 들어간다.
+/// 도시는 '도시' 조각이나 '나라 > 도시' 폴더가 있을 때만 들어간다.
+Set<String> shortNameCandidates(FolderPattern pattern, List<VisitSummary> visits, {bool citySub = false}) {
+  final parts = pattern.parts;
+  final out = <String>{};
+  for (final v in visits) {
+    final cities = v.cityCounts.isEmpty ? const [''] : v.cityCounts.keys;
+    for (final city in cities) {
+      final hasCity = city.trim().isNotEmpty;
+      // folderSegments 와 같은 규칙: 날짜나 (아는) 도시가 없으면 나라 이름으로 채운다.
+      final filler = !parts.any((p) => p == FolderPart.date || (p == FolderPart.city && hasCity));
+      if (parts.contains(FolderPart.country) || pattern.countryParent || filler) out.add(v.country);
+      if (hasCity && (parts.contains(FolderPart.city) || citySub)) out.add(city);
+    }
+  }
+  return out;
+}

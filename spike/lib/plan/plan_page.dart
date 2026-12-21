@@ -26,6 +26,8 @@ class PlanPage extends StatefulWidget {
     required this.store,
     required this.assetById,
     this.onFolderDone,
+    this.onItemDone,
+    this.onUndone,
   });
 
   final List<PlanItem> items;
@@ -35,6 +37,12 @@ class PlanPage extends StatefulWidget {
 
   /// 사진이 들어간 폴더마다 불린다(갤러리 경로, 폴더 이름). 앱이 읽을 "내 폴더"에 넣는 데 쓴다.
   final void Function(String rel, String name)? onFolderDone;
+
+  /// 정리가 끝난 묶음의 사진·동영상 id. 앱이 '이대로 정리 실행' 숫자에서 빼는 데 쓴다.
+  final void Function(List<String> ids)? onItemDone;
+
+  /// 결과 창에서 바로 되돌렸을 때.
+  final VoidCallback? onUndone;
 
   /// 사용자가 고친 이름을 저장해 둔 값으로 되살린다(원래 경로 → 고친 경로).
   static Future<void> applySavedNames(AppStore? store, List<PlanItem> items) async {
@@ -147,6 +155,7 @@ class _PlanPageState extends State<PlanPage> {
     if (!mounted) return;
     if (undo && journal != null) {
       await undoJournal(context, JournalStore(widget.store!), journal);
+      widget.onUndone?.call();
       if (!mounted) return;
     }
     Navigator.pop(context, log);
@@ -181,6 +190,7 @@ class _PlanPageState extends State<PlanPage> {
               ? (picked == null ? null : '$picked${folderLeaf(rel)}/')
               : rel;
           if (dest != null) widget.onFolderDone?.call(dest, folderLeaf(rel));
+          if (_all(r, assets.length)) widget.onItemDone?.call(_items[k].assetIds);
         }
         log.add('$label: $r');
         results.add((label, r, assets.length));
@@ -208,6 +218,7 @@ class _PlanPageState extends State<PlanPage> {
             : 'Pictures/${widget.organizer.appFolder}/${seg.join('/')}/';
         if (dest != null) widget.onFolderDone?.call(dest, seg.last);
       }
+      if (_all(r, assets.length)) widget.onItemDone?.call(_items[k].assetIds); // 일부만 됐으면 다시 셀 수 있게 둔다
       log.add('${seg.join('/')}: $r');
       results.add((_label(_items[k], seg), r, assets.length));
       if (!mounted) return null;
@@ -218,6 +229,12 @@ class _PlanPageState extends State<PlanPage> {
   }
 
   /// 한 장이라도 들어갔는지('moved 3', 'copied 2/5', 'album 4').
+  /// 묶음의 사진·동영상이 모두 들어갔는지.
+  static bool _all(String r, int n) {
+    final m = RegExp(r'^(moved|copied|album) (\d+)').firstMatch(r);
+    return m != null && int.parse(m.group(2)!) >= n;
+  }
+
   static bool _ok(String r) {
     final m = RegExp(r'^(moved|copied|album) (\d+)').firstMatch(r);
     return m != null && int.parse(m.group(2)!) > 0;

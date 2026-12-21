@@ -270,6 +270,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   LooseConfirm _looseConfirm = LooseConfirm.batch; // 위치 없는 사진 확인 방식
   List<ViewTrip>? _viewCache;
   List<String>? _pickedPhotos; // '사진 고르기'로 고른 사진만 정리할 때
+  final Set<String> _organizedIds = {}; // 이번에 정리를 마친 사진·동영상(다시 세지 않는다). 새로 고르거나 되돌리면 비운다.
   bool _manageMedia = false;
   // 전체 스캔 대신 기본은 지난 1달. 앨범과 기간을 골라 필요한 사진만 불러온다.
   PeriodPreset _preset = PeriodPreset.lastMonth;
@@ -615,6 +616,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     setState(() {
       _albums = r;
       _pickedPhotos = null;
+      _organizedIds.clear();
     });
     await _store?.setSetting('scan_albums', jsonEncode(r.names));
     await _rememberAlbums(r.names);
@@ -726,7 +728,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       MaterialPageRoute(builder: (_) => PhotoPickerPage(initial: _pickedPhotos ?? const [])),
     );
     if (r == null || r.isEmpty) return;
-    setState(() => _pickedPhotos = r);
+    setState(() {
+      _pickedPhotos = r;
+      _organizedIds.clear();
+    });
     await _scan();
   }
 
@@ -773,10 +778,16 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     if (mounted) setState(() => _lastJournal = j);
   }
 
+  /// 되돌리면 사진이 원래 폴더로 돌아가므로 다시 정리할 수 있게 센다.
+  Future<void> _afterUndo() async {
+    setState(_organizedIds.clear);
+    await _refreshPhotos();
+  }
+
   Future<void> _undoLast() async {
     final s = _store, j = _lastJournal;
     if (s == null || j == null) return;
-    await undoJournal(context, JournalStore(s), j, onUndone: _refreshPhotos);
+    await undoJournal(context, JournalStore(s), j, onUndone: _afterUndo);
     await _loadLastJournal();
   }
 
@@ -1012,6 +1023,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     }
     // 정리를 요청한 폴더만 읽는다(갤러리 전체는 읽지 않음). 동영상도 함께(동영상 권한을 거절하면 사진만).
     final type = await mediaTypeAllowed(ask: true);
+    _addLog('media ${type == RequestType.common ? 'photos+videos' : 'photos only (video permission off)'}');
     var paths = _albums.isAll
         ? <AssetPathEntity>[]
         : await PhotoManager.getAssetPathList(type: type, hasAll: false, filterOption: filter);
@@ -1076,7 +1088,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     await _regroup();
     unawaited(_loadFolderStamps());
     _addLog('scan ${_items.length} photos in ${sw.elapsedMilliseconds}ms, '
-        'visits ${_visits.length}, suggestions ${_suggestions.length}, include home $_includeHome');
+        'visits ${_visits.length}, suggestions ${_suggestions.length}, include home $_includeHome, '
+        'videos ${_items.where((x) => x.asset.type == AssetType.video).length}');
     setState(() => _busy = false);
   }
 
@@ -1187,6 +1200,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       final byCity = <String, List<String>>{};
       for (final p in v.photos) {
         if (_viewOnly.contains(_albumOf[p.id])) continue; // 지도에만 쓰는 내 폴더 사진은 정리하지 않는다
+        if (_organizedIds.contains(p.id)) continue; // 방금 정리를 마친 사진·동영상
         byCity.putIfAbsent(p.city ?? '', () => []).add(p.id);
       }
       byCity.forEach((city, ids) {
@@ -1213,6 +1227,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final all = _summaries();
     final out = <LooseEntry>[];
     for (final b in _batches) {
+      if (b.ids.every(_organizedIds.contains)) continue; // 방금 정리를 마친 묶음
       final first = b.visit == null ? null : _visits.indexOf(b.visit!);
       final seen = <String>{};
       final opts = <LooseOption>[];
@@ -1396,9 +1411,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           'photos ${loose.fold<int>(0, (n, x) => n + x.count)}');
     }
     // 나라·도시 이름이 너무 길면(예: United States of America) 줄인 이름을 쓸지 먼저 고르게 한다.
-    final names = <String>{
-      for (final v in _summaries()) ...[v.country, ...v.cityCounts.keys],
-    };
+    // 폴더 이름에 들어가는 조각만 묻는다(나라를 안 쓰면 나라 이름은, 도시를 안 쓰면 도시 이름은 묻지 않는다).
+    final names = shortNameCandidates(_pattern, _summaries(), citySub: _citySub);
     if (await askShortNames(context, _store, names)) {
       _viewCache = null;
       _addLog('short names ${folderShortNames.length}');
@@ -1408,6 +1422,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     await PlanPage.applySavedNames(_store, items);
     if (!mounted) return;
     final done = <String, String>{}; // 정리가 끝난 폴더(경로 → 이름)
+    final ran = <String>[]; // 정리를 마친 사진·동영상 id
+    var undone = false; // 결과 창에서 바로 되돌렸으면 세지 않는다
     final log = await Navigator.push<List<String>>(
       context,
       MaterialPageRoute(
@@ -1417,6 +1433,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           store: _store,
           assetById: (id) => _byId(id).asset,
           onFolderDone: (rel, name) => done[normRel(rel)] = name,
+          onItemDone: ran.addAll,
+          onUndone: () => undone = true,
         ),
       ),
     );
@@ -1424,6 +1442,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       _addLog(line);
     }
     await _loadLastJournal(); // 결과 창에서 되돌렸으면 홈의 '최근 정리 되돌리기'도 바뀐다
+    if (mounted) {
+      // 정리를 마친 사진은 '이대로 정리 실행' 숫자에서 뺀다(모두 끝났으면 0).
+      setState(() => undone ? _organizedIds.clear() : _organizedIds.addAll(ran));
+      _addLog('organized ${ran.length}${undone ? ' (undone)' : ''}, left ${_planItems().length}');
+    }
     if (done.isNotEmpty) {
       // 정리가 끝난 폴더를 앱이 읽는 내 폴더에 넣는다(iOS 는 앨범 이름으로 찾는다).
       final mf = await _folders();
@@ -1498,7 +1521,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                     await Navigator.push(
                       context,
                       MaterialPageRoute(
-                          builder: (_) => UndoPage(store: JournalStore(_store!), onUndone: _refreshPhotos)),
+                          builder: (_) => UndoPage(store: JournalStore(_store!), onUndone: _afterUndo)),
                     );
                     await _loadLastJournal();
                   },
@@ -2878,7 +2901,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   Widget _rulesRow(AppLocalizations l) {
     final entries = planFolders(_pattern, _mockVisits(), citySub: _citySub);
     final sample = entries.isEmpty ? '' : entries.first.segments.join('/');
-    return Material(
+    final row = Material(
       color: Pin.card,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: Pin.glassLine)),
       child: InkWell(
@@ -2904,6 +2927,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         ),
       ),
     );
+    // 폴더 이름 조각(날짜·국기·나라·도시)을 여기서 바로 켜고 끈다. 자세한 미리보기는 줄을 눌러 본다.
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      row,
+      const SizedBox(height: 10),
+      _partChips(l, () => setState(() {})),
+    ]);
   }
 
   /// 샘플 보기: 예시 여행이 지금 규칙으로 어떻게 정리되는지.
@@ -2928,9 +2957,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
 
   /// 폴더 이름 조각 고르기 카드(폴더 구성 화면과 넓은 화면 왼쪽 칸에서 같이 쓴다).
-  Widget _rulesCard(BuildContext c, AppLocalizations l, VoidCallback refresh) {
+  /// 폴더 이름 조각 칩. 누르면 맨 뒤에 붙고, 다시 누르면 빠진다. 칩 안 숫자는 이름에 들어가는 순서.
+  Widget _partChips(AppLocalizations l, VoidCallback refresh) {
     final parts = _pattern.parts;
-    final entries = planFolders(_pattern, _mockVisits(), citySub: _citySub);
     // 이름 조각마다 다른 파스텔 색(날짜=스킨 색, 국기=민트, 나라=하늘, 도시=베이지).
     Color partColor(FolderPart p) => switch (p) {
           FolderPart.date => Pin.accent,
@@ -2938,6 +2967,34 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           FolderPart.country => Pin.blueChip,
           FolderPart.city => const Color(0xFFD9B98F),
         };
+    return Wrap(spacing: 8, runSpacing: 10, children: [
+      for (final p in FolderPart.values)
+        PillChip(
+          key: Key('part-${p.name}'),
+          label: _partLabel(p, l),
+          selected: parts.contains(p),
+          color: partColor(p),
+          outline: false,
+          leading: parts.contains(p)
+              ? Container(
+                  width: 24,
+                  height: 24,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                  child: Text('${parts.indexOf(p) + 1}',
+                      style: TextStyle(color: partColor(p), fontWeight: FontWeight.w800, fontSize: 12.5)),
+                )
+              : null,
+          onTap: () {
+            _togglePart(p);
+            refresh();
+          },
+        ),
+    ]);
+  }
+
+  Widget _rulesCard(BuildContext c, AppLocalizations l, VoidCallback refresh) {
+    final entries = planFolders(_pattern, _mockVisits(), citySub: _citySub);
     return DashedCard(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -2966,29 +3023,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           const SizedBox(height: 6),
           Text(l.styleBuildHint, style: TextStyle(color: Pin.sub, fontSize: 13, height: 1.45)),
           const SizedBox(height: 14),
-          Wrap(spacing: 8, runSpacing: 10, children: [
-            for (final p in FolderPart.values)
-              PillChip(
-                label: _partLabel(p, l),
-                selected: parts.contains(p),
-                color: partColor(p),
-                outline: false,
-                leading: parts.contains(p)
-                    ? Container(
-                        width: 24,
-                        height: 24,
-                        alignment: Alignment.center,
-                        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                        child: Text('${parts.indexOf(p) + 1}',
-                            style: TextStyle(color: partColor(p), fontWeight: FontWeight.w800, fontSize: 12.5)),
-                      )
-                    : null,
-                onTap: () {
-                  _togglePart(p);
-                  refresh();
-                },
-              ),
-          ]),
+          _partChips(l, refresh),
           const SizedBox(height: 18),
           GalleryTiles(
             title: _visits.isEmpty ? l.styleExampleCaption : l.galleryLooks,

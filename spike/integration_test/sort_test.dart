@@ -279,6 +279,13 @@ void main() {
     for (final line in api.log.take(12).toList().reversed) {
       _report('log $line');
     }
+    // 정리를 마친 뒤에는 '이대로 정리 실행' 숫자가 남지 않아야 한다(정리한 사진은 다시 세지 않는다).
+    final runLabels = [
+      for (final w in find.byType(Text).evaluate().map((e) => e.widget as Text))
+        if ((w.data ?? '').startsWith(l.runOrganize)) w.data!
+    ];
+    _report('run button after organize: ${runLabels.join(' | ')}, part chips ${find.byKey(const Key('part-city')).evaluate().length}');
+    expect(runLabels.where((x) => x != l.runOrganize), isEmpty, reason: '정리 뒤 실행 버튼 숫자가 남음: $runLabels');
 
     _unhookUiErrors();
 

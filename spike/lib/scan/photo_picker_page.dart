@@ -4,9 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../l10n/gen/app_localizations.dart';
+import '../storage/media_access.dart';
 import '../storage/media_filter.dart';
 
-/// 사진을 한 장씩 골라 그 사진만 정리한다. 최근 사진부터 갤러리처럼 보여 준다.
+/// 사진·동영상을 한 장씩 골라 그것만 정리한다. 최근 사진부터 갤러리처럼 보여 준다.
 /// 고른 사진의 id 목록을 돌려준다(취소하면 null).
 class PhotoPickerPage extends StatefulWidget {
   const PhotoPickerPage({super.key, this.initial = const []});
@@ -37,7 +38,8 @@ class _PhotoPickerPageState extends State<PhotoPickerPage> {
   }
 
   Future<void> _init() async {
-    final paths = await PhotoManager.getAssetPathList(type: RequestType.image, onlyAll: true, filterOption: allMediaFilter());
+    // 동영상도 사진과 함께 고를 수 있게(동영상 권한이 없으면 사진만).
+    final paths = await PhotoManager.getAssetPathList(type: await mediaTypeAllowed(), onlyAll: true, filterOption: allMediaFilter());
     if (paths.isNotEmpty) {
       _all = paths.first;
       _count = await _all!.assetCountAsync;
@@ -138,6 +140,13 @@ class _PhotoPickerPageState extends State<PhotoPickerPage> {
                                 : Image.memory(s.data!, fit: BoxFit.cover, gaplessPlayback: true),
                           ),
                         ),
+                        if (a.type == AssetType.video)
+                          const Positioned(
+                            left: 6,
+                            bottom: 5,
+                            child: Icon(Icons.play_circle_fill, size: 20, color: Colors.white,
+                                shadows: [Shadow(color: Colors.black54, blurRadius: 4)]),
+                          ),
                         if (on)
                           DecoratedBox(
                             decoration: BoxDecoration(
