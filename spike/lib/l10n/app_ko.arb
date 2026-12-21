@@ -444,5 +444,11 @@
   "planOther": "다른 방식",
   "planOtherHide": "접기",
   "homeUndoTitle": "최근 정리 되돌리기",
-  "skinPurple": "보라 (기본)"
+  "skinPurple": "보라 (기본)",
+  "sortGuideTitle": "정리하기 전에",
+  "sortGuideBody": "사진에 GPS가 잘못 기록됐거나, 위치가 없어 앱이 날짜로 추정한 사진은 올바른 폴더에 들어가지 않을 수 있어요. 정리한 뒤 한 번 확인해 주세요. 잘못 들어갔으면 '되돌리기'로 원래 자리로 돌릴 수 있어요.",
+  "sortGuideHide": "다시 보지 않기",
+  "sortGuideGo": "정리 계속",
+  "looseSameFolder": "같은 폴더에 넣기",
+  "looseSameFolderWhy": "같은 앨범 사진이 들어가는 폴더"
 }

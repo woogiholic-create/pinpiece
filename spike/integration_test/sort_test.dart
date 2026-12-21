@@ -229,6 +229,11 @@ void main() {
     await api.setMode(UiMode.organize);
     await _settle(t);
     unawaited(api.openPlan());
+    // 정리 전 안내 창(GPS가 틀리거나 추정한 사진은 잘못 들어갈 수 있음)이 먼저 뜬다. 확인을 누른다.
+    await _wait(t, () => find.byKey(const ValueKey('sort-guide-ok')).evaluate().isNotEmpty,
+        timeout: const Duration(seconds: 30), what: '정리 전 안내 창');
+    _report('sort guide shown');
+    await _tapText(t, find.byKey(const ValueKey('sort-guide-ok')), '안내 확인');
     await _wait(
       t,
       () => find.byType(LooseReviewPage).evaluate().isNotEmpty || find.byType(PlanPage).evaluate().isNotEmpty,
@@ -375,6 +380,25 @@ void main() {
       _report('refresh button ok');
     } else {
       failed.add('사진 새로고침: 돌아오자 저절로 읽음 $readOnReturn, 버튼 뒤 새 사진 ${hasNew()}');
+    }
+
+    // 7-1) 정리를 마친 폴더를 다시 고르고 새 폴더를 하나 더 고르면, '이대로 정리 실행' 숫자는 새로 정리할 폴더 수(1)만.
+    final doneFolder = sorted.isEmpty ? '' : _trim(sorted.first);
+    if (doneFolder.isNotEmpty) {
+      await api.setMode(UiMode.organize);
+      await api.useFolders({doneFolder, 'Pictures/e2e_more'});
+      await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 3), what: '정리한 폴더 + 새 폴더 스캔');
+      await _settle(t);
+      final again = [
+        for (final w in find.byType(Text).evaluate().map((e) => e.widget as Text))
+          if ((w.data ?? '').startsWith(l.runOrganize)) w.data!
+      ];
+      _report('picked sorted $doneFolder + new folder: ${again.join(' | ')}');
+      if (!again.contains(l.runOrganizeN(1))) failed.add('정리한 폴더를 다시 고르면 실행 숫자가 1이 아님: $again');
+      await api.useFolders(dirs);
+      await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 3), what: '처음 고른 폴더로 되돌리기');
+      await api.setMode(UiMode.view);
+      await _settle(t);
     }
 
     // 8) 같은 폴더로 두 번 복사하면 두 번째는 새 사본을 만들지 않는다. 그리고 정리 되돌리기.

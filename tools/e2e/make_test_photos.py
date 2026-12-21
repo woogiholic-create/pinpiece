@@ -195,6 +195,11 @@ def main():
             add(cam, f"IMG_{ymd(t)}.jpg", t, "stay", "집(국내) GPS 사진", gps=NEWYORK)
         else:
             add(cam, f"IMG_{ymd(t)}.jpg", t, US, "미국 GPS 사진(집이 한국이라 해외 여행)", gps=NEWYORK)
+    # 처음엔 고르지 않는 다른 폴더의 파리 GPS 사진(25일 전): 정리를 마친 뒤 '정리한 폴더 + 이 폴더'를 고르면
+    # '이대로 정리 실행'은 새로 정리할 폴더 1개만 세야 한다(정리한 폴더는 세지 않음). 결과 목록에는 넣지 않는다.
+    t = day(25, 11)
+    make(os.path.join(files, "Pictures/e2e_more", f"IMG_{ymd(t)}_more.jpg"), t, label="more", gps=PARIS)
+
     # 두 여행 사이에 내려받은 위치 없는 그림 → 어느 여행인지 모르니 그대로
     t = day(12, 18)
     add("Download", "flyer_sale.jpg", t, "stay", "다운로드한 위치 없는 그림(여행과 무관)")

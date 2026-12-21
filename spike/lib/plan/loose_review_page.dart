@@ -13,7 +13,12 @@ enum LooseConfirm { batch, each }
 /// 넣을 수 있는 곳 하나: 만들 폴더(경로 조각)와 화면에 보여 줄 이름.
 class LooseOption {
   const LooseOption(
-      {required this.segments, required this.flag, required this.start, this.pinned = false, this.targetRel});
+      {required this.segments,
+      required this.flag,
+      required this.start,
+      this.pinned = false,
+      this.targetRel,
+      this.sameFolder = false});
   final List<String> segments;
   final String flag;
 
@@ -25,6 +30,9 @@ class LooseOption {
 
   /// 이미 있는 내 폴더(예: 'DCIM/나트랑/')에 넣을 때. 이때는 앱 폴더 아래에 새로 만들지 않는다.
   final String? targetRel;
+
+  /// 어느 여행인지 모를 때: 같은 앨범(또는 함께 고른 사진)의 다른 사진이 들어가는 폴더.
+  final bool sameFolder;
 
   String get label => targetRel != null ? targetRel!.replaceAll(RegExp(r'/+$'), '') : segments.join('/');
 }
@@ -114,6 +122,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
   String _reason(LooseEntry x, AppLocalizations l) {
     if (x.picked?.targetRel != null) return l.looseMyFolderTitle;
     if (x.picked?.pinned ?? false) return l.loosePinned;
+    if (x.picked?.sameFolder ?? false) return [l.looseSameFolderWhy, if (x.received) l.looseReceived].join(' · ');
     return [
       switch (x.reason) {
         BatchReason.matched => '${l.looseEstimated} · ${switch (x.detail) {
@@ -322,7 +331,7 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
               value: x.on && x.picked != null,
               onChanged: (v) async {
                 if (x.picked == null) {
-                  await _pin(x);
+                  await _change(x, l);
                 } else {
                   setState(() => x.on = v ?? false);
                 }
@@ -459,24 +468,19 @@ class _LooseReviewPageState extends State<LooseReviewPage> {
                   style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Pin.accentDeep)),
             ),
           const SizedBox(height: 12),
-          if (p != null)
+          // 어느 여행인지 모르면 지도에서 고르지 않고 같은 폴더에 넣는다(같은 폴더를 모르면 다른 폴더·건너뛰기만).
+          if (p != null) ...[
             PinButton(
-              icon: Icons.check_rounded,
-              label: l.looseAdd,
+              key: const Key('loose-add'),
+              icon: p.sameFolder ? Icons.folder_rounded : Icons.check_rounded,
+              label: p.sameFolder ? l.looseSameFolder : l.looseAdd,
               onPressed: () {
                 x.on = true;
                 next();
               },
-            )
-          else
-            PinButton(
-              icon: Icons.add_location_alt_rounded,
-              label: l.loosePickOnMap,
-              onPressed: () async {
-                if (await _pin(x)) next();
-              },
             ),
-          const SizedBox(height: 10),
+            const SizedBox(height: 10),
+          ],
           Row(children: [
             Expanded(
               child: DashedButton(

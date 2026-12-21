@@ -1201,6 +1201,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       for (final p in v.photos) {
         if (_viewOnly.contains(_albumOf[p.id])) continue; // 지도에만 쓰는 내 폴더 사진은 정리하지 않는다
         if (_organizedIds.contains(p.id)) continue; // 방금 정리를 마친 사진·동영상
+        if (_alreadySorted(p.id)) continue; // 이미 정리된 여행 폴더 안의 사진(다시 고른 정리된 폴더 등)
         byCity.putIfAbsent(p.city ?? '', () => []).add(p.id);
       }
       byCity.forEach((city, ids) {
@@ -1227,7 +1228,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final all = _summaries();
     final out = <LooseEntry>[];
     for (final b in _batches) {
-      if (b.ids.every(_organizedIds.contains)) continue; // 방금 정리를 마친 묶음
+      if (b.ids.every((id) => _organizedIds.contains(id) || _alreadySorted(id))) continue; // 이미 정리된 묶음
       final first = b.visit == null ? null : _visits.indexOf(b.visit!);
       final seen = <String>{};
       final opts = <LooseOption>[];
@@ -1255,9 +1256,51 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         received: b.received,
         options: opts,
       ));
+      // 어느 여행인지 모르는 묶음: 같은 앨범의 다른 사진이 들어가는 폴더를 맨 앞에 둔다.
+      final e = out.last;
+      if (e.picked == null) {
+        final same = _sameFolderFor(b.ids, all);
+        if (same != null) {
+          e.options
+            ..removeWhere((o) => o.label == same.label)
+            ..insert(0, same);
+          e.choice = 0; // 넣을지는 사용자가 고른다(한 번에 보기에서는 체크, 하나씩 보기에서는 '같은 폴더에 넣기')
+        }
+      }
     }
     out.sort((a, b) => a.start.compareTo(b.start));
     return out;
+  }
+
+  /// 같은 폴더: 이 사진들과 같은 앨범에서 온 위치 있는 사진이 가장 많이 들어가는 폴더.
+  /// 앨범을 모르거나(사진을 직접 고른 경우) 그 앨범에 위치 있는 사진이 없으면, 정리할 폴더가 하나뿐일 때 그 폴더.
+  LooseOption? _sameFolderFor(List<String> ids, List<VisitSummary> all) {
+    final albums = {for (final id in ids) _albumOf[id]}..remove(null);
+    final counts = <String, int>{};
+    final pick = <String, LooseOption>{};
+    final anyCounts = <String, int>{};
+    for (var i = 0; i < _visits.length; i++) {
+      final v = _visits[i];
+      for (final p in v.photos) {
+        if (_viewOnly.contains(_albumOf[p.id]) || _organizedIds.contains(p.id) || _alreadySorted(p.id)) continue;
+        final seg = segmentsFor(_pattern, all[i], p.city ?? '', all, citySub: _citySub);
+        final key = seg.join('/');
+        pick[key] ??= LooseOption(segments: seg, flag: flagEmoji(v.countryCode), start: v.start, sameFolder: true);
+        anyCounts[key] = (anyCounts[key] ?? 0) + 1;
+        if (albums.contains(_albumOf[p.id])) counts[key] = (counts[key] ?? 0) + 1;
+      }
+    }
+    final src = counts.isNotEmpty ? counts : (anyCounts.length == 1 ? anyCounts : const <String, int>{});
+    if (src.isEmpty) return null;
+    final best = src.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+    return pick[best];
+  }
+
+  /// 이미 앱 폴더(정리된 여행 폴더) 안에 있는 사진: 다시 정리할 대상으로 세지 않는다.
+  bool _alreadySorted(String id) {
+    if (!Platform.isAndroid) return false;
+    final rel = _byId(id).asset.relativePath ?? '';
+    return rel.startsWith('Pictures/${_organizer.appFolder}/');
   }
 
   /// 지도에서 핀을 꽂아 묶음을 넣을 곳을 만든다. 같은 나라 여행이 가까운 때에 있으면 그 여행 폴더로,
@@ -1388,7 +1431,44 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     await _store?.setSetting('loose_confirm', v.name);
   }
 
+  /// 정리 전 안내: GPS가 잘못 적힌 사진이나 앱이 날짜로 추정한 사진은 다른 폴더에 들어갈 수 있다.
+  /// '다시 보지 않기'를 고르기 전까지 정리할 때마다 띄운다. 계속하면 true.
+  Future<bool> _sortGuide() async {
+    if (await _store?.setting('sort_guide_hide') == '1') return true;
+    if (!mounted) return false;
+    final l = AppLocalizations.of(context);
+    var hide = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: Text(l.sortGuideTitle),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(l.sortGuideBody, style: const TextStyle(height: 1.5)),
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              key: const ValueKey('sort-guide-hide'),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              dense: true,
+              value: hide,
+              title: Text(l.sortGuideHide),
+              onChanged: (v) => set(() => hide = v ?? false),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(l.cancel)),
+            FilledButton(key: const ValueKey('sort-guide-ok'), onPressed: () => Navigator.pop(c, true), child: Text(l.sortGuideGo)),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && hide) await _store?.setSetting('sort_guide_hide', '1');
+    return ok == true;
+  }
+
   Future<void> _openPlan() async {
+    if (!await _sortGuide() || !mounted) return;
     // 먼저 위치 없는 사진을 날짜로 맞춘 결과를 확인받는다(설정에 따라 한 번에 / 사진마다).
     var loose = const <LooseEntry>[];
     final entries = _looseEntries();

@@ -901,5 +901,11 @@
   "planOther": "Other ways",
   "planOtherHide": "Hide",
   "homeUndoTitle": "Undo last organize",
-  "skinPurple": "Purple (default)"
+  "skinPurple": "Purple (default)",
+  "sortGuideTitle": "Before sorting",
+  "sortGuideBody": "Photos with a wrong GPS location, or photos without a location that the app placed by date, may end up in the wrong folder. Please check after sorting. If something went to the wrong place, you can move it back with Undo.",
+  "sortGuideHide": "Don't show again",
+  "sortGuideGo": "Continue",
+  "looseSameFolder": "Add to the same folder",
+  "looseSameFolderWhy": "Folder of the other photos from this album"
 }
