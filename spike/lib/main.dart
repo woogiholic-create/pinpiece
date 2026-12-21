@@ -184,11 +184,21 @@ abstract class ScanPageTestApi {
   /// 내 폴더에 경로를 바로 넣거나(없는 폴더가 빠지는지 보려고) 지도에 보이기를 바꾼다.
   Future<void> rememberFolder(String key);
   Future<void> setFolderShown(String key, bool shown);
+
+  /// 시작 속도 재기: 지난번 읽은 사진 정보 다시 쓰기를 켜고 끈다(끄면 예전처럼 사진마다 다시 읽음).
+  set scanCacheEnabled(bool v);
+  Future<void> clearScanCache();
+
+  /// 지난번 결과로 화면을 채우는 데 걸린 시간(ms, 앱을 켤 때와 같은 길). 보여 줄 게 없으면 -1.
+  Future<int> showSnapshotMs();
+
+  /// 앨범 고르기 화면 열기(정리된 앨범 테두리 캡처용).
+  Future<void> pickAlbums();
 }
 
 class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver implements ScanPageTestApi {
   @override
-  bool get busy => _busy;
+  bool get busy => _busy || _scanRunning;
   @override
   bool get scanned => _scanned;
   @override
@@ -227,6 +237,29 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   List<String> get folderStampNames => [for (final f in _folderStamps) f.name];
   @override
   Future<void> refreshPhotos() => _refreshPhotos();
+  @override
+  set scanCacheEnabled(bool v) {
+    _cacheOn = v;
+    CityDb.memoEnabled = v;
+    CityDb.clearMemo();
+  }
+
+  @override
+  Future<void> clearScanCache() async {
+    await _store?.clearScanCache();
+    CityDb.clearMemo();
+  }
+
+  @override
+  Future<void> pickAlbums() => _pickAlbums();
+
+  @override
+  Future<int> showSnapshotMs() async {
+    final sw = Stopwatch()..start();
+    final ok = await _showSnapshot();
+    return ok ? sw.elapsedMilliseconds : -1;
+  }
+
   @override
   Future<void> rememberFolder(String key) async {
     final mf = await _folders();
@@ -476,7 +509,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     final ps = await PhotoManager.getPermissionState(requestOption: option);
     if (!ps.hasAccess || !mounted) return;
     // 정리를 요청한 폴더와 내 폴더(정리한 폴더)만 읽는다. 둘 다 없으면 갤러리를 읽지 않는다.
-    await _scan();
+    // 지난번 결과가 있으면 그것부터 바로 보여 주고(기다림 없음), 갤러리에서 바뀐 것은 뒤에서 조용히 다시 읽어 고친다.
+    if (await _showSnapshot()) {
+      unawaited(_scan(quiet: true));
+    } else {
+      await _scan();
+    }
   }
 
   Future<void> _setMode(UiMode m) async {
@@ -597,16 +635,28 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     return ps.hasAccess;
   }
 
+  /// 정리한 폴더(앱 폴더 아래, 또는 정리로 사진을 넣은 내 폴더)의 앨범 id. 앨범 고르기에서 테두리로 보여 준다.
+  Future<Set<String>> _organizedAlbumIds() async {
+    if (!Platform.isAndroid) return {};
+    final done = <String>{...((jsonDecode(await _store?.setting('organized_folders') ?? '[]') as List).cast<String>())};
+    final live = await MyFolders.liveFolders();
+    return {
+      for (final e in live.entries)
+        if (e.key.startsWith('Pictures/${_organizer.appFolder}/') || done.contains(e.key)) e.value.id,
+    };
+  }
+
   /// 갤러리처럼 앨범을 골라 그 앨범만 불러온다.
   Future<void> _pickAlbums() async {
     if (!await _ensurePhotoPermission()) {
       if (mounted) _addLog(AppLocalizations.of(context).permissionDenied);
       return;
     }
+    final organized = await _organizedAlbumIds();
     if (!mounted) return;
     final r = await Navigator.push<AlbumChoice>(
       context,
-      MaterialPageRoute(builder: (_) => AlbumPickerPage(initial: _albums, store: _store)),
+      MaterialPageRoute(builder: (_) => AlbumPickerPage(initial: _albums, store: _store, organized: organized)),
     );
     if (r == null || r.isAll) return;
     await _useAlbums(r);
@@ -905,25 +955,49 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   }
 
   bool _scanRunning = false;
+  bool _scanAgain = false; // 읽는 중에 다시 읽기를 부탁받으면 끝난 뒤 한 번 더
+  bool _refreshing = false; // 지난번 결과를 보여 준 채 뒤에서 다시 읽는 중(화면은 막지 않음)
+  bool _cacheOn = true; // 지난번 읽은 사진 정보를 다시 쓰기(자동 테스트에서 끄고 시간을 잰다)
 
   /// 스캔이 이미 돌고 있으면 또 시작하지 않는다(두 스캔이 겹치면 목록이 비어 버림).
-  Future<void> _scan() async {
-    if (_scanRunning) return;
+  Future<void> _scan({bool quiet = false, bool snapshot = false, Map<String, ScanRow>? cache}) async {
+    if (_scanRunning) {
+      if (!snapshot) _scanAgain = true;
+      return;
+    }
     _scanRunning = true;
     try {
-      await _scanOnce();
+      await _scanOnce(quiet: quiet, snapshot: snapshot, cache: cache);
+      while (_scanAgain && mounted) {
+        _scanAgain = false;
+        await _scanOnce();
+      }
     } finally {
       _scanRunning = false;
+      if (mounted) setState(() {});
     }
   }
 
-  Future<void> _scanOnce() async {
+  /// 앱을 켜면 지난번에 읽은 결과를 바로 보여 준다(사진을 다시 읽지 않음). 보여 줬으면 true.
+  Future<bool> _showSnapshot() async {
+    final s = _store;
+    if (s == null || !_cacheOn) return false;
+    final c = await s.scanCache();
+    if (!c.values.any((r) => r.last)) return false;
+    final sw = Stopwatch()..start();
+    await _scan(snapshot: true, cache: c);
+    _addLog('snapshot shown ${_items.length} photos in ${sw.elapsedMilliseconds}ms');
+    return _items.isNotEmpty;
+  }
+
+  /// [quiet]: 지금 화면을 그대로 둔 채 다시 읽고 끝나면 바꾼다. [snapshot]: 지난번 결과로만 화면을 채운다(사진을 읽지 않음).
+  Future<void> _scanOnce({bool quiet = false, bool snapshot = false, Map<String, ScanRow>? cache}) async {
     final l = AppLocalizations.of(context);
     if (!await _ensurePhotoPermission()) {
       _addLog(l.permissionDenied);
       return;
     }
-    if (Platform.isAndroid && !await Permission.accessMediaLocation.isGranted) {
+    if (!snapshot && Platform.isAndroid && !await Permission.accessMediaLocation.isGranted) {
       final st = await Permission.accessMediaLocation.request();
       _addLog('ACCESS_MEDIA_LOCATION: $st');
     }
@@ -937,21 +1011,33 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         _viewCache = null;
         _scanned = false;
         _busy = false;
+        _refreshing = false;
       });
       await _loadFolderStamps();
       return;
     }
-    setState(() {
-      _busy = true;
-      _items.clear();
-      _albumOf.clear();
-      _index = null;
-      _visits = [];
-      _suggestions = {};
-      _batches = [];
-      _viewCache = null;
-      _done = 0;
-    });
+    if (quiet) {
+      setState(() => _refreshing = true);
+    } else {
+      setState(() {
+        _busy = !snapshot;
+        _items.clear();
+        _albumOf.clear();
+        _index = null;
+        _visits = [];
+        _suggestions = {};
+        _batches = [];
+        _viewCache = null;
+        _done = 0;
+      });
+    }
+    // 조용히 다시 읽을 때는 새 목록에 모았다가 끝나면 한 번에 바꾼다(그동안 지난 화면이 그대로 보임).
+    final items = quiet ? <Scanned>[] : _items;
+    final albumOf = quiet ? <String, String>{} : _albumOf;
+    // 지난번 읽은 사진 정보: 바뀌지 않은 사진(수정 시각이 같음)은 위치·찍은 날을 다시 읽지 않는다.
+    final known = !_cacheOn ? <String, ScanRow>{} : (cache ?? await _store?.scanCache() ?? <String, ScanRow>{});
+    final rows = <String, ScanRow>{};
+    var reread = 0;
     final sw = Stopwatch()..start();
     final db = await CityDb.open();
     final lang = _folderLang;
@@ -963,29 +1049,56 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         ? ScanPeriod.resolve(PeriodPreset.all, now: DateTime.now())
         : ScanPeriod.resolve(_preset, now: DateTime.now(), customStart: _customStart, customEnd: _customEnd);
     // viewOnly: 지도에만 쓰는 내 폴더 사진(기간을 보지 않고, 위치 없는 사진은 넣지 않는다).
-    Future<void> add(AssetEntity a, {bool viewOnly = false}) async {
-      final title = await a.titleAsync;
+    Future<void> add(AssetEntity a, {bool viewOnly = false, String? album}) async {
+      final hit = known[a.id];
+      final fresh = hit != null && hit.mod == (a.modifiedDateSecond ?? 0) && hit.type == a.typeInt;
+      final title = fresh ? hit.title : await a.titleAsync;
       final nameDate = dateFromFileName(title);
       if (!viewOnly && !period.contains(a.createDateTime, nameDate: nameDate)) return;
-      final ll = await a.latlngAsync();
-      var lat = ll?.latitude ?? 0;
-      var lon = ll?.longitude ?? 0;
-      var taken = a.createDateTime;
-      // 안드로이드는 동영상 위치를 사진처럼 주지 않는다. 동영상 안에 적힌 위치·날짜를 직접 읽는다.
-      if (Platform.isAndroid && a.type == AssetType.video && lat == 0 && lon == 0) {
-        final meta = await AndroidStorage.videoMeta(mediaKey(a));
-        final at = parseIso6709(meta?['location']);
-        if (at != null) (lat, lon) = at;
-        final d = parseVideoDate(meta?['date'])?.toLocal();
-        if (d != null && d.difference(taken).abs() > const Duration(days: 1)) taken = d;
+      double lat, lon;
+      DateTime taken;
+      if (fresh) {
+        lat = hit.lat;
+        lon = hit.lon;
+        taken = DateTime.fromMillisecondsSinceEpoch(hit.taken);
+      } else {
+        reread++;
+        final ll = await a.latlngAsync();
+        lat = ll?.latitude ?? 0;
+        lon = ll?.longitude ?? 0;
+        taken = a.createDateTime;
+        // 안드로이드는 동영상 위치를 사진처럼 주지 않는다. 동영상 안에 적힌 위치·날짜를 직접 읽는다.
+        if (Platform.isAndroid && a.type == AssetType.video && lat == 0 && lon == 0) {
+          final meta = await AndroidStorage.videoMeta(mediaKey(a));
+          final at = parseIso6709(meta?['location']);
+          if (at != null) (lat, lon) = at;
+          final d = parseVideoDate(meta?['date'])?.toLocal();
+          if (d != null && d.difference(taken).abs() > const Duration(days: 1)) taken = d;
+        }
       }
+      final row = rows[a.id] = ScanRow(
+        id: a.id,
+        mod: a.modifiedDateSecond ?? 0,
+        type: a.typeInt,
+        w: a.width,
+        h: a.height,
+        created: a.createDateSecond ?? 0,
+        rel: Platform.isAndroid ? a.relativePath : null,
+        title: title,
+        lat: lat,
+        lon: lon,
+        taken: taken.millisecondsSinceEpoch,
+        album: album,
+        viewOnly: viewOnly,
+      );
       Place? place;
       if (lat != 0 || lon != 0) {
         place = await db.nearest(lat, lon, lang: lang);
       }
       if (viewOnly && place == null) return;
       final rel = Platform.isAndroid ? a.relativePath : null;
-      _items.add(Scanned(a, taken, place, place == null ? nameDate : null,
+      row.last = true;
+      items.add(Scanned(a, taken, place, place == null ? nameDate : null,
           lat: place == null ? null : lat,
           lon: place == null ? null : lon,
           name: title,
@@ -1005,7 +1118,28 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       }
       setState(() => _done = n);
       _addLog('picked photos ${picked.length}');
-      await _finishScan(sw, all: false);
+      await _finishScan(sw, all: false, rows: rows, quiet: quiet, snapshot: snapshot, reread: reread, items: items, albumOf: albumOf);
+      return;
+    }
+    if (snapshot) {
+      // 지난번 결과만으로 채운다(갤러리를 읽지 않으므로 바로 끝난다).
+      final last = [for (final r in known.values) if (r.last) r];
+      _viewOnly = {for (final r in last) if (r.viewOnly && r.album != null) r.album!};
+      for (final r in last) {
+        final a = AssetEntity(
+          id: r.id,
+          typeInt: r.type,
+          width: r.w,
+          height: r.h,
+          createDateSecond: r.created,
+          modifiedDateSecond: r.mod,
+          relativePath: r.rel,
+          title: r.title,
+        );
+        if (r.album != null) albumOf[r.id] = r.album!;
+        await add(a, viewOnly: r.viewOnly, album: r.album);
+      }
+      await _finishScan(sw, all: true, rows: rows, quiet: quiet, snapshot: true, reread: reread, items: items, albumOf: albumOf);
       return;
     }
     _addLog('period ${_preset.name} ${period.from ?? '-'} ~ ${period.to ?? '-'}');
@@ -1046,6 +1180,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     if (paths.isEmpty && mapOnly.isEmpty) {
       setState(() {
         _busy = false;
+        _refreshing = false;
         _scanned = !_albums.isAll;
         _visits = [];
       });
@@ -1066,16 +1201,37 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       for (final a in batch) {
         checked++;
         if (!seen.add(a.id)) continue;
-        _albumOf[a.id] = pth.id;
-        await add(a, viewOnly: viewOnly);
+        albumOf[a.id] = pth.id;
+        await add(a, viewOnly: viewOnly, album: pth.id);
       }
-      setState(() => _done = checked);
+      if (!quiet) setState(() => _done = checked);
       }
     }
-    await _finishScan(sw, all: period.isAll);
+    await _finishScan(sw,
+        all: period.isAll, rows: rows, quiet: quiet, snapshot: snapshot, reread: reread, items: items, albumOf: albumOf);
   }
 
-  Future<void> _finishScan(Stopwatch sw, {required bool all}) async {
+  Future<void> _finishScan(Stopwatch sw,
+      {required bool all,
+      Map<String, ScanRow> rows = const {},
+      bool quiet = false,
+      bool snapshot = false,
+      int reread = 0,
+      List<Scanned>? items,
+      Map<String, String>? albumOf}) async {
+    if (quiet && items != null && albumOf != null) {
+      // 다시 읽은 결과로 한 번에 바꾼다.
+      _items
+        ..clear()
+        ..addAll(items);
+      _albumOf
+        ..clear()
+        ..addAll(albumOf);
+      _index = null;
+      _viewCache = null;
+    }
+    // 다음에 켤 때 바로 보여 주고, 다시 읽을 때 바뀌지 않은 사진은 건너뛰도록 저장한다.
+    if (!snapshot && _cacheOn) unawaited(_store?.saveScanCache(rows.values));
     _points = _buildPoints();
     // "집" 나라: 고른 폴더나 고른 사진은 여행 사진만 있을 수 있어 사진으로 정하지 않는다
     // (뉴질랜드 앨범만 고르면 뉴질랜드가 집이 되고, 대한민국 공항 사진이 '대한민국 여행'으로 묶였다).
@@ -1089,8 +1245,12 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     unawaited(_loadFolderStamps());
     _addLog('scan ${_items.length} photos in ${sw.elapsedMilliseconds}ms, '
         'visits ${_visits.length}, suggestions ${_suggestions.length}, include home $_includeHome, '
-        'videos ${_items.where((x) => x.asset.type == AssetType.video).length}');
-    setState(() => _busy = false);
+        'videos ${_items.where((x) => x.asset.type == AssetType.video).length}, '
+        '${snapshot ? 'from last time' : quiet ? 'quiet refresh' : 'full'}, re-read $reread');
+    setState(() {
+      _busy = false;
+      _refreshing = false;
+    });
   }
 
   /// "내 폴더"에서 지도에 보이기가 켜진 폴더의 이름으로 스탬프를 찾는다(폴더 이름만 읽음).
@@ -1540,6 +1700,10 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         }
       }
       await mf.save();
+      // 정리로 사진을 넣은 폴더를 기억한다(앨범 고르기에서 '정리됨' 테두리).
+      final kept = <String>{...((jsonDecode(await _store?.setting('organized_folders') ?? '[]') as List).cast<String>())};
+      kept.addAll(done.keys);
+      await _store?.setSetting('organized_folders', jsonEncode(kept.toList()));
       _addLog('my folders +${done.length}');
       unawaited(_loadFolderStamps());
     }
@@ -2453,7 +2617,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
             child: PinButton(
               icon: Icons.auto_awesome,
               label: n == 0 ? l.runOrganize : l.runOrganizeN(n),
-              onPressed: _busy || n == 0 ? null : _openPlan,
+              onPressed: _busy || _refreshing || n == 0 ? null : _openPlan,
             ),
           ),
         ),

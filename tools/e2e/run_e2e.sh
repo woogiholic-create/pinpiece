@@ -10,6 +10,7 @@ PROFILE="${1:-phone}"
 LANG_CODE="${2:-en}"
 TAKE="${3:-0}"
 CONSENT="${4:-0}"
+PERF="${5:-0}"  # 1 이면 마지막에 앱 시작 속도 재기(startup_perf_test)
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/e2e-out"
 PKG=dev.pinpiece.spike
@@ -233,6 +234,11 @@ adb shell content query --uri content://media/external/file --projection _displa
 flutter test integration_test/rename_test.dart -d "$DEV" --dart-define=E2E_CONSENT=$([ "$CONSENT" = 1 ] && echo true || echo false) --reporter expanded 2>&1 | tee "$OUT/rename.txt"
 RC2=${PIPESTATUS[0]}
 [ "$RC" = 0 ] && RC=$RC2
+if [ "$PERF" = 1 ]; then
+  flutter test integration_test/startup_perf_test.dart -d "$DEV" --reporter expanded 2>&1 | tee "$OUT/perf.txt"
+  RC3=${PIPESTATUS[0]}
+  [ "$RC" = 0 ] && RC=$RC3
+fi
 kill $GRANT $SHOTS $TAPPER $DOCTAP $ANRTAP 2>/dev/null
 adb logcat -d </dev/null > "$OUT/logcat.txt"
 q > "$OUT/media-after.txt"
@@ -254,7 +260,7 @@ find "$OUT/shots" -size 0 -delete
   if [ "$RC" = 0 ]; then echo "결과: 통과"; else echo "결과: **실패**"; fi
   echo
   echo '```'
-  grep -h "E2E|" "$OUT/test.txt" "$OUT/rename.txt" "$OUT/logcat.txt" | sed 's/.*E2E| //' | awk '!seen[$0]++'
+  grep -h "E2E|" "$OUT/test.txt" "$OUT/rename.txt" $( [ -f "$OUT/perf.txt" ] && echo "$OUT/perf.txt" ) "$OUT/logcat.txt" | sed 's/.*E2E| //' | awk '!seen[$0]++'
   grep -m3 -iE 'Background activity (launch|start) blocked|Abort background activity|BAL_BLOCK' "$OUT/logcat.txt" | sed 's/^/BAL: /' | cut -c1-200
   [ -s "$OUT/folder-access.txt" ] && { echo "폴더 접근 창 누른 횟수: $(grep -c 'tapped' "$OUT/folder-access.txt")"; sed 's/.*E2E| //' "$OUT/folder-access.txt" | awk '!seen[$0]++' | head -12; }
   [ -s "$OUT/anr.txt" ] && { echo "응답 없음 창 닫은 횟수: $(grep -c 'tapped' "$OUT/anr.txt")"; sed 's/.*E2E| //' "$OUT/anr.txt" | awk '!seen[$0]++' | head -3; }

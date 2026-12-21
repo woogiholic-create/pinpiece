@@ -450,5 +450,15 @@
   "sortGuideHide": "다시 보지 않기",
   "sortGuideGo": "정리 계속",
   "looseSameFolder": "같은 폴더에 넣기",
-  "looseSameFolderWhy": "같은 앨범 사진이 들어가는 폴더"
+  "looseSameFolderWhy": "같은 앨범 사진이 들어가는 폴더",
+  "stampDeleted": "{country} 스탬프를 지웠어요",
+  "@stampDeleted": {"placeholders":{"country":{"type":"String"}}},
+  "stampUndo": "되돌리기",
+  "stampRestoreN": "지운 스탬프 {n}개 되살리기",
+  "@stampRestoreN": {"placeholders":{"n":{"type":"int"}}},
+  "stampHiddenTitle": "지운 스탬프 {n}개",
+  "@stampHiddenTitle": {"placeholders":{"n":{"type":"int"}}},
+  "stampRestoreOne": "되살리기",
+  "stampRestoreAll": "모두 되살리기",
+  "albumOrganized": "정리된 앨범"
 }

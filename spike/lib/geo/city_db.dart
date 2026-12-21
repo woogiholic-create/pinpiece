@@ -199,7 +199,20 @@ class CityDb {
 
   /// 가장 가까운 큰 도시. 사진에서 가장 가까운 인구 1천 명 이상 마을을 찾은 뒤([nearestTown]),
   /// 그 마을 둘레의 큰 도시로 묶는다. 나라·거리·시간대는 그 마을 것을 쓴다(국경 근처 사진이 옆 나라로 가지 않게).
+  /// 같은 자리(약 200m 안) 사진은 같은 도시라서 한 번 찾은 결과를 다시 쓴다(사진이 많을 때 빨라진다).
+  static final _memo = <String, Place?>{};
+  static bool memoEnabled = true;
+  static void clearMemo() => _memo.clear();
+
   Future<Place?> nearest(double lat, double lon, {String lang = 'ko'}) async {
+    if (!memoEnabled) return _nearest(lat, lon, lang: lang);
+    final key = '$lang|${(lat * 500).round()}|${(lon * 500).round()}';
+    if (_memo.containsKey(key)) return _memo[key];
+    if (_memo.length > 20000) _memo.clear();
+    return _memo[key] = await _nearest(lat, lon, lang: lang);
+  }
+
+  Future<Place?> _nearest(double lat, double lon, {String lang = 'ko'}) async {
     final t = await nearestTown(lat, lon, lang: lang);
     if (t == null) return null;
     final city = await _hubName(t.place.countryCode, t.lat, t.lon, t.population, t.place.cityName, lang);

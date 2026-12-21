@@ -1129,11 +1129,96 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
     return go == true;
   }
 
-  /// 스탬프 하나 지우기(확인 후). 사진은 그대로.
+  /// 스탬프 하나 지우기(확인 후). 사진은 그대로. 지운 바로 뒤에 '되돌리기'를 누를 수 있다.
   Future<void> _deleteStamp(_Stamp s, AppLocalizations l) async {
     if (!await _ask(l.stampDeleteTitle(s.country), l.stampDeleteBody, l.stampDeleteOk, l)) return;
+    final before = _hidden[s.cc];
     setState(() => _hidden[s.cc] = s.end.millisecondsSinceEpoch);
     await _saveHidden();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(l.stampDeleted(s.country)),
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          key: const ValueKey('stamp-undo'),
+          label: l.stampUndo,
+          onPressed: () async {
+            setState(() => before == null ? _hidden.remove(s.cc) : _hidden[s.cc] = before);
+            await _saveHidden();
+          },
+        ),
+      ));
+  }
+
+  /// 지금 지워져 있는 스탬프(나라 코드 → 나라 이름). 그 뒤에 새 여행이 생긴 나라는 이미 다시 보이므로 빠진다.
+  Map<String, String> get _hiddenNow {
+    final m = <String, String>{};
+    for (final t in _trips) {
+      if (_isHidden(t.cc, t.end)) m[t.cc] = t.country;
+    }
+    for (final f in widget.folderStamps) {
+      if (_isHidden(f.cc, f.end)) m[f.cc] = f.country;
+    }
+    for (final s in _stamps) {
+      m.remove(s.cc); // 새 여행으로 이미 다시 보이는 나라
+    }
+    return m;
+  }
+
+  Future<void> _restoreOne(String cc) async {
+    setState(() => _hidden.remove(cc));
+    await _saveHidden();
+  }
+
+  /// 지운 스탬프 목록: 나라마다 되살리기, 또는 모두 되살리기.
+  Future<void> _openHidden(AppLocalizations l) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => StatefulBuilder(builder: (c, set) {
+        final hidden = _hiddenNow.entries.toList()..sort((a, b) => a.value.compareTo(b.value));
+        return SafeArea(
+          child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(8, 0, 8, 16), children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Text(l.stampHiddenTitle(hidden.length), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+            ),
+            for (final e in hidden)
+              ListTile(
+                leading: Text(flagEmoji(e.key), style: const TextStyle(fontSize: 22)),
+                title: Text(e.value, style: const TextStyle(fontWeight: FontWeight.w700)),
+                trailing: TextButton(
+                  key: ValueKey('stamp-restore-${e.key}'),
+                  onPressed: () async {
+                    await _restoreOne(e.key);
+                    if (_hiddenNow.isEmpty && c.mounted) {
+                      Navigator.pop(c);
+                    } else {
+                      set(() {});
+                    }
+                  },
+                  child: Text(l.stampRestoreOne),
+                ),
+              ),
+            if (hidden.length > 1)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: FilledButton.icon(
+                  key: const ValueKey('stamp-restore-all'),
+                  onPressed: () async {
+                    await _restoreStamps();
+                    if (c.mounted) Navigator.pop(c);
+                  },
+                  icon: const Icon(Icons.undo, size: 18),
+                  label: Text(l.stampRestoreAll),
+                ),
+              ),
+          ]),
+        );
+      }),
+    );
   }
 
   /// 지금 보이는 스탬프를 모두 지우기(확인 후). 사진은 그대로, 다음 여행부터 다시 모은다.
@@ -1175,16 +1260,16 @@ class _ViewModeState extends State<ViewMode> with SingleTickerProviderStateMixin
               ),
           ]),
         ),
-        if (_hidden.isNotEmpty)
+        if (_hiddenNow.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Align(
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
                 key: const ValueKey('stamp-restore'),
-                onPressed: _restoreStamps,
+                onPressed: () => _openHidden(l),
                 icon: const Icon(Icons.undo, size: 18),
-                label: Text(l.stampRestore),
+                label: Text(l.stampRestoreN(_hiddenNow.length)),
               ),
             ),
           ),

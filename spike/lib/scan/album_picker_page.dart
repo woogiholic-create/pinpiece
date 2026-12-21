@@ -21,8 +21,12 @@ class AlbumChoice {
 /// 갤러리 앱처럼 앨범(폴더)을 표지 사진·사진 수와 함께 보여 주고 고르게 한다.
 /// 사진 하나하나를 다 보여 주지 않고 앨범 단위로만 고른다. 여러 개 고를 수 있다.
 class AlbumPickerPage extends StatefulWidget {
-  const AlbumPickerPage({super.key, required this.initial, this.store, this.forRename = false, this.title});
+  const AlbumPickerPage(
+      {super.key, required this.initial, this.store, this.forRename = false, this.title, this.organized = const {}});
   final AlbumChoice initial;
+
+  /// 이미 정리한 앨범(앨범 id). 테마 색 테두리와 '정리됨' 표시를 단다(고른 표시와는 따로).
+  final Set<String> organized;
 
   /// 화면 제목(없으면 '앨범'). "모든 사진"은 고를 수 없고 하나 이상 골라야 끝낼 수 있다
   /// (앱은 갤러리 전체를 읽지 않고 고른 폴더만 읽는다).
@@ -200,6 +204,8 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
                   name: a.isAll ? l.albumsAll : a.path.name,
                   count: l.previewCount(a.count),
                   selected: on,
+                  organized: !a.isAll && widget.organized.contains(a.path.id),
+                  organizedLabel: l.albumOrganized,
                   onTap: () => _toggle(a),
                   small: cols >= 4,
                 );
@@ -218,7 +224,13 @@ class _AlbumTile extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.small = false,
+    this.organized = false,
+    this.organizedLabel = '',
   });
+
+  /// 이미 정리한 앨범: 테마 색 테두리 + 왼쪽 아래 '정리됨'. 고르면 따로 체크와 옅은 색이 덮인다.
+  final bool organized;
+  final String organizedLabel;
 
   final bool small;
 
@@ -231,16 +243,22 @@ class _AlbumTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return GestureDetector(
+    final r = BorderRadius.circular(small ? 12 : 18);
+    return Semantics(
+      label: [name, if (organized) organizedLabel].join(', '),
+      selected: selected,
+      button: true,
+      child: GestureDetector(
       onTap: onTap,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
           child: Stack(fit: StackFit.expand, children: [
+            // 테두리는 '정리한 앨범' 표시로만 쓴다. 고른 앨범은 체크와 옅은 색 덮개로 따로 보인다.
             AnimatedContainer(
               duration: const Duration(milliseconds: 150),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(small ? 12 : 18),
-                border: Border.all(color: selected ? scheme.primary : Colors.transparent, width: 3),
+                borderRadius: r,
+                border: Border.all(color: organized ? scheme.primary : Colors.transparent, width: 3),
               ),
               clipBehavior: Clip.antiAlias,
               child: FutureBuilder<Uint8List?>(
@@ -250,6 +268,29 @@ class _AlbumTile extends StatelessWidget {
                     : Image.memory(s.data!, fit: BoxFit.cover),
               ),
             ),
+            if (selected)
+              IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(borderRadius: r, color: scheme.primary.withValues(alpha: 0.32)),
+                ),
+              ),
+            if (organized)
+              Positioned(
+                left: small ? 5 : 8,
+                bottom: small ? 5 : 8,
+                child: Container(
+                  padding: EdgeInsets.symmetric(horizontal: small ? 5 : 8, vertical: small ? 2 : 3),
+                  decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(10)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.folder_rounded, size: small ? 10 : 13, color: Colors.white),
+                    if (!small) ...[
+                      const SizedBox(width: 3),
+                      Text(organizedLabel,
+                          style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
+                    ],
+                  ]),
+                ),
+              ),
             Positioned(
               top: small ? 5 : 8,
               right: small ? 5 : 8,
@@ -271,6 +312,7 @@ class _AlbumTile extends StatelessWidget {
             style: TextStyle(fontWeight: FontWeight.w600, fontSize: small ? 12 : 14)),
         Text(count, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: small ? 10 : 12)),
       ]),
+      ),
     );
   }
 }

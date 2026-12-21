@@ -22,7 +22,7 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
           ALL: |
-            {"include": [{"name": "phone-android12", "api": "31", "screen": "phone", "lang": "en", "take": "0"}, {"name": "pixel6-android13", "api": "33", "screen": "phone", "profile": "pixel_6", "lang": "en", "take": "0"}, {"name": "tablet-android13", "api": "33", "screen": "tablet", "lang": "en", "take": "0"}, {"name": "fold-android14-received-on", "api": "34", "screen": "fold", "lang": "en", "take": "1"}, {"name": "korean-android14", "api": "34", "screen": "phone", "lang": "ko", "take": "0", "consent": "1"}, {"name": "phone-android15-received-on", "api": "35", "screen": "phone", "lang": "en", "take": "1"}, {"name": "korean-android17", "api": "37.0", "screen": "phone", "profile": "pixel_6", "lang": "ko", "take": "0", "consent": "1"}]}
+            {"include": [{"name": "phone-android12", "api": "31", "screen": "phone", "lang": "en", "take": "0"}, {"name": "pixel6-android13", "api": "33", "screen": "phone", "profile": "pixel_6", "lang": "en", "take": "0", "perf": "1"}, {"name": "tablet-android13", "api": "33", "screen": "tablet", "lang": "en", "take": "0"}, {"name": "fold-android14-received-on", "api": "34", "screen": "fold", "lang": "en", "take": "1"}, {"name": "korean-android14", "api": "34", "screen": "phone", "lang": "ko", "take": "0", "consent": "1"}, {"name": "phone-android15-received-on", "api": "35", "screen": "phone", "lang": "en", "take": "1"}, {"name": "korean-android17", "api": "37.0", "screen": "phone", "profile": "pixel_6", "lang": "ko", "take": "0", "consent": "1"}]}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
@@ -136,7 +136,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim ${{ matrix.lang == 'ko' && matrix.api != '34' && '-change-locale ko-KR -timezone Asia/Seoul' || '' }}
           disable-animations: true
           emulator-boot-timeout: 900
-          script: bash tools/e2e/run_e2e.sh ${{ matrix.screen }} ${{ matrix.lang }} ${{ matrix.take }} ${{ matrix.consent || '0' }}
+          script: bash tools/e2e/run_e2e.sh ${{ matrix.screen }} ${{ matrix.lang }} ${{ matrix.take }} ${{ matrix.consent || '0' }} ${{ matrix.perf || '0' }}
 
       - uses: actions/upload-artifact@v4
         if: always()

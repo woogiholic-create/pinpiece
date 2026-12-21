@@ -201,10 +201,13 @@ void main() {
       await _settle(t);
       final afterReset = menus.evaluate().length;
       expect(afterReset, 0, reason: '전체 초기화 뒤 스탬프 없음');
-      await _tapText(t, find.byKey(const ValueKey('stamp-restore')), '지운 스탬프 되돌리기');
+      // 지운 스탬프 목록을 열어 '모두 되살리기'.
+      await _tapText(t, find.byKey(const ValueKey('stamp-restore')), '지운 스탬프 목록');
+      await _settle(t);
+      await _tapText(t, find.byKey(const ValueKey('stamp-restore-all')), '모두 되살리기');
       await _settle(t);
       final restored = menus.evaluate().length;
-      expect(restored, before, reason: '되돌리기로 스탬프가 돌아옴');
+      expect(restored, before, reason: '되살리기로 스탬프가 돌아옴');
       await _tapText(t, menus.first, '스탬프 메뉴');
       await _settle(t);
       await _tapText(t, find.text(l.stampDelete), '스탬프 지우기');
@@ -212,17 +215,40 @@ void main() {
       await _settle(t);
       final afterOne = menus.evaluate().length;
       expect(afterOne, before - 1, reason: '하나만 지워짐');
-      // 메뉴를 누를 때 목록이 내려가 맨 위 '되돌리기' 줄이 화면 밖으로 나간다. 맨 위로 올린다.
+      // 지운 바로 뒤 아래에 뜨는 '되돌리기'로 바로 살린다.
+      await _tapText(t, find.byKey(const ValueKey('stamp-undo')), '지운 스탬프 되돌리기(바로)');
+      await _settle(t, const Duration(seconds: 2));
+      final undone = menus.evaluate().length;
+      expect(undone, before, reason: '바로 되돌리기로 스탬프가 돌아옴');
+      // 하나 지운 뒤 지운 스탬프 목록에서 그 나라만 되살리기.
+      await _tapText(t, menus.first, '스탬프 메뉴 2');
+      await _settle(t);
+      await _tapText(t, find.text(l.stampDelete), '스탬프 지우기 2');
+      await _tapText(t, find.byKey(const ValueKey('stamp-delete-ok')), '지우기 확인 2');
+      await _settle(t);
+      ScaffoldMessenger.of(t.element(find.byType(ScanPage))).hideCurrentSnackBar();
+      await _settle(t);
+      // 메뉴를 누를 때 목록이 내려가 맨 위 줄이 화면 밖으로 나간다. 맨 위로 올린다.
       // 좁은 화면은 'stamps-list-0', 넓은 화면(태블릿·폴드)은 열 수가 붙은 키라서 앞부분으로 찾는다.
       await t.fling(
           find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('stamps-list-')),
           const Offset(0, 2000),
           4000);
       await _settle(t);
-      await _tapText(t, find.byKey(const ValueKey('stamp-restore')), '지운 스탬프 되돌리기');
+      await _tapText(t, find.byKey(const ValueKey('stamp-restore')), '지운 스탬프 목록 2');
       await _settle(t);
+      await _tapText(
+          t,
+          find.byWidgetPredicate((w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('stamp-restore-') &&
+              (w.key! as ValueKey<String>).value != 'stamp-restore-all'),
+          '한 나라 되살리기');
+      await _settle(t);
+      final one = menus.evaluate().length;
+      if (one != before) failed.add('지운 스탬프 한 나라 되살리기: $one / $before');
       _noUiError(t, 'stamps delete');
-      _report('stamps ok: $before, reset $afterReset, restored $restored, one deleted $afterOne');
+      _report('stamps ok: $before, reset $afterReset, restored $restored, one deleted $afterOne, undo $undone, restore one $one');
     }
 
     // 4) 정리: 정리 모드 → 위치 없는 사진 확인(처음 표시 그대로) → 앱 폴더로 옮기기 → 이대로 정리.
@@ -399,6 +425,14 @@ void main() {
       if (!again.contains(l.runOrganizeN(1))) failed.add('정리한 폴더를 다시 고르면 실행 숫자가 1이 아님: $again');
       await api.useFolders(dirs);
       await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 3), what: '처음 고른 폴더로 되돌리기');
+      // 앨범 고르기: 정리한 앨범은 테마 색 테두리와 '정리됨', 고른 앨범은 체크와 옅은 색(한국어 환경은 캡처되게 잠깐 둔다).
+      unawaited(api.pickAlbums());
+      await _wait(t, () => find.text(l.albumOrganized).evaluate().isNotEmpty,
+          timeout: const Duration(seconds: 30), what: '정리된 앨범 표시');
+      _report('album picker: organized ${find.text(l.albumOrganized).evaluate().length}');
+      if (l.localeName.startsWith('ko')) await _settle(t, const Duration(seconds: 17));
+      await t.pageBack();
+      await _settle(t);
       await api.setMode(UiMode.view);
       await _settle(t);
     }

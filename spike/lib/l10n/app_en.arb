@@ -907,5 +907,15 @@
   "sortGuideHide": "Don't show again",
   "sortGuideGo": "Continue",
   "looseSameFolder": "Add to the same folder",
-  "looseSameFolderWhy": "Folder of the other photos from this album"
+  "looseSameFolderWhy": "Folder of the other photos from this album",
+  "stampDeleted": "Deleted the {country} stamp",
+  "@stampDeleted": {"placeholders":{"country":{"type":"String"}}},
+  "stampUndo": "Undo",
+  "stampRestoreN": "Bring back deleted stamps ({n})",
+  "@stampRestoreN": {"placeholders":{"n":{"type":"int"}}},
+  "stampHiddenTitle": "Deleted stamps ({n})",
+  "@stampHiddenTitle": {"placeholders":{"n":{"type":"int"}}},
+  "stampRestoreOne": "Bring back",
+  "stampRestoreAll": "Bring back all",
+  "albumOrganized": "Sorted album"
 }

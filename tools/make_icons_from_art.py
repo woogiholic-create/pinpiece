@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Lian이 준 아이콘 그림(tools/icon-art/pinpiece-icon-purple.png)으로 로고와 안드로이드 런처 아이콘을 만든다.
+"""Lian이 준 아이콘 그림(tools/icon-art/pinpiece-icon-violet.png, 밝은 보라)으로 로고와 안드로이드 런처 아이콘을 만든다.
 
-그림: 2048px 정사각형 안에 둥근 사각형(지도 바탕 + 보라색 퍼즐 핀)이 있고, 바깥은 옅은 회색이다.
+그림: 1024px 정사각형 안에 둥근 사각형(지도 바탕 + 보라색 퍼즐 핀)이 있고, 바깥은 옅은 회색이다.
 둥근 사각형만 잘라 쓴다(바깥 회색과 오른쪽 아래 작은 표시는 버린다).
 
 만드는 파일(저장소에 넣어 두고 빌드 때 복사만 한다):
@@ -20,12 +20,12 @@ from PIL import Image, ImageDraw
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPIKE = os.path.join(ROOT, "spike")
 RES = os.path.join(SPIKE, "native", "android", "res")
-ART = os.path.join(ROOT, "tools", "icon-art", "pinpiece-icon-purple.png")
+ART = os.path.join(ROOT, "tools", "icon-art", "pinpiece-icon-violet.png")  # 12/21 밝은 보라(짙은 보라 그림은 안 씀)
 
-# 원본 2048px 기준 둥근 사각형 자리와 모서리 반지름(픽셀을 재서 정함)
-BOX = (320, 320, 1728, 1728)
-RADIUS = 300
-PAPER = (245, 245, 247)  # 지도 종이 색(그림에서 잰 값)
+# 원본 1024px 기준 둥근 사각형 자리와 모서리 반지름(픽셀을 재서 정함)
+BOX = (161, 161, 863, 863)
+RADIUS = 150
+PAPER = (248, 248, 250)  # 지도 종이 색(그림에서 잰 값)
 
 LEGACY = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
 ADAPTIVE = {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}
