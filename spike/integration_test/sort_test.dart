@@ -254,6 +254,14 @@ void main() {
     // 4) 정리: 정리 모드 → 위치 없는 사진 확인(처음 표시 그대로) → 앱 폴더로 옮기기 → 이대로 정리.
     await api.setMode(UiMode.organize);
     await _settle(t);
+    final places = find.byKey(const ValueKey('trip-places'));
+    if (places.evaluate().isNotEmpty) {
+      await t.ensureVisible(places.first);
+      await _settle(t);
+      _report('trip places: ${(places.evaluate().first.widget as Text).data}');
+      // 한국어 환경은 캡처되게 잠깐 둔다.
+      if (l.localeName.startsWith('ko')) await _settle(t, const Duration(seconds: 16));
+    }
     unawaited(api.openPlan());
     // 정리 전 안내 창(GPS가 틀리거나 추정한 사진은 잘못 들어갈 수 있음)이 먼저 뜬다. 확인을 누른다.
     await _wait(t, () => find.byKey(const ValueKey('sort-guide-ok')).evaluate().isNotEmpty,

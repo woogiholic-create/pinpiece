@@ -2863,6 +2863,21 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     );
   }
 
+  /// 찾은 여행지: 최근 여행부터 3곳(나라 + 가장 많이 찍은 도시), 더 있으면 '외 n곳'.
+  String _tripPlaces(AppLocalizations l) {
+    final all = _summaries();
+    final order = [for (var i = 0; i < all.length; i++) i]..sort((a, b) => all[b].start.compareTo(all[a].start));
+    String name(VisitSummary v) {
+      if (v.cityCounts.isEmpty) return v.country;
+      final top = v.cityCounts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+      return top.isEmpty || top == v.country ? v.country : '${v.country} $top';
+    }
+
+    final shown = [for (final i in order.take(3)) name(all[i])];
+    final more = order.length - shown.length;
+    return [shown.join(' · '), if (more > 0) l.tripsMore(more)].join(' ');
+  }
+
   /// 찾은 여행 수 카드.
   Widget _foundCard(AppLocalizations l, int withGps) {
     final countries = _items.map((s) => s.place?.countryCode).whereType<String>().toSet();
@@ -2876,6 +2891,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(l.tripsFound(_visits.length), style: Theme.of(context).textTheme.titleMedium),
+              if (_tripPlaces(l).isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(_tripPlaces(l),
+                    key: const ValueKey('trip-places'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Pin.accentDeep, fontSize: 13.5, fontWeight: FontWeight.w700)),
+              ],
               const SizedBox(height: 2),
               Text(l.tripsFoundSub(countries.length, cities.length, withGps),
                   style: TextStyle(color: Pin.sub, fontSize: 13)),
@@ -3185,9 +3208,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     );
     // 폴더 이름 조각(날짜·국기·나라·도시)을 여기서 바로 켜고 끈다. 자세한 미리보기는 줄을 눌러 본다.
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      row,
-      const SizedBox(height: 10),
       _partChips(l, () => setState(() {})),
+      const SizedBox(height: 10),
+      row,
     ]);
   }
 

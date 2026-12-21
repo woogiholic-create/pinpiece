@@ -61,7 +61,7 @@
   "periodAll": "All photos",
   "periodLast7Days": "Last 7 days",
   "periodLastMonth": "Last month",
-  "periodCustom": "Pick dates",
+  "periodCustom": "Pick trip dates",
   "periodRange": "{from} – {to}",
   "@periodRange": {
     "placeholders": {
@@ -253,7 +253,7 @@
   "devMenuHint": "Only needed when something goes wrong",
   "devCityActions": "Show per-city actions",
   "copyLog": "Copy log",
-  "tripsFound": "Found {n} trips",
+  "tripsFound": "{n, plural, =1{You visited 1 place} other{You visited {n} places}}",
   "@tripsFound": {
     "placeholders": {
       "n": {
@@ -502,7 +502,7 @@
     }
   },
   "renameTitle": "Rename folders",
-  "renameEntry": "Pick folders to rename",
+  "renameEntry": "Rename folders only",
   "renameEntryHint": "Photos stay put; names follow your current folder style",
   "renameHead": "Photos stay put, only folder names change",
   "renameHint": "New names follow your current folder style (name parts and folder language). Tap a row to type your own name.",
@@ -735,7 +735,7 @@
   "renameEdited": "Your edit",
   "renameByGps": "From photo locations",
   "renameByName": "Guessed from folder name",
-  "renamePickTitle": "Folders to rename",
+  "renamePickTitle": "Rename folders only",
   "renamePickNone": "Pick folders",
   "settingsLook": "Style",
   "lookHint": "Changes the background and card look. The logo stays the same.",
@@ -917,5 +917,7 @@
   "@stampHiddenTitle": {"placeholders":{"n":{"type":"int"}}},
   "stampRestoreOne": "Bring back",
   "stampRestoreAll": "Bring back all",
-  "albumOrganized": "Sorted album"
+  "albumOrganized": "Sorted album",
+  "tripsMore": "and {n} more",
+  "@tripsMore": {"placeholders":{"n":{"type":"int"}}}
 }
