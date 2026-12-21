@@ -279,6 +279,7 @@ class _AlbumTile extends StatelessWidget {
                 left: small ? 5 : 8,
                 bottom: small ? 5 : 8,
                 child: Container(
+                  key: const ValueKey('album-organized'),
                   padding: EdgeInsets.symmetric(horizontal: small ? 5 : 8, vertical: small ? 2 : 3),
                   decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(10)),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [

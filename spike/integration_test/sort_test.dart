@@ -443,11 +443,11 @@ void main() {
       await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 3), what: '처음 고른 폴더로 되돌리기');
       // 앨범 고르기: 정리한 앨범은 테마 색 테두리와 '정리됨', 고른 앨범은 체크와 옅은 색(한국어 환경은 캡처되게 잠깐 둔다).
       unawaited(api.pickAlbums());
-      await _wait(t, () => find.text(l.albumOrganized).evaluate().isNotEmpty,
-          timeout: const Duration(seconds: 30), what: '정리된 앨범 표시');
-      _report('album picker: organized ${find.text(l.albumOrganized).evaluate().length}');
+      final orgBadge = find.byKey(const ValueKey('album-organized'));
+      await _wait(t, () => orgBadge.evaluate().isNotEmpty, timeout: const Duration(seconds: 30), what: '정리된 앨범 표시');
+      _report('album picker: organized ${orgBadge.evaluate().length}');
       if (l.localeName.startsWith('ko')) await _settle(t, const Duration(seconds: 17));
-      await t.pageBack();
+      Navigator.of(t.element(orgBadge.first)).pop();
       await _settle(t);
       await api.setMode(UiMode.view);
       await _settle(t);
