@@ -1707,6 +1707,18 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
       _addLog('my folders +${done.length}');
       unawaited(_loadFolderStamps());
     }
+    // 정리가 끝나면 고른 폴더·사진을 비운다. '이대로 정리 실행'은 숫자 없이 꺼지고,
+    // 다음에 폴더를 고르면 그 폴더만 센다(정리한 폴더는 내 폴더로 지도·스탬프에만 쓴다).
+    if (ran.isNotEmpty && !undone && mounted) {
+      setState(() {
+        _albums = const AlbumChoice({});
+        _pickedPhotos = null;
+        _organizedIds.clear();
+      });
+      await _store?.setSetting('scan_albums', jsonEncode(<String, String>{}));
+      _addLog('selection cleared after organize');
+      await _scan();
+    }
   }
 
   /// 지도에 보일 폴더 고르기. 바뀐 게 있으면 그 폴더들을 다시 읽는다(사용자가 바꾼 것이라).

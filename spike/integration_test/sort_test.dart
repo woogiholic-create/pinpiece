@@ -307,6 +307,9 @@ void main() {
     }
     await _wait(t, () => find.byType(PlanPage).evaluate().isEmpty,
         timeout: const Duration(minutes: 3), what: '정리 끝');
+    // 정리가 끝나면 앱이 고른 폴더를 비우고 다시 읽는다. 그게 끝날 때까지 기다린다.
+    await _wait(t, () => api.log.any((x) => x.contains('selection cleared after organize')) && !api.busy,
+        timeout: const Duration(minutes: 3), what: '정리 뒤 고른 폴더 비우기');
     await _settle(t);
     _noUiError(t, '정리 뒤');
     for (final line in api.log.take(12).toList().reversed) {
@@ -319,6 +322,9 @@ void main() {
     ];
     _report('run button after organize: ${runLabels.join(' | ')}, part chips ${find.byKey(const Key('part-city')).evaluate().length}');
     expect(runLabels.where((x) => x != l.runOrganize), isEmpty, reason: '정리 뒤 실행 버튼 숫자가 남음: $runLabels');
+    // 정리가 끝나면 고른 폴더가 비워진다. 뒤 단계(새로고침·스탬프)를 위해 처음 고른 폴더를 다시 고른다.
+    await api.useFolders(dirs);
+    await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 3), what: '정리 뒤 처음 폴더 다시 고르기');
 
     _unhookUiErrors();
 
@@ -423,6 +429,16 @@ void main() {
       ];
       _report('picked sorted $doneFolder + new folder: ${again.join(' | ')}');
       if (!again.contains(l.runOrganizeN(1))) failed.add('정리한 폴더를 다시 고르면 실행 숫자가 1이 아님: $again');
+      // Lian 이 쓴 순서: 정리를 마친 뒤 새 폴더 하나만 고르면 (1).
+      await api.useFolders({'Pictures/e2e_more'});
+      await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 3), what: '새 폴더 하나만');
+      await _settle(t);
+      final onlyNew = [
+        for (final w in find.byType(Text).evaluate().map((e) => e.widget as Text))
+          if ((w.data ?? '').startsWith(l.runOrganize)) w.data!
+      ];
+      _report('picked only new folder: ${onlyNew.join(' | ')}');
+      if (!onlyNew.contains(l.runOrganizeN(1))) failed.add('새 폴더 하나만 고르면 실행 숫자가 1이 아님: $onlyNew');
       await api.useFolders(dirs);
       await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 3), what: '처음 고른 폴더로 되돌리기');
       // 앨범 고르기: 정리한 앨범은 테마 색 테두리와 '정리됨', 고른 앨범은 체크와 옅은 색(한국어 환경은 캡처되게 잠깐 둔다).
