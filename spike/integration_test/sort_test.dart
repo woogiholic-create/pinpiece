@@ -585,7 +585,10 @@ void main() {
       final wrong = txt('paywall-msg');
       await t.enterText(find.byKey(const ValueKey('coupon-field')), 'pinpiece1000');
       await _tapText(t, find.byKey(const ValueKey('coupon-apply')), '쿠폰 넣기');
-      final choice = await r1.timeout(const Duration(seconds: 10));
+      // 창이 닫히는 움직임이 끝나야 결과가 온다(화면을 그려 줘야 끝난다).
+      await _wait(t, () => find.byKey(const ValueKey('paywall')).evaluate().isEmpty,
+          timeout: const Duration(seconds: 15), what: '쿠폰 넣은 뒤 창 닫힘(${find.byKey(const ValueKey('paywall-msg')).evaluate().isEmpty ? '' : txt('paywall-msg')})');
+      final choice = await r1.timeout(const Duration(seconds: 5));
       await _settle(t);
       _report('coupon: wrong "$wrong", then ${choice.name}, bonus ${q.bonus}, remaining ${q.remaining}');
       if (q.bonus != couponBonus || choice != PaywallChoice.all) failed.add('쿠폰 적용 안 됨');
@@ -595,7 +598,9 @@ void main() {
           timeout: const Duration(seconds: 20), what: '이용권 창 2');
       await _settle(t);
       await _tapText(t, find.byKey(const ValueKey('lifetime-buy')), '평생이용권 사기');
-      final c2 = await r2.timeout(const Duration(seconds: 10));
+      await _wait(t, () => find.byKey(const ValueKey('paywall')).evaluate().isEmpty,
+          timeout: const Duration(seconds: 15), what: '구매 뒤 창 닫힘');
+      final c2 = await r2.timeout(const Duration(seconds: 5));
       await _settle(t, const Duration(seconds: 2));
       _report('lifetime buy: ${c2.name}, owned ${q.owned}, remaining ${q.remaining}');
       if (!q.owned) failed.add('평생이용권 구매가 반영 안 됨');
