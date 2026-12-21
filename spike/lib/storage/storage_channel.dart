@@ -17,6 +17,10 @@ class AndroidStorage {
     }
   }
 
+  /// 시험용: 모든 사진·동영상의 이름·폴더·촬영/추가/수정 시각.
+  static Future<List<Map<Object?, Object?>>> mediaDates() async =>
+      (await _ch.invokeMethod<List<Object?>>('mediaDates') ?? const []).cast<Map<Object?, Object?>>();
+
   static Future<int> sdkInt() async => await _ch.invokeMethod<int>('sdkInt') ?? 0;
 
   /// 동영상 안의 위치·날짜 글자({location, date}). 읽지 못하면 null.

@@ -55,6 +55,10 @@ class MainActivity : FlutterActivity() {
         try {
             when (call.method) {
                 "sdkInt" -> result.success(Build.VERSION.SDK_INT)
+                "mediaDates" -> {
+                    // 시험용: 사진·동영상마다 이름·폴더·촬영 시각·추가 시각·수정 시각(갤러리가 정렬에 쓰는 값).
+                    result.success(mediaDates())
+                }
                 "videoMeta" -> {
                     // 동영상 안의 위치(ISO 6709)와 날짜. 사진 위치 권한이 있으면 원본에서 읽어 위치가 지워지지 않는다.
                     val key = call.argument<String>("id")!!
@@ -208,7 +212,14 @@ class MainActivity : FlutterActivity() {
     private fun withConsent(uris: List<Uri>, result: MethodChannel.Result, trash: Boolean, action: () -> Any?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             // Android 10 은 RecoverableSecurityException 경로가 필요하다. 확인용 앱에서는 그대로 시도.
-            result.success(action())
+            Thread {
+                try {
+                    val out = action()
+                    runOnUiThread { result.success(out) }
+                } catch (e: Exception) {
+                    runOnUiThread { result.error("storage_error", e.message, null) }
+                }
+            }.start()
             return
         }
         // "미디어 관리" 권한이 있으면 아래 요청이 확인 창 없이 바로 허락된다(직접 바꾸면 거부됨).
@@ -271,11 +282,15 @@ class MainActivity : FlutterActivity() {
                 pendingResult = null
                 pendingAction = null
                 if (resultCode == Activity.RESULT_OK && action != null) {
-                    try {
-                        result.success(action())
-                    } catch (e: Exception) {
-                        result.error("storage_error", e.message, null)
-                    }
+                    // 옮긴 뒤 시각을 되돌리고 다시 읽게 하는 데 시간이 걸릴 수 있어 화면 스레드 밖에서 한다.
+                    Thread {
+                        try {
+                            val out = action()
+                            runOnUiThread { result.success(out) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("storage_error", e.message, null) }
+                        }
+                    }.start()
                 } else {
                     result.success(null) // 사용자가 거절
                 }
@@ -349,11 +364,14 @@ class MainActivity : FlutterActivity() {
         // 같은 폴더에 같은 이름·같은 크기 파일이 이미 있으면 다시 복사하지 않는다(다시 정리해도 "(1)" 사본이 생기지 않게).
         // "exists:" 로 알려 되돌리기가 원래 있던 파일을 지우지 않게 한다.
         existingCopy(key, relativePath, name, srcSize)?.let { return "exists:$it" }
+        // 원본의 촬영 시각·파일 수정 시각. 복사본에 그대로 넣어 갤러리 '최근 항목' 순서가 바뀌지 않게 한다.
+        val srcTimes = timesOf(mediaUri(key))
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
+            if (srcTimes.taken > 0) put(MediaStore.MediaColumns.DATE_TAKEN, srcTimes.taken)
         }
         // 동영상은 동영상 목록에 넣는다(Pictures/ 아래도 받는다).
         val collection = if (key.startsWith("v")) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -369,11 +387,97 @@ class MainActivity : FlutterActivity() {
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             contentResolver.update(dst, values, null, null)
+            keepTimes(listOf(dst to srcTimes))
             return dst.toString()
         } catch (e: Exception) {
             contentResolver.delete(dst, null, null)
             throw e
         }
+    }
+
+    /** 갤러리가 정렬에 쓰는 시각들. taken 은 ms, fileMs 는 실제 파일의 수정 시각(ms). */
+    private data class Times(val taken: Long, val modifiedSec: Long, val fileMs: Long, val path: String?)
+
+    private fun timesOf(uri: Uri): Times {
+        try {
+            contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.DATA),
+                null, null, null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val path = c.getString(2)
+                    val fileMs = try { if (path != null) java.io.File(path).lastModified() else 0L } catch (_: Exception) { 0L }
+                    return Times(if (c.isNull(0)) 0L else c.getLong(0), c.getLong(1), fileMs, path)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return Times(0L, 0L, 0L, null)
+    }
+
+    /**
+     * 옮기거나 복사한 파일들의 시각을 원래대로 맞춘다. 파일 수정 시각을 되돌리고(앱이 쓸 수 있는 파일일 때)
+     * MediaStore 에 다시 읽게 한 뒤, 촬영 시각이 비었거나 달라졌으면 다시 넣는다.
+     * 다시 읽기가 촬영 시각을 지울 수 있어 촬영 시각은 마지막에 넣는다. 못 맞춰도 정리는 그대로 성공으로 둔다.
+     */
+    private fun keepTimes(items: List<Pair<Uri, Times>>) {
+        if (items.isEmpty()) return
+        val rescan = ArrayList<String>()
+        for ((uri, want) in items) {
+            try {
+                val now = timesOf(uri)
+                if (want.fileMs > 0 && now.path != null && kotlin.math.abs(now.fileMs - want.fileMs) > 2000) {
+                    if (java.io.File(now.path).setLastModified(want.fileMs)) rescan.add(now.path)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        if (rescan.isNotEmpty()) {
+            val latch = CountDownLatch(rescan.size)
+            MediaScannerConnection.scanFile(this, rescan.toTypedArray(), null) { _, _ -> latch.countDown() }
+            latch.await(3L + rescan.size / 50, TimeUnit.SECONDS)
+        }
+        for ((uri, want) in items) {
+            if (want.taken <= 0) continue
+            try {
+                if (timesOf(uri).taken != want.taken) {
+                    val cv = ContentValues().apply { put(MediaStore.MediaColumns.DATE_TAKEN, want.taken) }
+                    contentResolver.update(uri, cv, null, null)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** 시험용: 모든 사진·동영상의 이름·폴더·시각. */
+    private fun mediaDates(): List<Map<String, Any?>> {
+        val out = ArrayList<Map<String, Any?>>()
+        val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val sel = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)"
+        val args = arrayOf(
+            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
+        )
+        contentResolver.query(
+            uri,
+            arrayOf(
+                MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.MediaColumns.DATA
+            ),
+            sel, args, null
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val path = c.getString(6)
+                out.add(mapOf(
+                    "id" to c.getLong(0), "name" to c.getString(1), "rel" to c.getString(2),
+                    "taken" to (if (c.isNull(3)) 0L else c.getLong(3)), "added" to c.getLong(4), "modified" to c.getLong(5),
+                    "fileMs" to (try { if (path != null) java.io.File(path).lastModified() else 0L } catch (_: Exception) { 0L })
+                ))
+            }
+        }
+        return out
     }
 
     private fun listFolder(relativePath: String): List<String> {
@@ -401,11 +505,16 @@ class MainActivity : FlutterActivity() {
     private fun moveAll(uris: List<Uri>, relativePath: String): Int {
         var moved = 0
         var firstError: Exception? = null
+        val keep = ArrayList<Pair<Uri, Times>>()
         for (uri in uris) {
+            // 옮기기 전 시각. 옮긴 뒤 바뀌었으면 되돌린다(갤러리 '최근 항목' 순서 유지).
+            val before = timesOf(uri)
             val v = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath) }
             // 한 장이 실패해도(지워졌거나 잠긴 파일) 나머지는 옮긴다. 하나도 못 옮겼을 때만 오류.
             try {
-                moved += contentResolver.update(uri, v, null, null)
+                val n = contentResolver.update(uri, v, null, null)
+                moved += n
+                if (n > 0) keep.add(uri to before)
             } catch (e: Exception) {
                 // 새 폴더에 같은 이름 파일이 있으면 실패한다. 이름 뒤에 _1 을 붙여 한 번 더.
                 val renamed = try {
@@ -413,7 +522,7 @@ class MainActivity : FlutterActivity() {
                     val dot = name.lastIndexOf('.')
                     val alt = if (dot > 0) name.substring(0, dot) + "_1" + name.substring(dot) else name + "_1"
                     v.put(MediaStore.MediaColumns.DISPLAY_NAME, alt)
-                    contentResolver.update(uri, v, null, null)
+                    contentResolver.update(uri, v, null, null).also { if (it > 0) keep.add(uri to before) }
                 } catch (e2: Exception) {
                     0
                 }
@@ -421,6 +530,7 @@ class MainActivity : FlutterActivity() {
                 if (renamed == 0 && firstError == null) firstError = e
             }
         }
+        keepTimes(keep)
         if (moved == 0 && firstError != null) throw firstError
         return moved
     }

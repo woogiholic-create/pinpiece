@@ -46,6 +46,10 @@ class _Case {
 
 void _report(String s) => print('E2E| $s'); // ignore: avoid_print
 
+/// id → 이름·폴더·촬영/추가/수정 시각(MediaStore).
+Future<Map<int, Map<Object?, Object?>>> _mediaDates() async =>
+    {for (final m in await AndroidStorage.mediaDates()) m['id'] as int: m};
+
 String _trim(String? p) => (p ?? '').replaceAll(RegExp(r'/+$'), '');
 
 Future<void> _wait(WidgetTester t, bool Function() ok, {required Duration timeout, required String what}) async {
@@ -362,6 +366,7 @@ void main() {
     _noUiError(t, '정리 미리보기');
     // 기본 방식이 '앱 폴더로 옮기기'라 버튼은 '다른 방식' 안에 접혀 있다. 보이면 눌러 확실히 고른다.
     if (find.text(l.moveToAppFolder).evaluate().isNotEmpty) await _tapText(t, find.text(l.moveToAppFolder), '앱 폴더로 옮기기');
+    final datesBefore = await _mediaDates();
     await _tapText(t, find.text(l.planRun), '이대로 정리');
     // 정리가 끝나면 폴더마다 몇 장 들어갔는지 결과 창이 뜬다. 확인을 눌러 닫는다.
     await _wait(t, () => find.text(l.planResultTitle).evaluate().isNotEmpty || find.byType(PlanPage).evaluate().isEmpty,
@@ -379,6 +384,34 @@ void main() {
     _noUiError(t, '정리 뒤');
     for (final line in api.log.take(12).toList().reversed) {
       _report('log $line');
+    }
+    // 옮긴 사진·동영상의 시각(갤러리 '최근 항목' 정렬에 쓰는 값)이 그대로인지 본다.
+    {
+      final after = await _mediaDates();
+      var moved = 0;
+      final diff = <String, int>{'taken': 0, 'added': 0, 'modified': 0, 'file': 0};
+      final examples = <String>[];
+      for (final e in after.entries) {
+        final b = datesBefore[e.key];
+        if (b == null || b['rel'] == e.value['rel']) continue;
+        moved++;
+        final a = e.value;
+        final ch = <String>[
+          if (a['taken'] != b['taken']) 'taken',
+          if (a['added'] != b['added']) 'added',
+          if (a['modified'] != b['modified']) 'modified',
+          if (((a['fileMs'] as int) - (b['fileMs'] as int)).abs() > 2000) 'file',
+        ];
+        for (final c in ch) {
+          diff[c] = diff[c]! + 1;
+        }
+        if (ch.isNotEmpty && examples.length < 3) {
+          examples.add('${a['name']} ${ch.map((c) => '$c ${b[c == 'file' ? 'fileMs' : c]}->${a[c == 'file' ? 'fileMs' : c]}').join(', ')}');
+        }
+      }
+      _report('dates after move: moved $moved, changed $diff${examples.isEmpty ? '' : ' e.g. ${examples.join(' / ')}'}');
+      if (diff['taken']! > 0) failed.add('옮긴 사진 촬영 시각 바뀜 ${diff['taken']}');
+      if (diff['modified']! > 0 || diff['file']! > 0) failed.add('옮긴 사진 수정 시각 바뀜 ${diff['modified']}/${diff['file']}');
     }
     // 정리를 마친 뒤에는 '이대로 정리 실행' 숫자가 남지 않아야 한다(정리한 사진은 다시 세지 않는다).
     final runLabels = [
