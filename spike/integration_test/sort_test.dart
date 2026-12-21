@@ -233,6 +233,8 @@ void main() {
     await _wait(t, () => find.byKey(const ValueKey('sort-guide-ok')).evaluate().isNotEmpty,
         timeout: const Duration(seconds: 30), what: '정리 전 안내 창');
     _report('sort guide shown');
+    // 한국어 환경에서는 15초마다 찍는 화면 캡처에 안내 창이 남도록 잠깐 둔다.
+    if (l.localeName.startsWith('ko')) await _settle(t, const Duration(seconds: 17));
     await _tapText(t, find.byKey(const ValueKey('sort-guide-ok')), '안내 확인');
     await _wait(
       t,
