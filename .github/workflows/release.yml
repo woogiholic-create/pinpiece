@@ -129,7 +129,9 @@ jobs:
             echo '```'
             grep "uses-permission" badging.txt | sed "s/uses-permission: name=//"
             echo '```'
-          } | tee release-report.md >> "$GITHUB_STEP_SUMMARY"
+          } > release-report.md
+          cat release-report.md
+          cat release-report.md >> "$GITHUB_STEP_SUMMARY"
           mkdir -p out
           cp "$AAB" "out/pinpiece-1.0.0-$VCODE-$SIGNED_WITH.aab"
           cp "$APK" "out/pinpiece-1.0.0-$VCODE-$SIGNED_WITH.apk"
