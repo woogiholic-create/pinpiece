@@ -618,8 +618,13 @@ void main() {
       (t.widget(find.byKey(const ValueKey('coupon-field'))) as TextField).controller!.text = 'jwyyyj';
       await t.pump();
       final typed = (t.widget(find.byKey(const ValueKey('coupon-field'))) as TextField).controller?.text;
-      await _tapText(t, find.byKey(const ValueKey('coupon-apply')), '쿠폰 넣기');
+      // 키보드가 올라오며 창이 움직이는 중이면 누름이 빗나갈 수 있어, 안 들어갔으면 두 번까지 다시 누른다.
+      FocusManager.instance.primaryFocus?.unfocus();
       await _settle(t);
+      for (var k = 0; k < 3 && q.bonus == 0 && find.byKey(const ValueKey('coupon-apply')).evaluate().isNotEmpty; k++) {
+        await _tapText(t, find.byKey(const ValueKey('coupon-apply')), '쿠폰 넣기');
+        await _settle(t);
+      }
       _report('coupon typed "$typed", bonus ${q.bonus}, sheet ${find.byKey(const ValueKey('paywall')).evaluate().length}');
       // 창이 닫히는 움직임이 끝나야 결과가 온다(화면을 그려 줘야 끝난다).
       await _wait(t, () => find.byKey(const ValueKey('paywall')).evaluate().isEmpty,
