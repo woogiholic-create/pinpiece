@@ -109,19 +109,22 @@ jobs:
           TSDK=$(grep -o "targetSdkVersion:'[^']*'" badging.txt | cut -d"'" -f2)
           DEBUGGABLE=$(grep -c "application-debuggable" badging.txt || true)
           ADID=$( (grep -c "AD_ID" perms.txt badging.txt || true) | awk -F: '{s+=$2} END {print s+0}')
-          CERT=$( (keytool -printcert -jarfile "$APK" 2>/dev/null || true) | (grep -m1 "SHA256:" || true) | sed 's/.*SHA256: //')
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          CERT=$( ("$SIGNER" verify --print-certs "$APK" 2>/dev/null || true) | (grep -m1 "SHA-256 digest:" || true) | sed 's/.*SHA-256 digest: //')
+          LOC=$( (grep -c "ACCESS_FINE_LOCATION\|ACCESS_COARSE_LOCATION" badging.txt || true) | head -1)
           fail=0
           [ "$PKG" = "app.travels.pinpiece" ] || { echo "::error::패키지 이름이 $PKG"; fail=1; }
           [ "$VNAME" = "1.0.0" ] || { echo "::error::버전 이름이 $VNAME"; fail=1; }
           [ "$TSDK" = "36" ] || { echo "::error::targetSdk 가 $TSDK"; fail=1; }
           [ "$DEBUGGABLE" = "0" ] || { echo "::error::디버그 빌드로 표시됨"; fail=1; }
           [ "$ADID" = "0" ] || { echo "::error::AD_ID 권한이 들어 있음"; fail=1; }
+          [ "$LOC" = "0" ] || { echo "::error::위치 권한이 들어 있음"; fail=1; }
           {
             echo "## 출시 빌드 ($(echo $GITHUB_SHA | cut -c1-7))"
             echo ""
             if [ "$SIGNED_WITH" = "upload" ]; then echo "- 서명: **업로드 키** (Play 에 올릴 수 있음)"; else echo "- 서명: **테스트 키** (Play 에 올리지 마세요. 업로드 키 Secrets 를 넣고 다시 실행)"; fi
             echo "- 패키지: $PKG, 버전 $VNAME ($VCODE), targetSdk $TSDK"
-            echo "- 디버그 표시: $([ "$DEBUGGABLE" = "0" ] && echo 없음 || echo 있음), AD_ID 권한: $([ "$ADID" = "0" ] && echo 없음 || echo 있음)"
+            echo "- 디버그 표시: $([ "$DEBUGGABLE" = "0" ] && echo 없음 || echo 있음), AD_ID 권한: $([ "$ADID" = "0" ] && echo 없음 || echo 있음), 위치 권한: $([ "$LOC" = "0" ] && echo 없음 || echo 있음)"
             echo "- 서명 인증서 SHA-256: \`$CERT\`"
             echo "- AAB $(du -h "$AAB" | cut -f1), APK $(du -h "$APK" | cut -f1)"
             echo ""

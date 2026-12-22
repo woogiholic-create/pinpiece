@@ -314,18 +314,28 @@ def patch_release_signing():
     print("출시 서명: 업로드 키(환경 변수) 또는 테스트 키")
 
 
+# 라이브러리가 몰래 넣는 권한 가운데 앱이 쓰지 않는 것. 광고·분석이 없고, 기기 위치도 쓰지 않는다
+# (지도 라이브러리가 '내 위치' 표시용으로 위치 권한을 넣지만 앱은 그 기능을 쓰지 않는다). 데이터 보안 답과 맞춘다.
+BLOCKED_PERMISSIONS = [
+    "com.google.android.gms.permission.AD_ID",
+    "android.permission.ACCESS_FINE_LOCATION",
+    "android.permission.ACCESS_COARSE_LOCATION",
+]
+
+
 def patch_no_ad_id():
-    """광고 ID 권한이 라이브러리를 통해 들어오지 않게 막는다(광고·분석 없음, 데이터 보안 답과 맞춘다)."""
+    """[BLOCKED_PERMISSIONS] 를 tools:node="remove" 로 막는다."""
     path = os.path.join(SPIKE, "android", "app", "src", "main", "AndroidManifest.xml")
     s = open(path, encoding="utf-8").read()
-    if "permission.AD_ID" in s:
+    missing = [p for p in BLOCKED_PERMISSIONS if f'"{p}" tools:node="remove"' not in s]
+    if not missing:
         return
     if "xmlns:tools" not in s:
         s = s.replace("<manifest ", '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
-    s = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1)
-               + '\n    <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />', s, count=1)
+    lines = "".join(f'\n    <uses-permission android:name="{p}" tools:node="remove" />' for p in missing)
+    s = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1) + lines, s, count=1)
     open(path, "w", encoding="utf-8").write(s)
-    print("광고 ID 권한: 막음")
+    print("쓰지 않는 권한 막음: " + ", ".join(p.split(".")[-1] for p in missing))
 
 
 def patch_min_sdk():
