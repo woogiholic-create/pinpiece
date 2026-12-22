@@ -584,7 +584,7 @@ void main() {
       await _settle(t);
       final wrong = txt('paywall-msg');
       // 두 번째 글자 넣기는 기기 키보드와 엉켜 안 들어갈 때가 있어 입력 칸 값을 바로 바꾼다.
-      (t.widget(find.byKey(const ValueKey('coupon-field'))) as TextField).controller!.text = 'pinpiece1000';
+      (t.widget(find.byKey(const ValueKey('coupon-field'))) as TextField).controller!.text = 'jwyyyj';
       await t.pump();
       final typed = (t.widget(find.byKey(const ValueKey('coupon-field'))) as TextField).controller?.text;
       await _tapText(t, find.byKey(const ValueKey('coupon-apply')), '쿠폰 넣기');

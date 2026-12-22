@@ -8,11 +8,11 @@ void main() {
     expect(q.remaining, 10);
     expect(q.allows(10), isTrue);
     expect(q.allows(11), isFalse);
-    expect(q.redeem('PINPIECE1000', promo: false), CouponResult.closed);
+    expect(q.redeem('JWYYYJ', promo: false), CouponResult.closed);
     expect(q.redeem('nope', promo: true), CouponResult.wrong);
-    expect(q.redeem(' pinpiece-1000 ', promo: true), CouponResult.ok);
+    expect(q.redeem(' jw-yyyj ', promo: true), CouponResult.ok);
     expect(q.remaining, 1010);
-    expect(q.redeem('PINPIECE1000', promo: true), CouponResult.alreadyUsed);
+    expect(q.redeem('JWYYYJ', promo: true), CouponResult.alreadyUsed);
     expect(q.limit, 3000);
   });
 

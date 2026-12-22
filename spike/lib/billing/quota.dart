@@ -7,7 +7,7 @@ const freePhotoLimit = 2000;
 const couponBonus = 1000;
 
 /// 홍보 쿠폰 문구(대소문자·띄어쓰기는 가리지 않는다). 바꾸려면 이 값만 바꾸고 새 버전을 낸다.
-const promoCouponCode = 'PINPIECE1000';
+const promoCouponCode = 'JWYYYJ';
 
 /// 쿠폰 문구를 비교하기 쉬운 꼴로(대문자, 띄어쓰기·- 없앰).
 String normalizeCoupon(String s) => s.toUpperCase().replaceAll(RegExp(r'[\s\-_]'), '');

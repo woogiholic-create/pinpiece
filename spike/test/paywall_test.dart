@@ -30,7 +30,7 @@ void main() {
     await t.tap(find.byKey(const ValueKey('coupon-apply')));
     await t.pumpAndSettle();
     expect(find.text('쿠폰 문구가 맞지 않아요'), findsOneWidget);
-    await t.enterText(find.byKey(const ValueKey('coupon-field')), 'pinpiece1000');
+    await t.enterText(find.byKey(const ValueKey('coupon-field')), 'jwyyyj');
     await t.tap(find.byKey(const ValueKey('coupon-apply')));
     await t.pumpAndSettle();
     expect(await f, PaywallChoice.all);
