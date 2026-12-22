@@ -583,10 +583,11 @@ void main() {
       await _tapText(t, find.byKey(const ValueKey('coupon-apply')), '틀린 쿠폰');
       await _settle(t);
       final wrong = txt('paywall-msg');
-      await t.enterText(find.byKey(const ValueKey('coupon-field')), 'pinpiece1000');
+      // 두 번째 글자 넣기는 기기 키보드와 엉켜 안 들어갈 때가 있어 입력 칸 값을 바로 바꾼다.
+      (t.widget(find.byKey(const ValueKey('coupon-field'))) as TextField).controller!.text = 'pinpiece1000';
       await t.pump();
       final typed = (t.widget(find.byKey(const ValueKey('coupon-field'))) as TextField).controller?.text;
-      await t.testTextInput.receiveAction(TextInputAction.done);
+      await _tapText(t, find.byKey(const ValueKey('coupon-apply')), '쿠폰 넣기');
       await _settle(t);
       _report('coupon typed "$typed", bonus ${q.bonus}, sheet ${find.byKey(const ValueKey('paywall')).evaluate().length}');
       // 창이 닫히는 움직임이 끝나야 결과가 온다(화면을 그려 줘야 끝난다).
