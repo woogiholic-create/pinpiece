@@ -584,10 +584,14 @@ void main() {
       await _settle(t);
       final wrong = txt('paywall-msg');
       await t.enterText(find.byKey(const ValueKey('coupon-field')), 'pinpiece1000');
-      await _tapText(t, find.byKey(const ValueKey('coupon-apply')), '쿠폰 넣기');
+      await t.pump();
+      final typed = (t.widget(find.byKey(const ValueKey('coupon-field'))) as TextField).controller?.text;
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(t);
+      _report('coupon typed "$typed", bonus ${q.bonus}, sheet ${find.byKey(const ValueKey('paywall')).evaluate().length}');
       // 창이 닫히는 움직임이 끝나야 결과가 온다(화면을 그려 줘야 끝난다).
       await _wait(t, () => find.byKey(const ValueKey('paywall')).evaluate().isEmpty,
-          timeout: const Duration(seconds: 15), what: '쿠폰 넣은 뒤 창 닫힘(${find.byKey(const ValueKey('paywall-msg')).evaluate().isEmpty ? '' : txt('paywall-msg')})');
+          timeout: const Duration(seconds: 15), what: '쿠폰 넣은 뒤 창 닫힘');
       final choice = await r1.timeout(const Duration(seconds: 5));
       await _settle(t);
       _report('coupon: wrong "$wrong", then ${choice.name}, bonus ${q.bonus}, remaining ${q.remaining}');

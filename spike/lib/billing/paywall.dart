@@ -118,17 +118,18 @@ class _PaywallState extends State<_Paywall> {
     if (r == CouponResult.ok) await q.save(widget.store);
     if (!mounted) return;
     FocusScope.of(context).unfocus();
+    // 쿠폰으로 이번 정리를 다 할 수 있게 됐으면 바로 닫고 계속한다(넣었다는 말은 아래 알림으로).
+    if (r == CouponResult.ok && widget.need > 0 && q.allows(widget.need)) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(l.couponOk(couponBonus))));
+      Navigator.pop(context, PaywallChoice.all);
+      return;
+    }
     setState(() => _msg = switch (r) {
           CouponResult.ok => l.couponOk(couponBonus),
           CouponResult.wrong => l.couponWrong,
           CouponResult.alreadyUsed => l.couponUsed,
           CouponResult.closed => l.couponClosed,
         });
-    // 쿠폰으로 이번 정리를 다 할 수 있게 됐으면 바로 닫고 계속한다.
-    if (r == CouponResult.ok && widget.need > 0 && q.allows(widget.need)) {
-      await Future<void>.delayed(const Duration(milliseconds: 900));
-      if (mounted) Navigator.pop(context, PaywallChoice.all);
-    }
   }
 
   @override
