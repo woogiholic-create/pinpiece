@@ -21,6 +21,7 @@ dependencies:
   maplibre_gl: any
   # 폴더 사진 목록에서 동영상 재생
   video_player: any
+  url_launcher: any
 
 dev_dependencies:
   flutter_test:

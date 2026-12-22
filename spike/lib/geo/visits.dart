@@ -154,6 +154,25 @@ class Visit {
 
   String get effectiveCoverId => coverId ?? photos.first.id;
 
+  /// [keep] 이 남기는 사진만 가진 같은 여행(복사본). 남는 사진이 없으면 null.
+  /// 정리 화면이 '지금 정리할 사진'만 세고 보여 줄 때 쓴다.
+  Visit? keepOnly(bool Function(String id) keep) {
+    final air = {for (final p in airportPhotos) p.id};
+    final main = [for (final p in photos) if (!air.contains(p.id) && keep(p.id)) p];
+    if (main.isEmpty) return null;
+    final v = Visit(countryCode, main.first);
+    for (final p in main.skip(1)) {
+      v.add(p);
+    }
+    for (final p in airportPhotos) {
+      if (!keep(p.id)) continue;
+      v.photos.add(p);
+      v.airportPhotos.add(p);
+    }
+    v.coverId = coverId;
+    return v;
+  }
+
   /// 폴더 이름: 2025-05-12~05-16 (해가 바뀌면 2024-12-30~2025-01-03)
   String folderName() {
     String two(int n) => n.toString().padLeft(2, '0');

@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' as ml show LatLng;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'app_flags.dart';
 import 'clues/batches.dart';
@@ -198,6 +199,15 @@ abstract class ScanPageTestApi {
   /// 앨범 고르기 화면 열기(정리된 앨범 테두리 캡처용).
   Future<void> pickAlbums();
 
+  /// 정리 화면이 세는 여행 수(지금 정리할 사진만).
+  int get orgTripCount;
+
+  /// 정리 화면 여행 카드의 여행지 글.
+  String get tripPlacesText;
+
+  /// 정리 화면 미리보기 폴더: '경로 장수'.
+  List<String> get previewFolders;
+
   /// 무료 개수·쿠폰·평생이용권(시험에서 값을 바꾼다).
   Quota get quota;
 
@@ -261,6 +271,13 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   @override
   Future<void> pickAlbums() => _pickAlbums();
+  @override
+  int get orgTripCount => _orgVisits.length;
+  @override
+  String get tripPlacesText => _tripPlaces(AppLocalizations.of(context));
+  @override
+  List<String> get previewFolders =>
+      _orgVisits.isEmpty ? const [] : [for (final e in _previewEntries()) '${e.segments.join('/')} ${e.count}'];
   @override
   Quota get quota => _quota;
   @override
@@ -1368,8 +1385,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   Scanned _byId(String id) => (_index ??= {for (final s in _items) s.asset.id: s})[id]!;
 
   /// 화면의 방문을 폴더 계획용 요약으로. 정리와 "샘플 보기"가 같은 이름 규칙을 쓴다.
-  List<VisitSummary> _summaries() => [
-        for (final v in _visits)
+  List<VisitSummary> _summaries([List<Visit>? visits]) => [
+        for (final v in visits ?? _visits)
           VisitSummary(
             countryCode: v.countryCode,
             country: _countryNameOf(v),
@@ -1500,6 +1517,54 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     if (!Platform.isAndroid) return false;
     final rel = _byId(id).asset.relativePath ?? '';
     return rel.startsWith('Pictures/${_organizer.appFolder}/');
+  }
+
+  /// 지금 정리할 사진인지. 앱은 지도·스탬프를 그리려고 예전에 정리한 내 폴더도 함께 읽는다.
+  /// 그 사진, 방금 정리를 마친 사진, 이미 정리된 여행 폴더 안의 사진은 정리 화면에서 세지도 보여 주지도 않는다.
+  bool _toOrganize(String id) => !_viewOnly.contains(_albumOf[id]) && !_organizedIds.contains(id) && !_alreadySorted(id);
+
+  List<Visit>? _orgCache;
+  Object? _orgKey;
+
+  /// 정리 화면 전용 여행 목록: 지금 정리할 사진만 남긴 여행들(여행 수·여행지·미리보기·사진 수가 모두 이걸 본다).
+  /// 지도·스탬프·폴더 탭은 [_visits](읽은 사진 전부)를 그대로 쓴다.
+  List<Visit> get _orgVisits {
+    final key = (identityHashCode(_visits), _visits.length, _organizedIds.length, _viewOnly.length, _items.length);
+    if (_orgCache != null && _orgKey == key) return _orgCache!;
+    _orgKey = key;
+    return _orgCache = [for (final v in _visits) v.keepOnly(_toOrganize)].whereType<Visit>().toList();
+  }
+
+  /// 정리 화면에서 셀 사진(위치 있음·없음 모두). [_toOrganize] 와 같은 기준.
+  List<Scanned> get _orgItems => [for (final s in _items) if (_toOrganize(s.asset.id)) s];
+
+  /// '이대로 정리 실행 (n)' 의 n: 고른 앨범 가운데 정리할 사진이 남은 앨범 수(사진을 직접 골랐으면 여행 수).
+  int get _runCount {
+    final org = _orgVisits;
+    if (org.isEmpty) return 0;
+    if (_pickedPhotos == null && !_albums.isAll) {
+      final albums = {for (final v in org) for (final p in v.photos) _albumOf[p.id]}..remove(null);
+      if (albums.isNotEmpty) return albums.length;
+    }
+    return org.length;
+  }
+
+  /// 정리 화면에 보여 줄 폴더(이름·장수). 실제 정리 계획과 같은 것을 보여 준다.
+  /// 정리할 사진이 없으면 예시 여행으로 보여 준다.
+  List<FolderEntry> _previewEntries() {
+    if (_orgVisits.isEmpty) return planFolders(_pattern, exampleVisits(lang: _folderLang), citySub: _citySub);
+    String cc(List<String> ids) {
+      for (final id in ids) {
+        final c = _byId(id).place?.countryCode;
+        if (c != null && c != _home) return c;
+      }
+      return _byId(ids.first).place?.countryCode ?? '';
+    }
+
+    return [
+      for (final p in _planItems())
+        if (p.targetRel == null && p.assetIds.isNotEmpty) FolderEntry(p.defaultSegments, p.assetIds.length, countryCode: cc(p.assetIds)),
+    ];
   }
 
   /// 지도에서 핀을 꽂아 묶음을 넣을 곳을 만든다. 같은 나라 여행이 가까운 때에 있으면 그 여행 폴더로,
@@ -1691,7 +1756,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     }
     // 나라·도시 이름이 너무 길면(예: United States of America) 줄인 이름을 쓸지 먼저 고르게 한다.
     // 폴더 이름에 들어가는 조각만 묻는다(나라를 안 쓰면 나라 이름은, 도시를 안 쓰면 도시 이름은 묻지 않는다).
-    final names = shortNameCandidates(_pattern, _summaries(), citySub: _citySub);
+    final names = shortNameCandidates(_pattern, _summaries(_orgVisits), citySub: _citySub);
     if (await askShortNames(context, _store, names)) {
       _viewCache = null;
       _addLog('short names ${folderShortNames.length}');
@@ -1773,9 +1838,6 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     _addLog('map folders changed: ${mf.all.length} (shown ${mf.shownKeys.length})');
     await _refreshPhotos();
   }
-
-  /// 폴더 모양 미리보기에 쓸 여행: 불러온 사진이 있으면 내 여행, 없으면 예시 여행.
-  List<VisitSummary> _mockVisits() => _visits.isEmpty ? exampleVisits(lang: _folderLang) : _summaries();
 
   /// 설정: 자주 안 바꾸는 것들과 개발자 메뉴는 여기로 모은다.
   Future<void> _openSettings(AppLocalizations l) async {
@@ -2079,10 +2141,17 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
               ),
               if (privacyPolicyVisible(kPrivacyPolicyUrl))
                 ListTile(
+                  key: const ValueKey('settings-privacy'),
                   leading: const Icon(Icons.privacy_tip_outlined),
                   title: Text(l.privacyPolicy),
                   subtitle: const Text(kPrivacyPolicyUrl),
-                  onTap: () => Clipboard.setData(const ClipboardData(text: kPrivacyPolicyUrl)),
+                  trailing: const Icon(Icons.open_in_new),
+                  // 브라우저로 연다. 열 수 없으면 주소를 복사해 둔다.
+                  onTap: () async {
+                    final ok = await launchUrl(Uri.parse(kPrivacyPolicyUrl), mode: LaunchMode.externalApplication)
+                        .catchError((_) => false);
+                    if (!ok) await Clipboard.setData(const ClipboardData(text: kPrivacyPolicyUrl));
+                  },
                 ),
               if (kDevMenuEnabled) const Divider(height: 24),
               if (kDevMenuEnabled)
@@ -2670,8 +2739,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   /// 아래 큰 "이대로 정리 실행" 버튼 줄.
   Widget _runBar(AppLocalizations l, {EdgeInsets padding = const EdgeInsets.fromLTRB(16, 10, 16, 12)}) {
-    // 지도에만 쓰는 내 폴더 사진은 정리하지 않으므로, 정리할 폴더 수로 버튼을 켠다.
-    final n = _visits.isEmpty ? 0 : _planItems().length;
+    // 지금 정리할 사진이 있는 앨범 수로 버튼을 켠다(정리를 마친 앨범·지도용 내 폴더는 세지 않는다).
+    final n = _runCount;
     return Container(
         decoration: BoxDecoration(
           color: Pin.paper,
@@ -2763,10 +2832,11 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   Widget _organizeWide(AppLocalizations l) {
     final w = MediaQuery.sizeOf(context).width;
     final leftW = (w * 0.4).clamp(320.0, 480.0).toDouble();
-    final withGps = _items.where((s) => s.place != null).length;
-    final noGps = _items.where((s) => s.place == null).toList();
-    final total = _visits.fold<int>(0, (n, v) => n + v.photos.length);
-    final entries = planFolders(_pattern, _mockVisits(), citySub: _citySub);
+    final org = _orgVisits;
+    final withGps = _orgItems.where((s) => s.place != null).length;
+    final noGps = _orgItems.where((s) => s.place == null).toList();
+    final total = org.fold<int>(0, (n, v) => n + v.photos.length);
+    final entries = _previewEntries();
     final Widget right;
     if (!_scanned && !_busy) {
       right = Center(child: SingleChildScrollView(child: _noPhotos(l, big: true)));
@@ -2776,8 +2846,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         children: [
           if (_busy) _progress(l),
           if (_limited) _notice(l.limitedNotice(_items.length), l.allowAll, _allowAllPhotos),
-          if (_scanned && !_busy && _visits.isEmpty) _emptyReason(l, withGps),
-          if (_visits.isNotEmpty) ...[
+          if (_scanned && !_busy && org.isEmpty) _emptyReason(l, withGps),
+          if (org.isNotEmpty) ...[
             Card(
               margin: EdgeInsets.zero,
               child: Padding(
@@ -2839,8 +2909,9 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   /// 정리 모드: 사진 고르기와 폴더 이름만. 지도는 없다.
   Widget _organizeBody(AppLocalizations l) {
-    final withGps = _items.where((s) => s.place != null).length;
-    final noGps = _items.where((s) => s.place == null).toList();
+    final org = _orgVisits;
+    final withGps = _orgItems.where((s) => s.place != null).length;
+    final noGps = _orgItems.where((s) => s.place == null).toList();
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
@@ -2853,8 +2924,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         if (_busy) _progress(l),
         if (!_scanned && !_busy) _noPhotos(l),
         if (_limited) _notice(l.limitedNotice(_items.length), l.allowAll, _allowAllPhotos),
-        if (_scanned && !_busy && _visits.isEmpty) _emptyReason(l, withGps),
-        if (_visits.isNotEmpty) _foundCard(l, withGps),
+        if (_scanned && !_busy && org.isEmpty) _emptyReason(l, withGps),
+        if (org.isNotEmpty) _foundCard(l, withGps),
         if (noGps.isNotEmpty) _noGpsTile(l, noGps),
         _stepTitle(3, l.step3Title, l.step3Sub),
         DashedButton(icon: Icons.drive_file_rename_outline, label: l.renameEntry, onPressed: _pickRenameFolders),
@@ -2919,7 +2990,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   /// 찾은 여행지: 최근 여행부터 3곳(나라 + 가장 많이 찍은 도시), 더 있으면 '외 n곳'.
   String _tripPlaces(AppLocalizations l) {
-    final all = _summaries();
+    final all = _summaries(_orgVisits);
     final order = [for (var i = 0; i < all.length; i++) i]..sort((a, b) => all[b].start.compareTo(all[a].start));
     String name(VisitSummary v) {
       if (v.cityCounts.isEmpty) return v.country;
@@ -2934,8 +3005,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   /// 찾은 여행 수 카드.
   Widget _foundCard(AppLocalizations l, int withGps) {
-    final countries = _items.map((s) => s.place?.countryCode).whereType<String>().toSet();
-    final cities = _items.map((s) => s.place?.cityName).whereType<String>().toSet();
+    final countries = _orgItems.map((s) => s.place?.countryCode).whereType<String>().toSet();
+    final cities = _orgItems.map((s) => s.place?.cityName).whereType<String>().toSet();
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 16, 10, 14),
@@ -2944,7 +3015,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           const SizedBox(width: 14),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(l.tripsFound(_visits.length), style: Theme.of(context).textTheme.titleMedium),
+              Text(l.tripsFound(_orgVisits.length), style: Theme.of(context).textTheme.titleMedium),
               if (_tripPlaces(l).isNotEmpty) ...[
                 const SizedBox(height: 3),
                 Text(_tripPlaces(l),
@@ -3232,7 +3303,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   /// 폴더 구성 화면으로 가는 줄. 지금 규칙으로 만든 폴더 이름 하나를 미리 보여 준다.
   Widget _rulesRow(AppLocalizations l) {
-    final entries = planFolders(_pattern, _mockVisits(), citySub: _citySub);
+    final entries = _previewEntries();
     final sample = entries.isEmpty ? '' : entries.first.segments.join('/');
     final row = Material(
       color: Pin.card,
@@ -3327,7 +3398,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   }
 
   Widget _rulesCard(BuildContext c, AppLocalizations l, VoidCallback refresh) {
-    final entries = planFolders(_pattern, _mockVisits(), citySub: _citySub);
+    final entries = _previewEntries();
     return DashedCard(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -3359,7 +3430,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
           _partChips(l, refresh),
           const SizedBox(height: 18),
           GalleryTiles(
-            title: _visits.isEmpty ? l.styleExampleCaption : l.galleryLooks,
+            title: _orgVisits.isEmpty ? l.styleExampleCaption : l.galleryLooks,
             entries: entries,
             countLabel: l.previewCount,
           ),
@@ -3372,8 +3443,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
         context,
         MaterialPageRoute(
           builder: (_) => StatefulBuilder(builder: (c, setPage) {
-            final entries = planFolders(_pattern, _mockVisits(), citySub: _citySub);
-            final total = _visits.fold<int>(0, (n, v) => n + v.photos.length);
+            final entries = _previewEntries();
+            final total = _orgVisits.fold<int>(0, (n, v) => n + v.photos.length);
             return Scaffold(
               appBar: AppBar(
                 titleSpacing: 0,
@@ -3393,7 +3464,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                   FolderPathRows(entries: entries, root: _organizer.appFolder),
                   const SizedBox(height: 12),
                   DashedButton(icon: Icons.drive_file_rename_outline, label: l.renameEntry, onPressed: _pickRenameFolders),
-                  if (_visits.isNotEmpty) ...[
+                  if (_orgVisits.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     Text(l.resultLooks, style: Theme.of(c).textTheme.titleMedium),
                     const SizedBox(height: 10),
@@ -3408,8 +3479,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
                     child: PinButton(
                       icon: Icons.auto_awesome,
-                      label: _visits.isEmpty ? l.runOrganize : l.runOrganizeN(_planItems().length),
-                      onPressed: _busy || _visits.isEmpty ? null : _openPlan,
+                      label: _runCount == 0 ? l.runOrganize : l.runOrganizeN(_runCount),
+                      onPressed: _busy || _runCount == 0 ? null : _openPlan,
                     ),
                   ),
                 ),
@@ -3421,7 +3492,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   /// 정리될 사진 몇 장을 가로로.
   Widget _resultStrip(AppLocalizations l, int total, {double height = 150, double? single}) {
-    final ids = [for (final v in _visits) ...v.photos.map((p) => p.id)].take(8).toList();
+    final ids = [for (final v in _orgVisits) ...v.photos.map((p) => p.id)].take(8).toList();
     return SizedBox(
       height: height,
       child: Stack(children: [

@@ -11,9 +11,9 @@ const bool kDevMenuEnabled = !kReleaseMode || bool.fromEnvironment('PINPIECE_DEV
 bool travelModeVisible({required bool devMenuEnabled, required bool savedEnabled}) =>
     devMenuEnabled && savedEnabled;
 
-/// 개인정보처리방침 주소. 저장소가 비공개라 아직 공개 주소가 없다.
-/// 공개 주소를 정하면 여기에 넣는다(비어 있으면 설정에 항목을 보이지 않는다, #45 D-2).
-const String kPrivacyPolicyUrl = '';
+/// 개인정보처리방침 주소(운영: 웰링에셋). 저장소 docs/privacy-policy.md 를 GitHub Pages 로 공개한 주소.
+/// 비어 있으면 설정에 항목을 보이지 않는다.
+const String kPrivacyPolicyUrl = 'https://woogiholic-create.github.io/pinpiece/privacy-policy.html';
 
 bool privacyPolicyVisible(String url) => url.trim().isNotEmpty;
 

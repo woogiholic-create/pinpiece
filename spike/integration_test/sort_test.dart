@@ -540,6 +540,37 @@ void main() {
       ];
       _report('picked only new folder: ${onlyNew.join(' | ')}');
       if (!onlyNew.contains(l.runOrganizeN(1))) failed.add('새 폴더 하나만 고르면 실행 숫자가 1이 아님: $onlyNew');
+      // 같은 경우에 여행 수·여행지·사진 수·미리보기 폴더도 새 폴더 것만이어야 한다(예전에 정리한 폴더가 섞이면 안 됨).
+      final tripForms = {for (var k = 0; k <= 60; k++) l.tripsFound(k)};
+      final tripTexts = [
+        for (final w in find.byType(Text).evaluate().map((e) => e.widget as Text))
+          if (tripForms.contains(w.data)) w.data!
+      ];
+      // 여행 카드가 화면 아래쪽이면 아직 안 그려져 있을 수 있어 내려서 찾는다.
+      final placesF = find.byKey(const ValueKey('trip-places'));
+      if (placesF.evaluate().isEmpty) {
+        try {
+          await t.scrollUntilVisible(placesF, 300, scrollable: find.byType(Scrollable).first, maxScrolls: 20);
+        } catch (_) {}
+        await _settle(t);
+      }
+      final places = placesF.evaluate().isEmpty ? api.tripPlacesText : ((placesF.evaluate().first.widget as Text).data ?? '');
+      final sub = find.text(l.tripsFoundSub(1, 1, 1)).evaluate().length;
+      _report('only new folder: trips ${tripTexts.join(' | ')}, places "$places", sub(1,1,1) $sub, '
+          'org trips ${api.orgTripCount}, preview ${api.previewFolders.join(' ; ')}');
+      if (api.orgTripCount != 1) failed.add('새 폴더 하나만: 여행 수가 1곳이 아님 ${api.orgTripCount}');
+      if (tripTexts.isNotEmpty && (tripTexts.length != 1 || tripTexts.first != l.tripsFound(1))) {
+        failed.add('새 폴더 하나만: 화면의 여행 수 글이 1곳이 아님 $tripTexts');
+      }
+      if (places.isEmpty || places.contains('·')) failed.add('새 폴더 하나만: 여행지가 새 폴더 하나가 아님 "$places"');
+      if (tripTexts.isNotEmpty && sub != 1) failed.add('새 폴더 하나만: 나라·도시·사진 수가 1·1·1 이 아님');
+      if (api.previewFolders.length != 1 || !api.previewFolders.first.endsWith(' 1')) {
+        failed.add('새 폴더 하나만: 미리보기 폴더가 새 폴더 것만이 아님 ${api.previewFolders}');
+      }
+      if (l.localeName.startsWith('ko') && placesF.evaluate().isNotEmpty) {
+        await t.ensureVisible(placesF.first);
+        await _settle(t, const Duration(seconds: 16));
+      }
       await api.useFolders(dirs);
       await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 3), what: '처음 고른 폴더로 되돌리기');
       // 앨범 고르기: 정리한 앨범은 테마 색 테두리와 '정리됨', 고른 앨범은 체크와 옅은 색(한국어 환경은 캡처되게 잠깐 둔다).
