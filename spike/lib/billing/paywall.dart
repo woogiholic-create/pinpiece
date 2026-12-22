@@ -172,16 +172,12 @@ class _PaywallState extends State<_Paywall> {
                   Row(children: [
                     Icon(Icons.all_inclusive, color: Pin.accent),
                     const SizedBox(width: 8),
-                    Text(l.lifetimeTitle, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                    const Spacer(),
-                    if (o != null && o.promo)
-                      Container(
-                        key: const ValueKey('lifetime-promo'),
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(color: Pin.accent, borderRadius: BorderRadius.circular(10)),
-                        child: Text(l.lifetimePromo(o.percentOff),
-                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800)),
-                      ),
+                    Expanded(
+                      child: Text(l.lifetimeTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                    ),
                   ]),
                   const SizedBox(height: 6),
                   Text(l.lifetimeDesc, style: TextStyle(color: Pin.sub, fontSize: 13.5)),
@@ -191,7 +187,7 @@ class _PaywallState extends State<_Paywall> {
                   else if (o == null)
                     Text(l.lifetimeUnavailable, style: TextStyle(color: Pin.sub, fontSize: 13))
                   else
-                    Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 4, children: [
                       if (o.promo) ...[
                         Text(o.fullPrice!,
                             key: const ValueKey('lifetime-full-price'),
@@ -200,11 +196,18 @@ class _PaywallState extends State<_Paywall> {
                                 fontSize: 16,
                                 decoration: TextDecoration.lineThrough,
                                 decorationThickness: 2)),
-                        const SizedBox(width: 8),
                       ],
                       Text(o.price,
                           key: const ValueKey('lifetime-price'),
                           style: TextStyle(color: Pin.accentDeep, fontSize: 26, fontWeight: FontWeight.w900)),
+                      if (o.promo)
+                        Container(
+                          key: const ValueKey('lifetime-promo'),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(color: Pin.accent, borderRadius: BorderRadius.circular(10)),
+                          child: Text(l.lifetimePromo(o.percentOff),
+                              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800)),
+                        ),
                     ]),
                   const SizedBox(height: 12),
                   FilledButton.icon(
@@ -259,14 +262,13 @@ class _PaywallState extends State<_Paywall> {
                 style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
                 child: Text(l.paywallPartial(left)),
               ),
-            Row(children: [
+            Wrap(alignment: WrapAlignment.spaceBetween, children: [
               if (!q.owned)
                 TextButton(
                   key: const ValueKey('lifetime-restore'),
                   onPressed: () => _restore(l),
                   child: Text(l.lifetimeRestore),
                 ),
-              const Spacer(),
               TextButton(
                 key: const ValueKey('paywall-later'),
                 onPressed: () => Navigator.pop(context, q.allows(widget.need) && widget.need > 0 ? PaywallChoice.all : PaywallChoice.cancel),
