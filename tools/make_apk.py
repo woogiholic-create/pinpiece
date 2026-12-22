@@ -239,6 +239,27 @@ def patch_signing():
         return
 
 
+APP_ID = "app.travels.pinpiece"
+
+
+def patch_app_id():
+    """플레이 스토어 패키지 이름(applicationId). 코드 안 패키지(dev.pinpiece.spike)는 그대로 둔다.
+    한 번 스토어에 올리면 바꿀 수 없다. 예전 테스트 앱(dev.pinpiece.spike)과는 다른 앱으로 깔린다."""
+    for name in ("build.gradle.kts", "build.gradle"):
+        path = os.path.join(SPIKE, "android", "app", name)
+        if not os.path.exists(path):
+            continue
+        s = open(path, encoding="utf-8").read()
+        s2 = re.sub(r'applicationId\s*=?\s*"[^"]*"', f'applicationId = "{APP_ID}"' if name.endswith("kts") else f'applicationId "{APP_ID}"', s, count=1)
+        if s2 == s and APP_ID not in s:
+            sys.exit("android/app/build.gradle 에서 applicationId 를 찾지 못했어요.")
+        if s2 != s:
+            open(path, "w", encoding="utf-8").write(s2)
+            print(f"패키지 이름: {APP_ID} ({name})")
+        return
+    sys.exit("android/app/build.gradle 을 찾지 못했어요.")
+
+
 def patch_billing():
     """구글 플레이 결제 라이브러리(PlayBilling.kt 가 쓴다). 일회성 상품의 할인 혜택(정가·할인가)은 8.0 부터."""
     for name in ("build.gradle.kts", "build.gradle"):
@@ -318,6 +339,7 @@ def main():
     shutil.copy(os.path.join(SPIKE, "native", "android", "MainActivity.kt"), os.path.join(kt_dir, "MainActivity.kt"))
     shutil.copy(os.path.join(SPIKE, "native", "android", "PlayBilling.kt"), os.path.join(kt_dir, "PlayBilling.kt"))
     patch_billing()
+    patch_app_id()
     patch_manifest()
     copy_icons()
     patch_min_sdk()

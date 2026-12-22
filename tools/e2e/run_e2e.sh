@@ -13,7 +13,7 @@ CONSENT="${4:-0}"
 PERF="${5:-0}"  # 1 이면 마지막에 앱 시작 속도 재기(startup_perf_test)
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/e2e-out"
-PKG=dev.pinpiece.spike
+PKG=app.travels.pinpiece  # tools/make_apk.py APP_ID 와 같아야 한다
 mkdir -p "$OUT/shots"
 
 adb wait-for-device
