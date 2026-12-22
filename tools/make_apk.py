@@ -278,6 +278,56 @@ def patch_billing():
     sys.exit("android/app/build.gradle 을 찾지 못했어요.")
 
 
+def patch_release_signing():
+    """출시(release) 빌드 서명. 업로드 키는 저장소에 넣지 않는다(공개 저장소).
+    환경 변수 PINPIECE_UPLOAD_KEYSTORE(키 파일 경로)와 비밀번호·별칭이 있으면 그 키로,
+    없으면 테스트 키로 서명한다(테스트 키 빌드는 Play 에 올리지 않는다).
+    CI 에서는 저장소 Secrets 에서 키를 꺼내 이 환경 변수를 채운다(.github/workflows/release.yml)."""
+    path = os.path.join(SPIKE, "android", "app", "build.gradle.kts")
+    if not os.path.exists(path):
+        return
+    s = open(path, encoding="utf-8").read()
+    if "PINPIECE_UPLOAD_KEYSTORE" in s:
+        return
+    release_cfg = (
+        '        create("release") {\n'
+        '            val ks = System.getenv("PINPIECE_UPLOAD_KEYSTORE")\n'
+        '            if (!ks.isNullOrEmpty()) {\n'
+        '                storeFile = file(ks)\n'
+        '                storePassword = System.getenv("PINPIECE_UPLOAD_STORE_PASSWORD")\n'
+        '                keyAlias = System.getenv("PINPIECE_UPLOAD_KEY_ALIAS")\n'
+        '                keyPassword = System.getenv("PINPIECE_UPLOAD_KEY_PASSWORD")\n'
+        '            }\n'
+        '        }\n'
+    )
+    if "signingConfigs {" in s:
+        s = s.replace("signingConfigs {\n", "signingConfigs {\n" + release_cfg, 1)
+    else:
+        s = re.sub(r"(\nandroid\s*\{\n)", lambda m: m.group(1) + "    signingConfigs {\n" + release_cfg + "    }\n", s, count=1)
+    use = ('signingConfig = if (System.getenv("PINPIECE_UPLOAD_KEYSTORE").isNullOrEmpty()) '
+           'signingConfigs.getByName("debug") else signingConfigs.getByName("release")')
+    s2 = re.sub(r'(buildTypes\s*\{\s*release\s*\{[^}]*?)signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
+                lambda m: m.group(1) + use, s, count=1, flags=re.S)
+    if s2 == s:
+        sys.exit("android/app/build.gradle.kts 의 release 서명 줄을 찾지 못했어요.")
+    open(path, "w", encoding="utf-8").write(s2)
+    print("출시 서명: 업로드 키(환경 변수) 또는 테스트 키")
+
+
+def patch_no_ad_id():
+    """광고 ID 권한이 라이브러리를 통해 들어오지 않게 막는다(광고·분석 없음, 데이터 보안 답과 맞춘다)."""
+    path = os.path.join(SPIKE, "android", "app", "src", "main", "AndroidManifest.xml")
+    s = open(path, encoding="utf-8").read()
+    if "permission.AD_ID" in s:
+        return
+    if "xmlns:tools" not in s:
+        s = s.replace("<manifest ", '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
+    s = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1)
+               + '\n    <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />', s, count=1)
+    open(path, "w", encoding="utf-8").write(s)
+    print("광고 ID 권한: 막음")
+
+
 def patch_min_sdk():
     for name in ("build.gradle.kts", "build.gradle"):
         path = os.path.join(SPIKE, "android", "app", name)
@@ -287,9 +337,11 @@ def patch_min_sdk():
         s2 = re.sub(r"minSdk(Version)?\s*=?\s*[\w.]+", lambda m: "minSdk = 29" if name.endswith("kts") else "minSdkVersion 29", s, count=1)
         # permission_handler 최신판은 Android SDK 37 이상으로 컴파일해야 한다(설치 기기 범위와는 무관).
         s2 = re.sub(r"compileSdk(Version)?\s*=?\s*[\w.]+", lambda m: "compileSdk = 37" if name.endswith("kts") else "compileSdkVersion 37", s2, count=1)
+        # Play 가 요구하는 대상 SDK. Flutter 기본값에 맡기지 않고 36으로 고정한다(출시 체크리스트).
+        s2 = re.sub(r"targetSdk(Version)?\s*=?\s*[\w.]+", lambda m: "targetSdk = 36" if name.endswith("kts") else "targetSdkVersion 36", s2, count=1)
         if s2 != s:
             open(path, "w", encoding="utf-8").write(s2)
-            print(f"minSdk 29, compileSdk 37: {name}")
+            print(f"minSdk 29, compileSdk 37, targetSdk 36: {name}")
         return
     sys.exit("android/app/build.gradle 을 찾지 못했어요.")
 
@@ -344,6 +396,8 @@ def main():
     copy_icons()
     patch_min_sdk()
     patch_signing()
+    patch_release_signing()
+    patch_no_ad_id()
 
     get_fonts()
     get_serif()

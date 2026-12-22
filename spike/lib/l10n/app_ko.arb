@@ -494,5 +494,8 @@
   "quotaUsage": "무료 {limit}장 중 {used}장 정리했어요",
   "@quotaUsage": {"placeholders":{"limit":{"type":"int"},"used":{"type":"int"}}},
   "quotaCouponIncluded": "쿠폰 {n}장 포함",
-  "@quotaCouponIncluded": {"placeholders":{"n":{"type":"int"}}}
+  "@quotaCouponIncluded": {"placeholders":{"n":{"type":"int"}}},
+  "settingsLicenses": "오픈소스 라이선스·자료 출처",
+  "settingsLicensesSub": "도시 이름 GeoNames(CC BY 4.0), 지도 OpenStreetMap 등",
+  "licensesLegalese": "도시·나라 이름: GeoNames (CC BY 4.0). 지도: © OpenStreetMap contributors, OpenMapTiles, OpenFreeMap. 세계 지도: Natural Earth. 공항: OurAirports. 운영: 웰링에셋"
 }

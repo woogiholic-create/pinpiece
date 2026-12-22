@@ -1,0 +1,147 @@
+# 출시 빌드: Actions 탭 → "출시 빌드(AAB)" → Run workflow.
+# Play 에 올릴 AAB 와 폰에서 확인할 release APK 를 만든다. 결과는 이 실행의 Artifacts(로그인한 사람만 받음)에 있다.
+# 서명: 저장소 Settings > Secrets and variables > Actions 에 아래 4개가 있으면 업로드 키로 서명한다.
+#   PINPIECE_UPLOAD_KEYSTORE_BASE64  업로드 키 파일(.jks)을 base64 로 바꾼 글
+#   PINPIECE_UPLOAD_STORE_PASSWORD   키 저장소 비밀번호
+#   PINPIECE_UPLOAD_KEY_ALIAS        키 별칭(예: upload)
+#   PINPIECE_UPLOAD_KEY_PASSWORD     키 비밀번호
+# 없으면 테스트 키로 서명하고 "테스트 키"라고 표시한다(그 AAB 는 Play 에 올리지 않는다).
+# 키 파일과 비밀번호는 절대 저장소에 넣지 않는다(공개 저장소).
+name: 출시 빌드(AAB)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 프로젝트 위치
+        run: echo "ROOT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 도시 DB 캐시
+        id: citydb
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ROOT }}/spike/assets/cities.sqlite
+          key: citydb-${{ hashFiles('**/tools/build_city_db.py') }}
+
+      - name: GeoNames 받기
+        if: steps.citydb.outputs.cache-hit != 'true'
+        working-directory: ${{ env.ROOT }}
+        run: |
+          mkdir -p geonames && cd geonames
+          base=https://download.geonames.org/export/dump
+          curl -fsSL -O $base/cities1000.zip
+          curl -fsSL -O $base/alternateNamesV2.zip
+          curl -fsSL -O $base/countryInfo.txt
+          curl -fsSL -o airports.csv https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airports.csv || echo "공항 목록을 못 받아 공항 묶기 없이 빌드"
+          unzip -o -q cities1000.zip
+          unzip -o -q alternateNamesV2.zip alternateNamesV2.txt
+
+      - name: 안드로이드 프로젝트 준비
+        working-directory: ${{ env.ROOT }}
+        run: |
+          # Gradle 내려받기가 가끔 끊겨서 한 번 더 시도한다.
+          for i in 1 2; do
+            if [ -d geonames ]; then python3 tools/make_apk.py --geonames geonames --no-build && break; else python3 tools/make_apk.py --no-build && break; fi
+            sleep 20
+          done
+
+      - name: 업로드 키 꺼내기
+        env:
+          KS_B64: ${{ secrets.PINPIECE_UPLOAD_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.PINPIECE_UPLOAD_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PINPIECE_UPLOAD_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.PINPIECE_UPLOAD_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+            {
+              echo "PINPIECE_UPLOAD_KEYSTORE=$RUNNER_TEMP/upload.jks"
+              echo "PINPIECE_UPLOAD_STORE_PASSWORD=$KS_PASS"
+              echo "PINPIECE_UPLOAD_KEY_ALIAS=$KEY_ALIAS"
+              echo "PINPIECE_UPLOAD_KEY_PASSWORD=$KEY_PASS"
+              echo "SIGNED_WITH=upload"
+            } >> "$GITHUB_ENV"
+            echo "업로드 키로 서명합니다."
+          else
+            echo "SIGNED_WITH=test" >> "$GITHUB_ENV"
+            echo "::warning::업로드 키 Secrets 가 없어 테스트 키로 서명합니다. 이 AAB 는 Play 에 올리지 마세요."
+          fi
+
+      - name: AAB·APK 만들기
+        working-directory: ${{ env.ROOT }}/spike
+        run: |
+          # versionCode: 출시 빌드끼리 늘 커지게 1000 + 실행 번호. 버전 이름은 pubspec(1.0.0).
+          NUM=$((1000 + GITHUB_RUN_NUMBER))
+          echo "VERSION_CODE=$NUM" >> "$GITHUB_ENV"
+          COMMON="--release --build-number=$NUM --dart-define=APP_BUILD=$NUM --dart-define=APP_VERSION=1.0.0"
+          for i in 1 2; do flutter build appbundle $COMMON && break; sleep 20; done
+          for i in 1 2; do flutter build apk $COMMON && break; sleep 20; done
+
+      - name: 확인(대상 SDK, 광고 ID 권한, 디버그 아님, 서명)
+        working-directory: ${{ env.ROOT }}
+        run: |
+          APK=spike/build/app/outputs/flutter-apk/app-release.apk
+          AAB=spike/build/app/outputs/bundle/release/app-release.aab
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          "$AAPT" dump badging "$APK" > badging.txt
+          "$AAPT" dump permissions "$APK" > perms.txt || true
+          PKG=$(grep -o "package: name='[^']*'" badging.txt | cut -d"'" -f2)
+          VNAME=$(grep -o "versionName='[^']*'" badging.txt | cut -d"'" -f2)
+          VCODE=$(grep -o "versionCode='[^']*'" badging.txt | cut -d"'" -f2)
+          TSDK=$(grep -o "targetSdkVersion:'[^']*'" badging.txt | cut -d"'" -f2)
+          DEBUGGABLE=$(grep -c "application-debuggable" badging.txt || true)
+          ADID=$( (grep -c "AD_ID" perms.txt badging.txt || true) | awk -F: '{s+=$2} END {print s+0}')
+          CERT=$( (keytool -printcert -jarfile "$APK" 2>/dev/null || true) | (grep -m1 "SHA256:" || true) | sed 's/.*SHA256: //')
+          fail=0
+          [ "$PKG" = "app.travels.pinpiece" ] || { echo "::error::패키지 이름이 $PKG"; fail=1; }
+          [ "$VNAME" = "1.0.0" ] || { echo "::error::버전 이름이 $VNAME"; fail=1; }
+          [ "$TSDK" = "36" ] || { echo "::error::targetSdk 가 $TSDK"; fail=1; }
+          [ "$DEBUGGABLE" = "0" ] || { echo "::error::디버그 빌드로 표시됨"; fail=1; }
+          [ "$ADID" = "0" ] || { echo "::error::AD_ID 권한이 들어 있음"; fail=1; }
+          {
+            echo "## 출시 빌드 ($(echo $GITHUB_SHA | cut -c1-7))"
+            echo ""
+            if [ "$SIGNED_WITH" = "upload" ]; then echo "- 서명: **업로드 키** (Play 에 올릴 수 있음)"; else echo "- 서명: **테스트 키** (Play 에 올리지 마세요. 업로드 키 Secrets 를 넣고 다시 실행)"; fi
+            echo "- 패키지: $PKG, 버전 $VNAME ($VCODE), targetSdk $TSDK"
+            echo "- 디버그 표시: $([ "$DEBUGGABLE" = "0" ] && echo 없음 || echo 있음), AD_ID 권한: $([ "$ADID" = "0" ] && echo 없음 || echo 있음)"
+            echo "- 서명 인증서 SHA-256: \`$CERT\`"
+            echo "- AAB $(du -h "$AAB" | cut -f1), APK $(du -h "$APK" | cut -f1)"
+            echo ""
+            echo "권한:"
+            echo '```'
+            grep "uses-permission" badging.txt | sed "s/uses-permission: name=//"
+            echo '```'
+          } | tee release-report.md >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p out
+          cp "$AAB" "out/pinpiece-1.0.0-$VCODE-$SIGNED_WITH.aab"
+          cp "$APK" "out/pinpiece-1.0.0-$VCODE-$SIGNED_WITH.apk"
+          cp release-report.md out/
+          exit $fail
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pinpiece-release-${{ env.VERSION_CODE }}-${{ env.SIGNED_WITH }}
+          path: ${{ env.ROOT }}/out/
+          retention-days: 30
+
+      - name: 키 파일 지우기
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks"

@@ -23,6 +23,7 @@ import 'plan/loose_review_page.dart';
 import 'plan/pin_place_page.dart';
 import 'storage/rename_page.dart';
 import 'billing/paywall.dart';
+import 'legal/attributions.dart';
 import 'billing/play_billing.dart';
 import 'billing/quota.dart';
 import 'plan/plan_page.dart';
@@ -56,7 +57,10 @@ import 'view/map_folders_page.dart';
 /// 빌드 번호(versionCode). GitHub 빌드에서 --dart-define=APP_BUILD 로 넣는다. 기록에 남겨 어느 버전인지 안다.
 const appBuild = String.fromEnvironment('APP_BUILD', defaultValue: 'dev');
 
-void main() => runApp(const SpikeApp());
+void main() {
+  registerDataLicenses();
+  runApp(const SpikeApp());
+}
 
 class SpikeApp extends StatefulWidget {
   const SpikeApp({super.key});
@@ -2153,6 +2157,14 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
                     if (!ok) await Clipboard.setData(const ClipboardData(text: kPrivacyPolicyUrl));
                   },
                 ),
+              ListTile(
+                key: const ValueKey('settings-licenses'),
+                leading: const Icon(Icons.description_outlined),
+                title: Text(l.settingsLicenses),
+                subtitle: Text(l.settingsLicensesSub),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => openLicenses(c, legalese: l.licensesLegalese),
+              ),
               if (kDevMenuEnabled) const Divider(height: 24),
               if (kDevMenuEnabled)
               ExpansionTile(

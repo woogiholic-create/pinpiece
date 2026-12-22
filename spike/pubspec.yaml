@@ -1,7 +1,7 @@
 name: spike
 description: PinPiece 1주차 기술 확인용 앱. 사진 위치 읽기, 나라/도시 판정, 복사·이동, 앨범·폴더 정리를 실기기에서 확인한다.
 publish_to: none
-version: 0.1.0+1
+version: 1.0.0+1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

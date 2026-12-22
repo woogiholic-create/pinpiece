@@ -951,5 +951,8 @@
   "quotaUsage": "Organized {used} of {limit} free",
   "@quotaUsage": {"placeholders":{"limit":{"type":"int"},"used":{"type":"int"}}},
   "quotaCouponIncluded": "Includes {n} from coupon",
-  "@quotaCouponIncluded": {"placeholders":{"n":{"type":"int"}}}
+  "@quotaCouponIncluded": {"placeholders":{"n":{"type":"int"}}},
+  "settingsLicenses": "Open-source licenses & data sources",
+  "settingsLicensesSub": "City names GeoNames (CC BY 4.0), maps OpenStreetMap and more",
+  "licensesLegalese": "City and country names: GeoNames (CC BY 4.0). Maps: © OpenStreetMap contributors, OpenMapTiles, OpenFreeMap. World map: Natural Earth. Airports: OurAirports. Operated by Welling Asset"
 }
