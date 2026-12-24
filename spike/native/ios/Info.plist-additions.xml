@@ -1,4 +1,4 @@
-<!-- ios/Runner/Info.plist 의 <dict> 안에 넣는다. 문구는 출시 전에 다듬기. -->
+<!-- ios/Runner/Info.plist 의 <dict> 안에 tools/make_ios.py 가 넣는다. 문구는 출시 전에 다듬기. -->
 <key>NSPhotoLibraryUsageDescription</key>
 <string>찍은 장소별로 여행 사진을 정리하려고 사진에 접근합니다.</string>
 <key>NSPhotoLibraryAddUsageDescription</key>
@@ -13,4 +13,4 @@
   <string>ko</string>
   <string>en</string>
 </array>
-<!-- ios/Podfile: platform :ios, '14.0' -->
+<!-- 최소 iOS 버전은 tools/make_ios.py 의 MIN_IOS -->

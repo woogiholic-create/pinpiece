@@ -11,6 +11,7 @@
   spike/native/android/res/mipmap-*/ic_launcher_background.png  적응형 바탕(그림의 바탕 색)
   spike/native/android/res/mipmap-*/ic_launcher_foreground.png  적응형 앞면(우표, 투명 바탕)
   tools/icon-art/play-store-512.png                       스토어 등록용 512px
+  spike/native/ios/AppIcon-1024.png                       iOS 앱 아이콘 1024px
 사용법: python3 tools/make_icons_from_art.py
 """
 import os
@@ -125,6 +126,9 @@ def main():
     store = Image.new("RGBA", (512, 512), BG + (255,))
     store.alpha_composite(with_shadow(st, 512, 0.84))
     save(store.convert("RGB"), os.path.join(ROOT, "tools", "icon-art", "play-store-512.png"))
+    ios = Image.new("RGBA", (1024, 1024), BG + (255,))
+    ios.alpha_composite(with_shadow(st, 1024, 0.84))
+    save(ios.convert("RGB"), os.path.join(SPIKE, "native", "ios", "AppIcon-1024.png"))  # 애플은 투명 바탕을 받지 않는다
     print("아이콘: 우표 모양 밝은 보라 퍼즐 핀")
 
 

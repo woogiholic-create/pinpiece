@@ -356,22 +356,13 @@ def patch_min_sdk():
     sys.exit("android/app/build.gradle 을 찾지 못했어요.")
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--geonames", help="cities1000.txt 등이 있는 폴더")
-    ap.add_argument("--release", action="store_true", help="debug 대신 release APK (디버그 서명)")
-    ap.add_argument("--build-number", help="안드로이드 versionCode(올릴수록 새 버전)")
-    ap.add_argument("--no-build", action="store_true", help="안드로이드 프로젝트만 준비하고 APK는 만들지 않음(자동 테스트용)")
-    a = ap.parse_args()
-
-    if shutil.which("flutter") is None:
-        sys.exit("flutter 명령을 찾지 못했어요. Flutter 설치 후 새 터미널에서 다시 실행해 주세요.")
-
+def prepare_assets(geonames):
+    """도시 DB·세계지도·주요 도시를 준비한다(안드로이드·iOS 공용)."""
     db = os.path.join(SPIKE, "assets", "cities.sqlite")
     if not os.path.exists(db):
-        if not a.geonames:
+        if not geonames:
             sys.exit("도시 DB가 없어요. --geonames 로 GeoNames 파일 폴더를 알려 주세요.")
-        run([sys.executable, os.path.join(ROOT, "tools", "build_city_db.py"), "--dump", a.geonames, "--out", db], cwd=ROOT)
+        run([sys.executable, os.path.join(ROOT, "tools", "build_city_db.py"), "--dump", geonames, "--out", db], cwd=ROOT)
 
     # 여행 지도용 나라 경계선(Natural Earth, 퍼블릭 도메인). 받지 못해도 지도는 점만으로 뜬다.
     world = os.path.join(SPIKE, "assets", "world.geojson")
@@ -388,6 +379,20 @@ def main():
             print(f"주요 도시 받음: {os.path.getsize(places) // 1024}KB")
         except Exception as e:  # noqa: BLE001
             print(f"주요 도시를 받지 못했어요({e}). 지도에 도시 이름은 빠져요.")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--geonames", help="cities1000.txt 등이 있는 폴더")
+    ap.add_argument("--release", action="store_true", help="debug 대신 release APK (디버그 서명)")
+    ap.add_argument("--build-number", help="안드로이드 versionCode(올릴수록 새 버전)")
+    ap.add_argument("--no-build", action="store_true", help="안드로이드 프로젝트만 준비하고 APK는 만들지 않음(자동 테스트용)")
+    a = ap.parse_args()
+
+    if shutil.which("flutter") is None:
+        sys.exit("flutter 명령을 찾지 못했어요. Flutter 설치 후 새 터미널에서 다시 실행해 주세요.")
+
+    prepare_assets(a.geonames)
 
     if not os.path.isdir(os.path.join(SPIKE, "android")):
         run(["flutter", "create", "--org", "dev.pinpiece", "--project-name", "spike", "--platforms", "android,ios", "."])

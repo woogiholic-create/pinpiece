@@ -1,0 +1,93 @@
+# PinPiece iOS: 맥 러너에서 빌드하고, 시뮬레이터에서 켜서 화면을 찍는다.
+# ios 로 시작하는 브랜치에 올리거나 Actions 탭 → Build iOS → Run workflow(main 에 합친 뒤) 로 돌린다.
+# 결과: 실행 → Artifacts 의 pinpiece-ios(시뮬레이터 앱·화면 캡처·기록). 서명이 없어 아이폰에는 설치되지 않는다.
+name: Build iOS
+
+on:
+  push:
+    branches: ['ios**']
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 도구 버전
+        run: xcodebuild -version && flutter --version && (pod --version || true)
+
+      - name: 준비 스크립트 테스트
+        run: python3 tools/test_make_ios.py && python3 tools/test_make_apk.py
+
+      - name: 도시 DB 캐시
+        id: citydb
+        uses: actions/cache@v4
+        with:
+          path: spike/assets/cities.sqlite
+          key: citydb-ios-${{ hashFiles('**/tools/build_city_db.py') }}
+
+      - name: GeoNames 받기
+        if: steps.citydb.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p geonames && cd geonames
+          base=https://download.geonames.org/export/dump
+          curl -fsSL -O $base/cities1000.zip
+          curl -fsSL -O $base/alternateNamesV2.zip
+          curl -fsSL -O $base/countryInfo.txt
+          curl -fsSL -o airports.csv https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airports.csv || echo "공항 목록을 못 받아 공항 묶기 없이 빌드"
+          unzip -o -q cities1000.zip
+          unzip -o -q alternateNamesV2.zip alternateNamesV2.txt
+
+      - name: 시뮬레이터 앱 빌드
+        run: |
+          if [ -d geonames ]; then python3 tools/make_ios.py --geonames geonames; else python3 tools/make_ios.py; fi
+
+      - name: 시뮬레이터에서 켜 보기
+        run: |
+          mkdir -p out
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin)['devices']
+          p = [x for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')]
+          print(p[-1]['udid']); print(p[-1]['name'], file=sys.stderr)")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          APP=spike/build/ios/iphonesimulator/Runner.app
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl privacy "$UDID" grant photos app.travels.pinpiece
+          xcrun simctl launch --stdout="$PWD/out/app.log" --stderr="$PWD/out/app-err.log" "$UDID" app.travels.pinpiece \
+            -AppleLanguages "(ko)" -AppleLocale ko_KR
+          sleep 45
+          xcrun simctl io "$UDID" screenshot out/launch.png
+          # 켜진 뒤 꺼졌으면(크래시) 실패로 본다
+          xcrun simctl spawn "$UDID" launchctl list | grep app.travels.pinpiece
+          cat out/app*.log
+
+      - name: 앱 묶기
+        if: always()
+        run: |
+          mkdir -p out
+          [ -d spike/build/ios/iphonesimulator/Runner.app ] && ditto -c -k --keepParent spike/build/ios/iphonesimulator/Runner.app out/pinpiece-simulator.zip || true
+
+      - name: 아이폰용 release 빌드(서명 없음)
+        run: python3 tools/make_ios.py --device
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pinpiece-ios
+          path: out/

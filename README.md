@@ -73,10 +73,10 @@ flutter create --org dev.pinpiece --project-name spike --platforms android,ios .
 - `native/android/AndroidManifest-additions.xml` 의 `<uses-permission>` 줄을 `android/app/src/main/AndroidManifest.xml` 의 `<manifest>` 바로 아래에 추가
 - `android/app/build.gradle(.kts)` 의 `minSdk` 를 29로
 
-### 5. iOS 설정 (Mac)
-- `native/ios/Info.plist-additions.xml` 내용을 `ios/Runner/Info.plist` 의 `<dict>` 안에 추가
-- `ios/Podfile` 첫 줄 근처 `platform :ios, '14.0'`
-- Xcode에서 `ios/Runner.xcworkspace` 를 열고 Signing에서 본인 Apple ID 팀 선택
+### 5. iOS (Mac)
+- `python3 tools/make_ios.py --geonames ~/geonames` 가 iOS 프로젝트를 만들고 시뮬레이터용으로 빌드합니다(권한 문구·아이콘·앱 이름·iOS 16 이상 설정 포함).
+- 아이폰에 설치하려면 `--no-build` 로 준비한 뒤 Xcode에서 `spike/ios/Runner.xcworkspace` 를 열고 Signing에서 본인 Apple ID 팀을 고릅니다.
+- GitHub 에서는 `ios` 로 시작하는 브랜치에 올리면 `Build iOS` 가 돌고, 시뮬레이터 화면 캡처가 Artifacts 에 남습니다.
 
 ### 6. 확인하고 실행
 ```
