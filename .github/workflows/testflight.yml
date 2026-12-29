@@ -1,0 +1,121 @@
+# PinPiece iOS: 서명한 빌드를 TestFlight 에 올린다.
+# ios-build 브랜치에 푸시하면 돈다(안드로이드 APK 처럼). Secrets 가 아직 없으면 건너뛰고 초록으로 끝난다.
+# 필요한 저장소 Secrets(Settings → Secrets and variables → Actions):
+#   APPSTORE_KEY_ID     App Store Connect API 키 ID(10자리)
+#   APPSTORE_ISSUER_ID  Issuer ID(UUID)
+#   APPSTORE_KEY_P8     AuthKey_XXXX.p8 파일 내용 전체(BEGIN/END 줄 포함)
+#   APPLE_TEAM_ID       팀 ID(10자리, developer.apple.com → Membership)
+# 서명은 Xcode 클라우드 관리 서명(API 키, 역할 Admin)으로 한다. 인증서·프로필 파일은 저장소에 두지 않는다.
+name: TestFlight 올리기
+
+on:
+  push:
+    branches: ['ios-build']
+  workflow_dispatch:
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+      ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      # Build iOS 와 겹치지 않게 1000 부터 센다. 같은 버전 안에서 빌드 번호는 늘기만 하면 된다.
+      BUILD_NUMBER: ${{ github.run_number }}000
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Secrets 확인과 API 키 파일
+        id: keys
+        env:
+          P8: ${{ secrets.APPSTORE_KEY_P8 }}
+        run: |
+          for v in KEY_ID ISSUER_ID TEAM_ID P8; do
+            if [ -z "${!v}" ]; then
+              echo "::notice::Secret 이 아직 없어 TestFlight 올리기를 건너뜀: $v"
+              echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+          done
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$P8" > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          echo "KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      - uses: subosito/flutter-action@v2
+        if: steps.keys.outputs.ready == 'true'
+        with:
+          channel: stable
+          cache: true
+
+      - name: 도시 DB 캐시
+        if: steps.keys.outputs.ready == 'true'
+        id: citydb
+        uses: actions/cache@v4
+        with:
+          path: spike/assets/cities.sqlite
+          key: citydb-ios-${{ hashFiles('**/tools/build_city_db.py') }}
+
+      - name: GeoNames 받기
+        if: steps.keys.outputs.ready == 'true' && steps.citydb.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p geonames && cd geonames
+          base=https://download.geonames.org/export/dump
+          curl -fsSL -O $base/cities1000.zip
+          curl -fsSL -O $base/alternateNamesV2.zip
+          curl -fsSL -O $base/countryInfo.txt
+          curl -fsSL -o airports.csv https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airports.csv || echo "공항 목록을 못 받아 공항 묶기 없이 빌드"
+          unzip -o -q cities1000.zip
+          unzip -o -q alternateNamesV2.zip alternateNamesV2.txt
+
+      - name: iOS 프로젝트 준비
+        if: steps.keys.outputs.ready == 'true'
+        run: |
+          if [ -d geonames ]; then python3 tools/make_ios.py --geonames geonames --no-build; else python3 tools/make_ios.py --no-build; fi
+          # 암호화 수출 규정 질문을 TestFlight 에서 매번 받지 않게(표준 HTTPS 만 씀)
+          plist=spike/ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$plist" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$plist"
+
+      - name: Flutter 설정(release)
+        if: steps.keys.outputs.ready == 'true'
+        working-directory: spike
+        run: flutter build ios --release --config-only --build-number=$BUILD_NUMBER --dart-define=APP_BUILD=ios-$BUILD_NUMBER
+
+      - name: 서명해서 묶기(archive)
+        if: steps.keys.outputs.ready == 'true'
+        working-directory: spike/ios
+        run: |
+          xcodebuild -workspace Runner.xcworkspace -scheme Runner -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/PinPiece.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            archive
+
+      - name: TestFlight 에 올리기
+        if: steps.keys.outputs.ready == 'true'
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/PinPiece.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+          echo "올린 빌드 번호: $BUILD_NUMBER (App Store Connect → TestFlight 에서 처리 끝나면 보임)" >> "$GITHUB_STEP_SUMMARY"
