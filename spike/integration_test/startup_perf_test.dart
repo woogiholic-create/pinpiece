@@ -78,6 +78,14 @@ void main() {
     final check = await fullRead();
     _report('photos $read: before ${before}ms (every launch, screen waits) | '
         'after: first launch ${first}ms, next launches screen ${shown}ms ($shownCount photos) + background check ${check}ms');
+    // 정리 화면을 띄운 채로 600장을 다시 읽는다(200장씩 나눠 읽는 사이에 화면이 그려진다, 빌드 186 오류).
+    await api.setMode(UiMode.organize);
+    api.scanCacheEnabled = false;
+    await api.clearScanCache();
+    final org = await fullRead();
+    final err = t.takeException();
+    _report('organize screen full read ${org}ms, ui error ${err ?? 'none'}');
+    expect(err, isNull, reason: '정리 화면에서 읽는 동안 오류');
     expect(shown, greaterThanOrEqualTo(0), reason: '지난번 결과로 화면을 채우지 못함');
     expect(shownCount, read, reason: '지난번 결과의 사진 수가 다름');
   });

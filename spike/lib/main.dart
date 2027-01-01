@@ -203,6 +203,8 @@ abstract class ScanPageTestApi {
   /// 앨범 고르기 화면 열기(정리된 앨범 테두리 캡처용).
   Future<void> pickAlbums();
 
+  set scanPageSize(int n);
+
   /// 정리 화면이 세는 여행 수(지금 정리할 사진만).
   int get orgTripCount;
 
@@ -275,6 +277,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   @override
   Future<void> pickAlbums() => _pickAlbums();
+  @override
+  set scanPageSize(int n) => _scanPageSize = n < 1 ? 1 : n;
   @override
   int get orgTripCount => _orgVisits.length;
   @override
@@ -1251,7 +1255,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     for (final pth in [...paths, ...mapOnly]) {
       _total += await pth.assetCountAsync;
     }
-    const size = 200;
+    final size = _scanPageSize;
     var checked = 0;
     final seen = <String>{}; // iOS 는 한 사진이 여러 앨범에 있을 수 있다
     for (final (pth, viewOnly) in [for (final p in paths) (p, false), for (final p in mapOnly) (p, true)]) {
@@ -1526,6 +1530,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   /// 지금 정리할 사진인지. 앱은 지도·스탬프를 그리려고 예전에 정리한 내 폴더도 함께 읽는다.
   /// 그 사진, 방금 정리를 마친 사진, 이미 정리된 여행 폴더 안의 사진은 정리 화면에서 세지도 보여 주지도 않는다.
   bool _toOrganize(String id) => !_viewOnly.contains(_albumOf[id]) && !_organizedIds.contains(id) && !_alreadySorted(id);
+
+  int _scanPageSize = 200;
 
   List<Visit>? _orgCache;
   Object? _orgKey;

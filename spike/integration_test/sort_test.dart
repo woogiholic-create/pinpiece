@@ -152,8 +152,17 @@ void main() {
     _report('at start: read $readAtStart photos, my folders ${api.myFolders.length}');
     if (readAtStart != 0) failed.add('고르기 전에 사진을 읽음($readAtStart장)');
     final dirs = {for (final c in cases) c.dir};
+    // 사진이 많으면 여러 번 나눠 읽고 그때마다 정리 화면을 다시 그린다(빌드 186에서 그 사이에 빨간 오류 화면이 떴다).
+    // 시험 사진은 적으니 4장씩 나눠 읽어 같은 상황을 만든다.
+    await api.setMode(UiMode.organize);
+    api.scanPageSize = 4;
     await api.useFolders(dirs);
     await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 3), what: '고른 폴더 스캔');
+    _noUiError(t, '여러 번 나눠 읽는 동안 정리 화면');
+    _report('paged scan in organize mode: ok (${api.idsByName.length} photos, 4 per page)');
+    api.scanPageSize = 200;
+    await api.setMode(UiMode.view);
+    await _settle(t);
     final keys = api.myFolders.keys.toSet();
     final missingDirs = [for (final d in dirs) if (!keys.contains('${_trim(d)}/')) d];
     _report('my folders after pick: ${keys.join(', ')}');
