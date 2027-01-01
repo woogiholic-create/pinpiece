@@ -156,9 +156,19 @@ void main() {
     // 시험 사진은 적으니 4장씩 나눠 읽어 같은 상황을 만든다.
     await api.setMode(UiMode.organize);
     api.scanPageSize = 4;
-    await api.useFolders(dirs);
-    await _wait(t, () => api.scanned && !api.busy, timeout: const Duration(minutes: 3), what: '고른 폴더 스캔');
+    // 읽기가 끝날 때까지 기다리지 않고, 읽는 동안 화면을 계속 그리게 한다(폰에서처럼).
+    final picking = api.useFolders(dirs);
+    var drawn = 0;
+    final pickEnd = DateTime.now().add(const Duration(minutes: 3));
+    while (!(api.scanned && !api.busy)) {
+      if (DateTime.now().isAfter(pickEnd)) fail('시간 초과: 고른 폴더 스캔');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await t.pump();
+      drawn++;
+    }
+    await picking;
     _noUiError(t, '여러 번 나눠 읽는 동안 정리 화면');
+    _report('paged scan frames drawn while reading: $drawn');
     _report('paged scan in organize mode: ok (${api.idsByName.length} photos, 4 per page)');
     api.scanPageSize = 200;
     await api.setMode(UiMode.view);

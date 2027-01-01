@@ -82,7 +82,16 @@ void main() {
     await api.setMode(UiMode.organize);
     api.scanCacheEnabled = false;
     await api.clearScanCache();
-    final org = await fullRead();
+    // 다 읽을 때까지 기다리지 않고 읽는 동안 화면을 계속 그린다(폰에서처럼).
+    final swo = Stopwatch()..start();
+    final reading = api.refreshPhotos();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    while (api.busy) {
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await t.pump();
+    }
+    await reading;
+    final org = swo.elapsedMilliseconds;
     final err = t.takeException();
     _report('organize screen full read ${org}ms, ui error ${err ?? 'none'}');
     expect(err, isNull, reason: '정리 화면에서 읽는 동안 오류');
