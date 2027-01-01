@@ -203,6 +203,9 @@ abstract class ScanPageTestApi {
   /// 앨범 고르기 화면 열기(정리된 앨범 테두리 캡처용).
   Future<void> pickAlbums();
 
+  /// 한 번에 읽는 사진 수(시험에서 줄여 여러 번 나눠 읽게 한다).
+  set scanPageSize(int n);
+
   /// 정리 화면이 세는 여행 수(지금 정리할 사진만).
   int get orgTripCount;
 
@@ -275,6 +278,8 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
   @override
   Future<void> pickAlbums() => _pickAlbums();
+  @override
+  set scanPageSize(int n) => _scanPageSize = n < 1 ? 1 : n;
   @override
   int get orgTripCount => _orgVisits.length;
   @override
@@ -1251,7 +1256,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
     for (final pth in [...paths, ...mapOnly]) {
       _total += await pth.assetCountAsync;
     }
-    const size = 200;
+    final size = _scanPageSize;
     var checked = 0;
     final seen = <String>{}; // iOS 는 한 사진이 여러 앨범에 있을 수 있다
     for (final (pth, viewOnly) in [for (final p in paths) (p, false), for (final p in mapOnly) (p, true)]) {
@@ -1386,7 +1391,20 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
 
 
   Map<String, Scanned>? _index;
-  Scanned _byId(String id) => (_index ??= {for (final s in _items) s.asset.id: s})[id]!;
+  int _indexLen = -1;
+
+  /// id 로 읽은 사진 찾기. 읽는 동안에도 화면이 그려지면서 사진이 계속 늘어나므로,
+  /// 목록이 바뀌었거나 없는 id 를 찾으면 찾기표를 다시 만든다(예전 표를 쓰다 없는 id 에서 멈췄다).
+  Scanned? _findById(String id) {
+    var idx = _index;
+    if (idx == null || _indexLen != _items.length || !idx.containsKey(id)) {
+      idx = _index = {for (final s in _items) s.asset.id: s};
+      _indexLen = _items.length;
+    }
+    return idx[id];
+  }
+
+  Scanned _byId(String id) => _findById(id)!;
 
   /// 화면의 방문을 폴더 계획용 요약으로. 정리와 "샘플 보기"가 같은 이름 규칙을 쓴다.
   List<VisitSummary> _summaries([List<Visit>? visits]) => [
@@ -1519,13 +1537,23 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   /// 이미 앱 폴더(정리된 여행 폴더) 안에 있는 사진: 다시 정리할 대상으로 세지 않는다.
   bool _alreadySorted(String id) {
     if (!Platform.isAndroid) return false;
-    final rel = _byId(id).asset.relativePath ?? '';
-    return rel.startsWith('Pictures/${_organizer.appFolder}/');
+    final s = _findById(id);
+    return s != null && _inAppFolder(s);
   }
+
+  bool _inAppFolder(Scanned s) =>
+      Platform.isAndroid && (s.asset.relativePath ?? '').startsWith('Pictures/${_organizer.appFolder}/');
 
   /// 지금 정리할 사진인지. 앱은 지도·스탬프를 그리려고 예전에 정리한 내 폴더도 함께 읽는다.
   /// 그 사진, 방금 정리를 마친 사진, 이미 정리된 여행 폴더 안의 사진은 정리 화면에서 세지도 보여 주지도 않는다.
   bool _toOrganize(String id) => !_viewOnly.contains(_albumOf[id]) && !_organizedIds.contains(id) && !_alreadySorted(id);
+
+  /// [_toOrganize] 와 같되 사진을 바로 받는다(찾기표를 거치지 않음).
+  bool _toOrganizeScan(Scanned s) =>
+      !_viewOnly.contains(_albumOf[s.asset.id]) && !_organizedIds.contains(s.asset.id) && !_inAppFolder(s);
+
+  /// 한 번에 읽는 사진 수(읽는 동안 이만큼마다 화면을 다시 그린다). 시험에서 줄여 여러 번 나눠 읽게 한다.
+  int _scanPageSize = 200;
 
   List<Visit>? _orgCache;
   Object? _orgKey;
@@ -1540,7 +1568,7 @@ class _ScanPageState extends State<ScanPage> with WidgetsBindingObserver impleme
   }
 
   /// 정리 화면에서 셀 사진(위치 있음·없음 모두). [_toOrganize] 와 같은 기준.
-  List<Scanned> get _orgItems => [for (final s in _items) if (_toOrganize(s.asset.id)) s];
+  List<Scanned> get _orgItems => [for (final s in _items) if (_toOrganizeScan(s)) s];
 
   /// '이대로 정리 실행 (n)' 의 n: 고른 앨범 가운데 정리할 사진이 남은 앨범 수(사진을 직접 골랐으면 여행 수).
   int get _runCount {
